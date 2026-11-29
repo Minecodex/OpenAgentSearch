@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkedFields, definitionKey, schemas } from './fields.mjs';
+import { seedProject, upgradeCatalog, saveTrialMethod } from './model.mjs';
+import { parseQuestion } from './trial-language.mjs';
+import { verifyResult } from './trial-executor.mjs';
+
+test('legacy fields and custom categories survive the catalog upgrade',() => {
+  const data=seedProject(null);
+  data.categories[0].fields=['出发站、到达站、乘车日','Origin, destination, travel date'];
+  data.categories[0].pages.forEach(p=>{delete p.fields;delete p.country;});
+  data.categories[0].pages.pop();
+  data.categories=data.categories.filter(c=>c.id!=='stations');
+  data.categories.push({id:'my-category',name:'Mine',fields:'商品、数量',pages:[{id:'old',name:'Old',url:'https://old.example',protected:false}]});
+  data.sessions.keep={until:100}; data.accounts[0].username='keep';
+  const state={revision:4,projects:{research:data}};
+  upgradeCatalog(state); upgradeCatalog(state);
+  assert.ok(!Object.hasOwn(data.categories[0],'fields'));
+  assert.deepEqual(data.categories[0].pages[0].fields.map(f=>f.required),[true,true,true,false]);
+  assert.deepEqual(data.categories.find(c=>c.id==='my-category').pages[0].fields.map(f=>f.label),['商品','数量']);
+  assert.equal(data.categories.filter(c=>c.id==='stations').length,0);
+  assert.equal(data.categories[0].pages.filter(p=>p.id==='city-tickets').length,0);
+  assert.equal(state.revision,5); assert.equal(data.accounts[0].username,'keep'); assert.equal(data.sessions.keep.until,100);
+  assert.throws(()=>checkedFields([schemas.weather[0],schemas.weather[0]]),/fields/);
+  assert.throws(()=>checkedFields([{...schemas.weather[2],choices:[]}]),/choices/);
+});
+test('questions honor field types, required fields, optional omissions and the reference date',() => {
+  assert.deepEqual(parseQuestion(schemas.weather,'北京明天降水概率').values,{city:'北京',date:'2026-11-29',metric:'降水概率'});
+  assert.deepEqual(parseQuestion(schemas.tickets,'杭州东到上海虹桥，今天').values,{origin:'杭州东',destination:'上海虹桥',date:'2026-11-28'});
+  assert.deepEqual(parseQuestion(schemas.weather,'北京的天气').problems.map(p=>p.field.key),['date']);
+  assert.equal(parseQuestion(schemas.weather,'北京 2026-02-31').problems[0].reason,'invalid');
+  assert.equal(parseQuestion(schemas.weather,'北京今天和明天').problems[0].reason,'unclear');
+  assert.equal(parseQuestion(schemas.weather,'北京和上海明天').problems[0].reason,'unclear');
+  assert.equal(parseQuestion(schemas.stations,'查 London Waterloo East').values.station,'伦敦滑铁卢东');
+  assert.equal(parseQuestion(schemas.stations,'查询上海有哪些车站').values.station,'上海');
+  assert.equal(parseQuestion(schemas.weather,'北京明天；指标=阵风').problems[0].reason,'invalid');
+  const count={key:'n',label:'数量',type:'number',required:true};
+  assert.equal(parseQuestion([count],'数量=零').problems[0].reason,'invalid');
+  assert.equal(parseQuestion([count],'数量=0').values.n,'0');
+});
+test('removing the old discovery fixture preserves chosen pages and never restores removed examples',() => {
+  const data=seedProject(null);
+  assert.ok(!Object.hasOwn(data,'inbox'));
+  data.inbox=[{id:'archive',count:2}];
+  data.categories=data.categories.filter(item=>item.id!=='stations');
+  data.categories[0].pages=[{id:'accepted-archive',name:'Archive',url:'https://archive.example/search',protected:false,account:''}];
+  const state={trialSchema:1,revision:10,projects:{research:data}};
+  upgradeCatalog(state); upgradeCatalog(state);
+  assert.ok(!Object.hasOwn(data,'inbox'));
+  assert.deepEqual(data.categories[0].pages.map(p=>p.id),['accepted-archive']);
+  assert.ok(!data.categories.some(item=>item.id==='stations'));
+  assert.equal(state.revision,11);
+});
+test('new receipt and echoed constraints are independent acceptance conditions',() => {
+  const m={field:schemas.weather[0],name:'loc',label:'城市',raw:'BJ',value:'北京',mode:'native',column:'城市'};
+  const plan={mappings:[m],expectedParams:{loc:'BJ',optional:''}};
+  const sent={request:'q2',params:{loc:'BJ',optional:''},previousResponse:'r1',baselineVersion:3};
+  const result={request:'q2',response:'r2',version:4,echo:{loc:'BJ'},rows:[{'城市':'北京'}],empty:false,complete:true};
+  assert.equal(verifyResult(plan,sent,result).reason,'verified');
+  for(const update of [{request:'q1'},{response:'r1'},{version:3}]) assert.equal(verifyResult(plan,sent,{...result,...update}).reason,'stale');
+  assert.equal(verifyResult(plan,sent,{...result,echo:{loc:'SH'}}).reason,'mismatch');
+  assert.equal(verifyResult(plan,{...sent,params:{loc:'BJ',optional:'unexpected'}},result).reason,'mismatch');
+  assert.equal(verifyResult(plan,sent,{...result,rows:[{'城市':'上海'}]}).reason,'material');
+  assert.equal(verifyResult(plan,sent,{...result,rows:[]}).reason,'material');
+  assert.equal(verifyResult(plan,sent,{...result,rows:[],empty:true}).reason,'empty');
+});
+test('only a positive, current sample can publish a method for its exact entry',() => {
+  const data=seedProject(null),c=data.categories.find(c=>c.id==='weather'),p=c.pages[0];
+  const method={verifiedRows:1,definition:definitionKey(c,p)};
+  saveTrialMethod(data,'research',c.id,p.id,method);
+  assert.throws(()=>saveTrialMethod(data,'research',c.id,p.id,{...method,verifiedRows:0}),/changed/);
+  p.fields[0].required=false;
+  assert.throws(()=>saveTrialMethod(data,'research',c.id,p.id,method),/changed/);
+});
+
+const here=dirname(fileURLToPath(import.meta.url));
+const {chromium}=createRequire(resolve(here,'../../../web/package.json'))('playwright-core');
+const file=pathToFileURL(resolve(here,'../demo.html')).href;
+let browser;
+before(async()=>{browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ||
+  ['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium'].find(existsSync)});});
+after(async()=>{await browser?.close();});
+async function open(t,viewport={width:1440,height:900}) {
+  const ctx=await browser.newContext({viewport,offline:true,colorScheme:'light'}), p=await ctx.newPage();
+  const problems=[];
+  p.on('pageerror',e=>problems.push(e.message));ctx.on('request',req=>{if(/^https?:/.test(req.url()))problems.push(req.url());});
+  t.after(async()=>{await ctx.close();assert.deepEqual(problems,[]);});
+  await p.goto(file); p.setDefaultTimeout(6000); await p.getByTestId('add-page').waitFor(); return p;
+}
+const click=(p,id)=>p.getByTestId(id).click();
+async function enter(p,cat,id) { await click(p,'category-'+cat); await click(p,'trial-'+id); }
+async function step(p,n=1) { for(let i=0;i<n;i++)await click(p,'trial-step'); }
+const question=p=>p.getByTestId('trial-question');
+
+test('weather form is recognized and filled, submits once, saves a page method, rejects stale and mismatched evidence', async t=>{
+  const p=await open(t); await enter(p,'weather','weather');
+  const native=p.getByRole('form',{name:'目标站点表单'});
+  await step(p); assert.equal(await native.getByLabel('预报城市').inputValue(),'');
+  await step(p); assert.equal(await native.getByLabel('预报城市').inputValue(),'BJ');
+  assert.equal(await native.getByLabel('预报日期').inputValue(),'2026-11-29');
+  await step(p,2); await p.locator('.trial-log .pill').getByText('已核验本次结果').waitFor();
+  const first=await p.locator('[data-query-output]').getAttribute('data-request');
+  assert.match(await p.locator('.verification').innerText(),/可采用 1/);
+  await click(p,'save-trial'); await click(p,'back-category');
+  await p.getByText('样例方法已验证').waitFor();
+  await p.reload(); await enter(p,'weather','weather'); await step(p);
+  assert.ok(await p.getByText('已复核保存的映射').count()>0);
+  await step(p,3);
+  const current=await p.locator('[data-query-output]').getAttribute('data-request');
+  assert.notEqual(current,first);
+  await p.getByTestId('trial-mode').selectOption('stale'); await step(p,4);
+  assert.equal(await p.locator('[data-query-output]').getAttribute('data-request'),current);
+  assert.match(await p.locator('.verification').innerText(),/拒绝采用.*可采用 0/s);
+  await p.getByTestId('trial-mode').selectOption('mismatch'); await step(p,4);
+  assert.match(await p.locator('.verification').innerText(),/回显与本次要求.*可采用 0/s);
+  await p.getByTestId('trial-mode').selectOption('empty'); await step(p,4);
+  assert.match(await p.locator('.verification').innerText(),/符合条件的记录为零/);
+  assert.equal(await p.getByTestId('save-trial').count(),0);
+  await question(p).fill('北京有什么天气？'); await step(p);
+  assert.match(await p.getByRole('alert').innerText(),/预报日.*缺少必填/);
+});
+test('station lookup and city-level ticket source retain precise station and class constraints', async t=>{
+  const p=await open(t); await enter(p,'stations','station-directory');
+  await question(p).fill('查询 WAT'); await click(p,'trial-auto'); await p.locator('.verification').waitFor();
+  assert.match(await p.locator('.site-output tbody').innerText(),/伦敦滑铁卢.*WAT/s);
+  assert.match(await p.locator('.trial-log-body').innerText(),/可选，跳过/);
+  await click(p,'back-category'); await enter(p,'tickets','city-tickets');
+  await step(p,4);
+  assert.match(await p.locator('.verification').innerText(),/站点返回 5.*可采用 2/);
+  assert.equal(await p.locator('.trial-log tbody tr').filter({hasText:'按结果列过滤'}).count(),3);
+  await p.locator('.verification summary').click();
+  assert.match(await p.locator('.verification details').innerText(),/G701.*二等座/s);
+  assert.doesNotMatch(await p.locator('.verification details').innerText(),/上海南|杭州西|一等座/);
+  await click(p,'back-category'); await click(p,'trial-schedule'); await step(p);
+  assert.match(await p.getByRole('alert').innerText(),/没有余票字段/);
+  await click(p,'back-category'); await click(p,'trial-rail');
+  await p.getByRole('heading',{name:'此网页需要登录'}).waitFor(); await p.getByRole('button',{name:'登录此网页'}).click();
+  await click(p,'agent-entry'); await click(p,'use-detected'); await click(p,'send-code');
+  await p.getByTestId('sms-code').fill('246810'); await click(p,'sms-submit'); await click(p,'verify-save');
+  await click(p,'trial-rail'); await step(p,4);
+  assert.match(await p.locator('.verification').innerText(),/站点返回 2.*可采用 2/);
+  assert.match(await p.locator('.trial-log-body').innerText(),/选中候选.*上海虹桥.*AOH/);
+});
+test('editing a schema works for a custom page, persists, and invalidates its verified method',async t=>{
+  const p=await open(t,{width:390,height:844});
+  await click(p,'new-category'); const dlg=p.getByRole('dialog');
+  await dlg.getByLabel('分类名称').fill('库存试点');
+  await click(p,'save');await dlg.waitFor({state:'hidden'});
+  await click(p,'add-page');await dlg.getByLabel('网页名称').fill('库存入口');await dlg.getByLabel('查询或正文入口 URL').fill('https://my.example/catalog');
+  await dlg.getByLabel('访问方式').selectOption('public');
+  await click(p,'add-field'); let f=dlg.getByTestId('schema-row').first(); await f.getByLabel('字段名').fill('型号');
+  await click(p,'add-field'); f=dlg.getByTestId('schema-row').nth(1); await f.getByLabel('字段名').fill('数量');
+  await f.getByLabel('类型').selectOption('number');await f.getByLabel('必填').uncheck();
+  await click(p,'save');await dlg.waitFor({state:'hidden'});
+  const row=p.locator('tr[data-page-id]').filter({hasText:'库存入口'});
+  await row.getByRole('button',{name:'试查',exact:true}).click();await question(p).fill('型号=demo-A');await step(p,4);
+  await click(p,'save-trial');await click(p,'back-category');
+  await row.locator('summary').click();await row.getByRole('button',{name:'编辑网页',exact:true}).click();
+  await dlg.getByTestId('schema-row').nth(1).getByLabel('必填').check();await click(p,'save');await dlg.waitFor({state:'hidden'});
+  await row.getByText('查询配置已变更，待复验').waitFor();await row.getByRole('button',{name:'试查',exact:true}).click();
+  await step(p); assert.match(await p.getByRole('alert').innerText(),/数量.*缺少必填/);
+  await question(p).fill('型号=demo-A;数量=3');await step(p,4);await p.getByTestId('save-trial').waitFor();
+  await p.getByRole('button',{name:'Switch to English'}).click();await p.getByRole('button',{name:'Use dark theme'}).click();
+  await question(p).fill('型号=demo-A;数量=3');await step(p,4);
+  assert.match(await p.locator('.verification').innerText(),/Result verified/);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.equal(await p.getByTestId('playground').getAttribute('href'),'http://localhost:8080/playground');
+});
