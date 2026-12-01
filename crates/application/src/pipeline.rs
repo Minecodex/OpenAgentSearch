@@ -2,12 +2,17 @@ use crate::engine::{Run, protocol, terminal};
 use futures::{StreamExt, stream};
 use oas_domain::{Command, Error, Hit, Result, canonical_url, success};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::{collections::HashSet, time::Duration};
 
 impl Run<'_> {
+    fn result_identity(&self, hit: &Hit, directed: bool) -> String {
+        if directed {
+            hit.call_id.clone()
+        } else {
+            self.page_identity(&hit.url).unwrap()
+        }
+    }
+
     pub async fn execute(&mut self, op: &str, command: &Command) -> Result<Value> {
         if op == "content" {
             let url = command.url.as_deref().unwrap();
@@ -15,13 +20,16 @@ impl Run<'_> {
                 .pool("reader", "extract", json!({"url":url}), command)
                 .await?;
             let article = page.article.as_ref().unwrap();
-            let data = article.data(
+            let mut data = article.data(
                 url,
                 page.value["final_url"].as_str(),
                 command
                     .max_chars
                     .unwrap_or(self.snapshot.project.body_limit),
             );
+            if page.value["truncated"] == true {
+                data["truncated"] = json!(true);
+            }
             self.material(&page.call_id, url, &page.value, Some(article), None);
             self.article_length(
                 &page.call_id,
@@ -47,11 +55,16 @@ impl Run<'_> {
         }
         let question = command.query.as_deref().unwrap().trim();
         let language = command.language.clone();
-        let mut queries = vec![(0, question.to_owned())];
-        let mut loss = false;
-        if op == "summary" {
-            let endpoint = self.model_endpoint()?;
-            if !self.request_fits(
+        let sites = self.site_search(command, op).await?;
+        let directed = sites.is_some();
+        let (hits, mut loss, engine_answer, search_cards) = if let Some(results) = sites {
+            (results.hits, results.partial, None, Vec::new())
+        } else {
+            let mut queries = vec![(0, question.to_owned())];
+            let mut loss = false;
+            if op == "summary" {
+                let endpoint = self.model_endpoint()?;
+                if !self.request_fits(
                 endpoint,
                 "score",
                 &json!({"query":question,"batch_id":"B1","candidates":[{"candidate_id":"c1","title":"","snippet":""}]}),
@@ -63,62 +76,62 @@ impl Run<'_> {
                     "The query and model instructions exceed the input budget.",
                 ));
             }
-            if self.snapshot.project.rewrite_count > 0 {
-                let input = json!({"query":question,"language":language,"rewrite_count":self.snapshot.project.rewrite_count});
-                let mut rewriting = self.fork();
-                rewriting.deadline = tokio::time::Instant::now()
-                    + (self.total_deadline - tokio::time::Instant::now()) / 6;
-                match rewriting.model("rewrite", &input).await {
-                    Ok(output) => {
-                        let (accepted, entries) = crate::rewrite::accepted(
-                            question,
-                            &output.value,
-                            self.snapshot.project.rewrite_count,
-                        );
-                        let reason = accepted.is_empty().then_some("no_usable_rewrite");
-                        crate::rewrite::annotate(
-                            &mut self.journal.lock().unwrap(),
-                            Some(&output.call_id),
-                            self.snapshot.project.rewrite_count,
-                            entries,
-                            accepted.len(),
-                            reason,
-                            self.snapshot.project.search_original_query,
-                        );
-                        for query in accepted {
-                            queries.push((queries.len(), query));
+                if self.snapshot.project.rewrite_count > 0 {
+                    let input = json!({"query":question,"language":language,"rewrite_count":self.snapshot.project.rewrite_count});
+                    let mut rewriting = self.fork();
+                    rewriting.deadline = tokio::time::Instant::now()
+                        + (self.total_deadline - tokio::time::Instant::now()) / 6;
+                    match rewriting.model("rewrite", &input).await {
+                        Ok(output) => {
+                            let (accepted, entries) = crate::rewrite::accepted(
+                                question,
+                                &output.value,
+                                self.snapshot.project.rewrite_count,
+                            );
+                            let reason = accepted.is_empty().then_some("no_usable_rewrite");
+                            crate::rewrite::annotate(
+                                &mut self.journal.lock().unwrap(),
+                                Some(&output.call_id),
+                                self.snapshot.project.rewrite_count,
+                                entries,
+                                accepted.len(),
+                                reason,
+                                self.snapshot.project.search_original_query,
+                            );
+                            for query in accepted {
+                                queries.push((queries.len(), query));
+                            }
+                        }
+                        Err(error) => {
+                            if terminal(&error) {
+                                return Err(error);
+                            }
+                            crate::rewrite::annotate(
+                                &mut self.journal.lock().unwrap(),
+                                None,
+                                self.snapshot.project.rewrite_count,
+                                Vec::new(),
+                                0,
+                                Some(&error.code),
+                                self.snapshot.project.search_original_query,
+                            );
                         }
                     }
-                    Err(error) => {
-                        if terminal(&error) {
-                            return Err(error);
-                        }
-                        crate::rewrite::annotate(
-                            &mut self.journal.lock().unwrap(),
-                            None,
-                            self.snapshot.project.rewrite_count,
-                            Vec::new(),
-                            0,
-                            Some(&error.code),
-                            self.snapshot.project.search_original_query,
-                        );
+                }
+                if !self.snapshot.project.search_original_query {
+                    queries.retain(|(i, _)| *i != 0);
+                    if queries.is_empty() {
+                        return Err(Error::new(
+                            "QUERY_REWRITE_FAILED",
+                            502,
+                            "未生成可用的改写查询，且项目已关闭原问题搜索。请稍后重试或启用原问题搜索。",
+                            "No usable rewritten query was generated and original-query search is disabled. Retry or enable original-query search.",
+                        ));
                     }
                 }
             }
-            if !self.snapshot.project.search_original_query {
-                queries.retain(|(i, _)| *i != 0);
-                if queries.is_empty() {
-                    return Err(Error::new(
-                        "QUERY_REWRITE_FAILED",
-                        502,
-                        "未生成可用的改写查询，且项目已关闭原问题搜索。请稍后重试或启用原问题搜索。",
-                        "No usable rewritten query was generated and original-query search is disabled. Retry or enable original-query search.",
-                    ));
-                }
-            }
-        }
-        self.journal.lock().unwrap().plan_variants(&queries);
-        let jobs=queries.iter().map(|(i,query)|{
+            self.journal.lock().unwrap().plan_variants(&queries);
+            let jobs=queries.iter().map(|(i,query)|{
             let child=self.fork();let query_language=language.clone();let mut input=json!({"query":query,"language":language,"time_range":command.time_range,"count":command.count.unwrap_or(self.snapshot.project.search_limit),"variant_id":format!("Q{i}")});
             if let Some(region)=&command.region {input["region"]=json!(region);}
             async move{
@@ -161,48 +174,50 @@ impl Run<'_> {
                 (*i,result)
             }
         }).collect::<Vec<_>>();
-        let mut replies = stream::iter(jobs)
-            .buffer_unordered(4)
-            .collect::<Vec<_>>()
-            .await;
-        replies.sort_by_key(|r| r.0);
-        let mut hits = Vec::<Hit>::new();
-        let mut engine_answer = None;
-        let mut search_cards = Vec::new();
-        let mut successes = 0;
-        let mut last_error = Error::unavailable();
-        for (variant, result) in replies {
-            match result {
-                Ok((values, partial, card, cards)) => {
-                    if variant == 0 {
-                        engine_answer = card;
+            let mut replies = stream::iter(jobs)
+                .buffer_unordered(4)
+                .collect::<Vec<_>>()
+                .await;
+            replies.sort_by_key(|r| r.0);
+            let mut hits = Vec::<Hit>::new();
+            let mut engine_answer = None;
+            let mut search_cards = Vec::new();
+            let mut successes = 0;
+            let mut last_error = Error::unavailable();
+            for (variant, result) in replies {
+                match result {
+                    Ok((values, partial, card, cards)) => {
+                        if variant == 0 {
+                            engine_answer = card;
+                        }
+                        search_cards.extend(cards);
+                        successes += 1;
+                        loss |= partial;
+                        hits.extend(values);
                     }
-                    search_cards.extend(cards);
-                    successes += 1;
-                    loss |= partial;
-                    hits.extend(values);
-                }
-                Err(error) => {
-                    if terminal(&error) {
-                        return Err(error);
+                    Err(error) => {
+                        if terminal(&error) {
+                            return Err(error);
+                        }
+                        loss = true;
+                        last_error = error;
                     }
-                    loss = true;
-                    last_error = error;
                 }
             }
-        }
-        if successes == 0 {
-            return Err(last_error);
-        }
-        let mut indexes = HashMap::new();
-        let mut unique = Vec::new();
-        for hit in &hits {
-            let key = self.page_identity(&hit.url).unwrap();
-            if let std::collections::hash_map::Entry::Vacant(entry) = indexes.entry(key) {
-                entry.insert(unique.len());
-                unique.push(hit.clone());
+            if successes == 0 {
+                return Err(last_error);
             }
-        }
+            (hits, loss, engine_answer, search_cards)
+        };
+        // Directed hits represent completed page/parameter/constraint/mode groups.
+        // Two groups can return distinct verified evidence at the same canonical URL.
+
+        let mut seen = HashSet::new();
+        let mut unique: Vec<_> = hits
+            .iter()
+            .filter(|hit| seen.insert(self.result_identity(hit, directed)))
+            .cloned()
+            .collect();
         let (span, started) = self.begin("dedup", json!({"raw_candidates":hits.len()}));
         self.end(
             &span,
@@ -264,7 +279,7 @@ impl Run<'_> {
             return Ok(self.empty());
         }
         let mut candidates=unique.iter().enumerate().map(|(i,hit)|{
-            let matches=hits.iter().filter(|h|self.page_identity(&h.url)==self.page_identity(&hit.url)).map(|h|{let mut m=json!({"variant_id":h.variant_id,"call_id":h.call_id,"url":h.url,"rank":h.rank});if let Some(origin)=&h.cache{m["cache"]=json!(origin);}m}).collect::<Vec<_>>();
+            let matches=hits.iter().filter(|h|self.result_identity(h,directed)==self.result_identity(hit,directed)).map(|h|{let mut m=json!({"variant_id":h.variant_id,"call_id":h.call_id,"url":h.url,"rank":h.rank});if let Some(origin)=&h.cache{m["cache"]=json!(origin);}m}).collect::<Vec<_>>();
             json!({"candidate_id":format!("c{}",i+1),"url":hit.url,"title":hit.title,"snippet_preview":hit.snippet,"hits":matches,"relevant":null,"score":null,"score_batch_id":null,"score_call_id":null,"selected":false,"selection_reason":null,"source_id":null,"material":null,"reader_call_ids":[]})
         }).collect::<Vec<_>>();
         self.evidence("candidates", json!(candidates));
@@ -302,6 +317,9 @@ impl Run<'_> {
                 .any(|candidate| candidate["relevant"].is_null())
             {
                 return Err(protocol("MODEL_FAILED"));
+            }
+            if directed {
+                return Err(oas_domain::sites::insufficient_evidence());
             }
             return Ok(self.empty());
         }
@@ -363,6 +381,8 @@ impl Run<'_> {
         if sources.is_empty() {
             return if loss {
                 Err(source_error.unwrap_or_else(|| protocol("CONTENT_UNAVAILABLE")))
+            } else if directed {
+                Err(oas_domain::sites::insufficient_evidence())
             } else {
                 Ok(self.empty())
             };
@@ -384,6 +404,8 @@ impl Run<'_> {
         let Some(answer) = analysis.answer else {
             return if let Some(error) = analysis.error.or(source_error) {
                 Err(error)
+            } else if directed {
+                Err(oas_domain::sites::insufficient_evidence())
             } else {
                 Ok(self.empty())
             };

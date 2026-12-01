@@ -23,6 +23,7 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 
 const HOST: &str = "oas.native";
 const EXTENSION: &str = "native@openagentsearch.local";
+static STARTING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 type Replies = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 pub struct Browser {
@@ -34,13 +35,13 @@ pub struct Browser {
     task: tokio::task::JoinHandle<()>,
 }
 
-fn extension() -> Result<Vec<u8>> {
+fn extension(storage: &Value) -> Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let manifest = json!({"manifest_version":2,"name":"OpenAgentSearch browser controller","version":"1.0.0",
         "browser_specific_settings":{"gecko":{"id":EXTENSION}},
         "permissions":["nativeMessaging","tabs","contextualIdentities","cookies","webRequest","webRequestBlocking","<all_urls>"],
-        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","background.js"]},
-        "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","content.js"],"run_at":"document_start"}]});
+        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","site-freshness.js","site-background.js","background.js"]},
+        "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","site-dom.js","site-auth.js","site-freshness.js","site-archive.js","content.js"],"run_at":"document_start"}]});
     let files = [
         ("manifest.json", manifest.to_string()),
         (
@@ -60,6 +61,20 @@ fn extension() -> Result<Vec<u8>> {
         ("resources.js", include_str!("native/resources.js").into()),
         ("background.js", include_str!("native/background.js").into()),
         ("form.js", include_str!("native/form.js").into()),
+        (
+            "site-background.js",
+            include_str!("native/site-background.js").into(),
+        ),
+        (
+            "site-freshness.js",
+            include_str!("native/site-freshness.js").into(),
+        ),
+        ("site-dom.js", include_str!("native/site-dom.js").into()),
+        ("site-auth.js", include_str!("native/site-auth.js").into()),
+        (
+            "site-archive.js",
+            include_str!("native/site-archive.js").into(),
+        ),
         ("dom-text.js", include_str!("native/dom-text.js").into()),
         (
             "search-material.js",
@@ -95,6 +110,20 @@ fn extension() -> Result<Vec<u8>> {
         zip.start_file(name, SimpleFileOptions::default())?;
         zip.write_all(content.as_bytes())?;
     }
+    for (index, (origin, entries)) in storage.as_object().into_iter().flatten().enumerate() {
+        let scoped = json!({(origin):entries});
+        zip.start_file(
+            format!("session-state-{index}.js"),
+            SimpleFileOptions::default(),
+        )?;
+        zip.write_all(
+            format!(
+                "(()=>{{const OAS_SESSION_STORAGE={scoped};\n{}\n}})();",
+                include_str!("native/session-state.js")
+            )
+            .as_bytes(),
+        )?;
+    }
     Ok(zip.finish()?.into_inner())
 }
 
@@ -103,10 +132,48 @@ fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str) -> Result<(
     let profile = root.join("profile");
     let hosts = root.join("home/.mozilla/native-messaging-hosts");
     std::fs::create_dir_all(profile.join("extensions"))?;
+    if let Ok(certificate) = std::env::var("SSL_CERT_FILE") {
+        let database = format!("sql:{}", profile.display());
+        if !profile.join("cert9.db").exists()
+            && !std::process::Command::new("certutil")
+                .args(["-N", "-d", &database, "--empty-password"])
+                .status()?
+                .success()
+        {
+            anyhow::bail!("could not initialize Firefox certificate database");
+        }
+        let _ = std::process::Command::new("certutil")
+            .args(["-D", "-d", &database, "-n", "OpenAgentSearch configured CA"])
+            .output();
+        if !std::process::Command::new("certutil")
+            .args([
+                "-A",
+                "-d",
+                &database,
+                "-n",
+                "OpenAgentSearch configured CA",
+                "-t",
+                "C,,",
+                "-i",
+                &certificate,
+            ])
+            .status()?
+            .success()
+        {
+            anyhow::bail!("could not import configured Firefox certificate authority");
+        }
+    }
     std::fs::create_dir_all(&hosts)?;
+    let session_file = profile.join("oas-session.json");
+    let session: Value = if session_file.exists() {
+        serde_json::from_slice(&std::fs::read(&session_file)?)
+            .context("SITE_PROFILE_RESTORE_FAILED")?
+    } else {
+        json!({})
+    };
     std::fs::write(
         profile.join("extensions").join(format!("{EXTENSION}.xpi")),
-        extension()?,
+        extension(&session.get("storages").cloned().unwrap_or(json!({})))?,
     )?;
     std::fs::write(
         hosts.join(format!("{HOST}.json")),
@@ -121,6 +188,8 @@ fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str) -> Result<(
         "xpinstall.signatures.required":false,"extensions.autoDisableScopes":0,"extensions.enabledScopes":15,"extensions.startupScanScopes":15,
         "browser.startup.page":0,"browser.startup.homepage":"about:blank","browser.sessionstore.resume_from_crash":false,
         "browser.shell.checkDefaultBrowser":false,"browser.aboutwelcome.enabled":false,"browser.newtabpage.enabled":false,
+        "browser.formfill.enable":false,"signon.rememberSignons":false,"signon.autofillForms":false,
+        "extensions.formautofill.addresses.enabled":false,"extensions.formautofill.creditCards.enabled":false,
         "browser.cache.disk.enable":true,"browser.cache.memory.enable":true,"browser.cache.disk.capacity":32768,
         "browser.cache.disk.parent_directory":profile.join("http-cache"),
         "network.proxy.type":1,"network.proxy.http":"127.0.0.1","network.proxy.http_port":proxy_port,
@@ -154,7 +223,20 @@ impl Drop for Pending {
 
 impl Browser {
     pub async fn start(proxy_port: u16) -> Result<Self> {
+        Self::start_site(proxy_port, None, None).await
+    }
+    pub async fn start_site(
+        proxy_port: u16,
+        profile: Option<&str>,
+        display: Option<&str>,
+    ) -> Result<Self> {
+        let _starting = STARTING.acquire().await?;
         let root = tempfile::Builder::new().prefix("oas-native-").tempdir()?;
+        if let Some(profile) = profile {
+            std::fs::create_dir_all(root.path().join("profile"))?;
+            crate::site_profile::restore(&root.path().join("profile"), profile)
+                .map_err(|_| anyhow::anyhow!("SITE_PROFILE_RESTORE_FAILED"))?;
+        }
         let socket = root.path().join("bridge.sock");
         let listener = UnixListener::bind(&socket)?;
         let token = format!("{}{}", oas_domain::id(), oas_domain::id());
@@ -162,11 +244,17 @@ impl Browser {
         let mut command =
             Command::new(std::env::var("FIREFOX_BINARY").unwrap_or_else(|_| "firefox".into()));
         let debug = std::env::var("OAS_NATIVE_DEBUG").as_deref() == Ok("1");
+        if let Some(display) = display {
+            command.env("DISPLAY", display).arg("--kiosk");
+        } else {
+            command.arg("-headless");
+        }
         command
-            .args(["-headless", "-no-remote", "-profile"])
+            .args(["-no-remote", "-profile"])
             .arg(root.path().join("profile"))
             .args(["--width", "1440", "--height", "1000", "about:blank"])
             .env("HOME", root.path().join("home"))
+            .env("LC_ALL", "C.UTF-8")
             .env("XDG_CONFIG_HOME", root.path().join("home/.config"))
             .env("XDG_CACHE_HOME", root.path().join("home/.cache"))
             .stdout(if debug {
@@ -233,7 +321,47 @@ impl Browser {
         if state["driver"] != "native_messaging" || state["webdriver"] != false {
             bail!("native browser automation state invalid")
         }
+        let session_file = browser._profile.path().join("profile/oas-session.json");
+        if session_file.exists() {
+            let session: Value = serde_json::from_slice(&std::fs::read(&session_file)?)
+                .context("SITE_PROFILE_RESTORE_FAILED")?;
+            let cookies = session["cookies"].as_array().cloned().unwrap_or_default();
+            let origins = session["storages"]
+                .as_object()
+                .map(|map| map.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            browser
+                .call(
+                    "site_restore",
+                    json!({"cookies":[],"storage_origins":origins}),
+                    Duration::from_secs(5),
+                )
+                .await
+                .context("SITE_PROFILE_RESTORE_FAILED")?;
+            for chunk in cookies.chunks(64) {
+                browser
+                    .call(
+                        "site_restore",
+                        json!({"cookies":chunk}),
+                        Duration::from_secs(5),
+                    )
+                    .await
+                    .context("SITE_PROFILE_RESTORE_FAILED")?;
+            }
+        }
         Ok(browser)
+    }
+
+    pub async fn snapshot(&mut self) -> Result<String> {
+        let state = self
+            .call("site_export", json!({}), Duration::from_secs(3))
+            .await?;
+        std::fs::write(
+            self._profile.path().join("profile/oas-session.json"),
+            serde_json::to_vec(&state)?,
+        )?;
+        self._process.shutdown().await;
+        crate::site_profile::snapshot(&self._profile.path().join("profile"))
     }
 
     pub async fn call(&self, op: &str, args: Value, timeout: Duration) -> Result<Value> {
@@ -264,6 +392,9 @@ impl Browser {
                         .into(),
                 }));
             }
+            if code.starts_with("SITE_") {
+                bail!("{code}");
+            }
             bail!(
                 "{}",
                 match code {
@@ -285,5 +416,28 @@ impl Browser {
 impl Drop for Browser {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    #[test]
+    fn restored_origins_on_the_same_host_cannot_seed_each_others_session_storage() {
+        let bytes=extension(&json!({"https://example.test:1":[["token","first-session"]],"https://example.test:2":[["token","second-session"]]})).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut first = String::new();
+        zip.by_name("session-state-0.js")
+            .unwrap()
+            .read_to_string(&mut first)
+            .unwrap();
+        let mut second = String::new();
+        zip.by_name("session-state-1.js")
+            .unwrap()
+            .read_to_string(&mut second)
+            .unwrap();
+        assert!(first.contains("first-session") && !first.contains("second-session"));
+        assert!(second.contains("second-session") && !second.contains("first-session"));
     }
 }

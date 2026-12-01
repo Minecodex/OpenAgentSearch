@@ -2,14 +2,26 @@ import {test,before,after} from 'node:test';
 import {assert,prove} from './proof.mjs';
 import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
+import {writeFile} from 'node:fs/promises';
 import {base,upstream,server,cookie,setup,close,admin,endpoint,project,business,recorded,editable,sql,sleep} from './context.mjs';
 const require=createRequire(new URL('../../web/package.json',import.meta.url));
 const {chromium}=require('playwright-core');
 let made,browser,modelBudget;const errors=[];
 before(async()=>{await setup();sql('SELECT 1;');modelBudget=await admin('settings/cache-model-budgets');await admin('settings/cache-model-budgets',{expected_version:modelBudget.version,concurrency:2,rpm:100},'PUT');made=await project({cache_enabled:true,search_limit:10,source_limit:2},{search:await endpoint('search','cache'),reader:await endpoint('reader','',{provider:'tavily',base_url:upstream})});});
-after(async()=>{await browser?.close();if(modelBudget){const current=await admin('settings/cache-model-budgets');await admin('settings/cache-model-budgets',{expected_version:current.version,concurrency:modelBudget.concurrency,rpm:modelBudget.rpm},'PUT');}close();assert.deepEqual(errors,[]);});
+after(async()=>{
+ try{
+  const state=sql("SELECT json_build_object('requests',(SELECT json_agg(json_build_object('id',r.id,'scope',r.project_id,'query',r.record->'query_preview','status',r.record->'status','incomplete',r.payload->'incomplete_reasons','cache',r.payload->'evidence'->'cache_lookups','execution',r.payload->'execution_summary')) FROM requests r WHERE COALESCE(r.payload->'request_payload'->>'query',r.record->>'query_preview') IN ('plan2-three rainfall','verify-weak Ubuntu 13.04')),'jobs',(SELECT json_agg(to_jsonb(j)-'input') FROM cache_jobs j),'snapshots',(SELECT json_agg(to_jsonb(s)-'body') FROM cache_snapshots s))");
+  await writeFile('artifacts/cache-state-'+process.env.OAS_RUN_ID+'.json',state);
+ }finally{
+  await browser?.close();if(modelBudget){const current=await admin('settings/cache-model-budgets');await admin('settings/cache-model-budgets',{expected_version:current.version,concurrency:modelBudget.concurrency,rpm:modelBudget.rpm},'PUT');}close();
+ }
+ assert.deepEqual(errors,[]);
+});
 async function eventually(check,timeout=120000){const end=Date.now()+timeout;let value;while(Date.now()<end){value=await check();if(value)return value;await sleep(200);}throw Error('Cache condition did not settle: '+value+' '+sql(`SELECT COALESCE(json_agg(x),'[]') FROM (SELECT kind,state,attempts,last_error FROM cache_jobs WHERE scope='${made.project.id}' AND state IN ('waiting','retry','running')) x;`));}
-async function trace(value){await recorded(value.request_id);return admin('requests/'+value.request_id+'/export');}
+// Indexed list metadata can precede body work. Steady-state reuse assertions
+// need the seed's own bounded workers to finish before measuring the lookup.
+const settleSeed=scope=>eventually(()=>Number(sql("SELECT count(*) FROM cache_jobs WHERE scope='"+scope+"' AND state IN ('waiting','retry','running')"))===0);
+async function trace(value){await recorded(value.request_id);const result=await admin('requests/'+value.request_id+'/export');await writeFile('artifacts/cache-trace-'+value.request_id+'.json',JSON.stringify(result));return result;}
 const active=()=>Number(sql(`SELECT count(*) FROM cache_jobs WHERE scope='${made.project.id}' AND state IN ('waiting','retry','running');`));
 const refs=()=>JSON.parse(sql(`SELECT COALESCE(json_agg(json_build_object('text',body->'query'->>'text','total',total)),'[]') FROM cache_registry WHERE scope='${made.project.id}' AND kind='list';`));
 test('default-off project keeps ordinary routing; enabled project stores all ten raw hits before display truncation',()=>prove('P02.capture',async()=>{
@@ -33,6 +45,7 @@ test('one exact logical question reuses its raw list without a real search or an
 test('two different high-confidence questions combine candidates and each receives one reference',()=>prove('P02.double',async()=>{
  const second=await business(made,'list',{query:'plan2-seed-b rainfall',count:1});assert.equal(second.data.items.length,1);
  await eventually(()=>Number(sql(`SELECT count(DISTINCT question) FROM cache_snapshots WHERE scope='${made.project.id}' AND indexed;`))===2);
+ await settleSeed(made.project.id);
  const before=refs();const merged=await business(made,'list',{query:'plan2-merge rainfall',count:10});
  assert.equal(merged.data.items.length,10);assert.equal(new Set(merged.data.items.map(i=>i.url)).size,10);
  const evidence=await trace(merged);assert.equal(evidence.evidence.cache_lookups[0].questions.length,2);assert.ok(!evidence.calls.some(c=>c.kind==='search'));
@@ -67,6 +80,7 @@ test('cache query deadline falls back to project routing when embedding exceeds 
  const counted=await fetch('http://127.0.0.1:18790/count?query='+encodeURIComponent('plan2-delay rainfall'));
  assert.equal(await counted.json(),1,'slow foreground embedding must not restart during ranking');
  await eventually(()=>Number(sql(`SELECT count(*) FROM cache_snapshots WHERE scope='${made.project.id}' AND body->'query'->>'text'='plan2-delay rainfall' AND indexed;`))===1);
+ await settleSeed(made.project.id);
  const recovered=await business(made,'list',{query:'plan2-delay rainfall',count:1});const exact=await trace(recovered);
  assert.equal(exact.evidence.cache_lookups[0].degraded,true);assert.ok(!exact.calls.some(c=>c.kind==='search'));
 }));
@@ -96,11 +110,14 @@ test('regional summary refresh preserves its query identity and actually runs th
  const region='Hangzhou',first='plan2-regional guide',next='plan2-regional question';
  await business(p,'summary',{query:first,region,source_count:1});
  await eventually(()=>Number(sql(`SELECT count(*) FROM cache_snapshots WHERE scope='${p.project.id}' AND indexed;`))===1);
+ await settleSeed(p.project.id);
  const answer=await business(p,'summary',{query:next,region,source_count:1});
  assert.equal((await trace(answer)).evidence.cache_lookups[0].search_needed,true);
  await eventually(()=>Number(sql(`SELECT count(*) FROM cache_snapshots WHERE scope='${p.project.id}' AND indexed AND body->'query'->>'text'='${next}' AND body->'query'->>'region'='${region}' AND source='00000000-0000-4000-8000-000000000001';`))===1);
  assert.ok(server.requests.some(r=>r.method==='GET'&&['/search','/s'].includes(r.path)&&r.request_url.includes('plan2-regional')));
- await business(p,'list',{query:first,region},400);
+ const regionalList=await business(p,'list',{query:first,region});
+ assert.ok(['success','partial'].includes(regionalList.status));
+ await settleSeed(p.project.id);
 }));
 
 test('a failed snapshot write causes a real refresh retry before the task reports completion',()=>prove('P02.retry',async()=>{
@@ -108,6 +125,7 @@ test('a failed snapshot write causes a real refresh retry before the task report
  const seed='plan2-ack seed',question='plan2-ack retry';
  await business(p,'list',{query:seed,count:1});
  await eventually(()=>Number(sql(`SELECT count(*) FROM cache_snapshots WHERE scope='${p.project.id}' AND indexed;`))===1);
+ await settleSeed(p.project.id);
  // PostgreSQL sequences advance outside a failed transaction. Reject exactly
  // the first write for this query in the isolated acceptance database.
  sql(`CREATE SEQUENCE fixture_cache_receipt_attempt;
@@ -122,9 +140,14 @@ test('a failed snapshot write causes a real refresh retry before the task report
  try{
   const hit=await business(p,'list',{query:question,count:1});assert.equal((await trace(hit)).evidence.cache_lookups[0].search_needed,true);
   const job=await eventually(()=>JSON.parse(sql(`SELECT COALESCE((SELECT json_build_object('attempts',attempts,'deadline',deadline,'created',created_at,'limit',attempt_limit) FROM cache_jobs WHERE scope='${p.project.id}' AND kind='list' AND state='completed' AND input->'query'->>'text'='${question}' LIMIT 1),'null'::json);`)));
-  assert.equal(job.attempts,2);assert.equal(job.limit,3);assert.equal(job.deadline-job.created,1800000);
+  assert.equal(job.limit,3);assert.ok(job.attempts>=2&&job.attempts<=job.limit);assert.equal(job.deadline-job.created,1800000);
   const phases=JSON.parse(sql(`SELECT phases FROM cache_jobs WHERE scope='${p.project.id}' AND target=(SELECT question FROM cache_snapshots WHERE scope='${p.project.id}' AND body->'query'->>'text'='${question}') AND kind='list';`));
-  assert.ok(phases.some(p=>p.stage==='round_result'&&p.state==='retry'&&p.error));assert.ok(phases.some(p=>p.stage==='material_committed'));
+  assert.equal(job.attempts,new Set(phases.filter(p=>p.stage==='dispatched').map(p=>p.lease)).size);
+  const rounds=phases.flatMap((phase,index)=>phase.stage==='dispatched'?[index]:[]);
+  for(let index=0;index<rounds.length-1;index++)assert.ok(phases.slice(rounds[index],rounds[index+1]).some(phase=>phase.stage==='round_result'&&phase.state==='retry'&&phase.error),'every extra dispatch must follow an explained failed round');
+  assert.equal(Number(sql('SELECT last_value FROM fixture_cache_receipt_attempt;')),2,'the first actual write fails and exactly one subsequent write commits');
+  const committed=phases.findIndex(p=>p.stage==='material_committed');assert.ok(committed>0);
+  assert.ok(phases.slice(0,committed).some(p=>p.stage==='round_result'&&p.state==='retry'&&p.error));
 
   assert.equal(Number(sql(`SELECT count(*) FROM cache_snapshots WHERE scope='${p.project.id}' AND body->'query'->>'text'='${question}';`)),1);
  }finally{sql('DROP TRIGGER fixture_cache_receipt ON cache_snapshots; DROP FUNCTION fixture_cache_receipt(); DROP SEQUENCE fixture_cache_receipt_attempt;');}
@@ -149,6 +172,7 @@ test('cached exact list retains the original browser cards without another searc
  const query='plan2-weather-card-ai-card';
  const initial=await business(p,'list',{query,count:1});assert.ok(initial.data.cards?.length);
  await eventually(()=>Number(sql(`SELECT count(*) FROM cache_snapshots WHERE scope='${p.project.id}' AND indexed;`))===1);
+ await settleSeed(p.project.id);
  const hit=await business(p,'list',{query,count:1});
  assert.deepEqual(hit.data.cards,initial.data.cards);assert.ok(!(await trace(hit)).calls.some(c=>c.kind==='search'));
  assert.ok(initial.data.engine_answer?.sources.length);
@@ -192,6 +216,7 @@ test('explicit dates never reuse a different dated snapshot at identical cosine 
  const previous='plan2-date rainfall on 2026-11-26';
  await business(p,'list',{query:previous,count:1});
  await eventually(()=>Number(sql("SELECT count(*) FROM cache_snapshots WHERE indexed AND scope='"+p.project.id+"'"))===1);
+ await settleSeed(p.project.id);
  const today=await business(p,'list',{query:'plan2-date rainfall on 2026-11-27',count:1});
  const record=await trace(today);
  assert.equal(record.evidence.cache_lookups[0].hit,false);
@@ -228,6 +253,7 @@ test('v2 verifies material from both recall lanes and respects explicit version 
  assert.equal(adminView.binding.handler,'v2');assert.equal(adminView.matcher.configured,true);
  await business(p,'list',{query:'plan2-proof desktop startup',count:1});
  await eventually(()=>Number(sql("SELECT count(*) FROM cache_snapshots WHERE indexed AND scope='"+scope+"'"))===1);
+ await settleSeed(scope);
  const accepted=await trace(await business(p,'list',{query:'verify-weak Ubuntu 13.04',count:1}));
  const match=accepted.evidence.cache_lookups[0];
  assert.equal(match.hit,true);assert.equal(match.search_needed,true);assert.equal(match.verification.state,'verified');
@@ -251,6 +277,7 @@ test('v2 matcher timeout and unexpected model revision fall back within the shar
  await business(p,'list',{query:q,count:1});
  await business(p,'list',{query:'plan2-matcher other',count:1});
  await eventually(()=>Number(sql("SELECT count(*) FROM cache_snapshots WHERE indexed AND scope='"+p.project.id+"'"))===2);
+ await settleSeed(p.project.id);
  const repeated=await trace(await business(p,'list',{query:q,count:1}));
  assert.equal(repeated.evidence.cache_lookups[0].degraded,true);
  assert.ok(!repeated.calls.some(c=>c.kind==='search'));
@@ -268,6 +295,7 @@ test('v2 rechecks approved evidence after in-flight inference',()=>prove('P02.ve
  await business(p,'list',{query:'plan2-proof fence seed',count:1});
  await eventually(()=>Number(sql("SELECT count(*) FROM cache_snapshots WHERE indexed AND scope='"+p.project.id+"'"))===1);
  const query='plan2-hold-verify fence',control='http://127.0.0.1:18790/matcher-hold?query='+encodeURIComponent(query);
+ await settleSeed(p.project.id);
  const pending=business(p,'list',{query,count:1});
  try {
   const until=Date.now()+2500;
@@ -296,6 +324,7 @@ test('cache overview and the project switch render in Chinese, English, light an
  const uiQuery='plan2-proof console result list';
  await business(uiProject,'list',{query:uiQuery,count:1});
  await eventually(()=>Number(sql("SELECT count(*) FROM cache_snapshots WHERE indexed AND scope='"+uiProject.project.id+"'"))===1);
+ await settleSeed(uiProject.project.id);
  const cached=await trace(await business(uiProject,'list',{query:uiQuery,count:1}));
  const lookup=cached.evidence.cache_lookups[0];
  const archivedHits=cached.evidence.variants.find(v=>v.cache_lookup_id===lookup.lookup_id).hits;

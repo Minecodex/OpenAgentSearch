@@ -26,6 +26,9 @@ browser:
     limits: {memory: 5Gi}
 history:
   retentionDays: 7
+geodata:
+  enabled: true
+  extraEnv: []
 service:
   type: ClusterIP
   port: 80

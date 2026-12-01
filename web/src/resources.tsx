@@ -1,6 +1,7 @@
 import { OverflowText } from "./overflow-text";
 import { languageOptions } from "./search-languages";
 import { ResourceInventory } from "./resource-inventory";
+import { useSiteAnalysisModel } from "./site-agent-settings";
 import { CopyButton } from "./copy-button";
 import { HotPolicyFields } from "./cache-policy";
 import { LanguagePicker } from "./language-picker";
@@ -120,6 +121,7 @@ export function Resources({ kind }: { kind: string }) {
     [page, setPage] = useState(0);
   const [editor, edit] = useState<Entity | null>(null),
     [key, setKey] = useState("");
+  const siteModel = useSiteAnalysisModel(kind === "endpoints" && category === "model");
   const detail =
     (resources.data?.[kind] || []).find(
       (e) => e.id === params.get("resource"),
@@ -301,7 +303,10 @@ export function Resources({ kind }: { kind: string }) {
           {rows.length} {t("项", "items")}
         </span>
       </div>
-      <Notice error={resources.error || (scopeRef.current === testScope ? test.error : null) || rotate.error} />
+      <Notice error={resources.error || (scopeRef.current === testScope ? test.error : null) || rotate.error || (kind === "endpoints" && category === "model" ? siteModel.error : null)} />
+      {kind === "endpoints" && category === "model" && <p className="field-help">
+        {t("站点分析模型用于公共网页分析、辅助登录和试查。未配置时，首个测试通过的模型会自动选用；业务查询仍使用项目模型。", "The site analysis model powers public webpage analysis, assisted sign-in and trials. When unset, the first model to pass its test is selected automatically. Business queries keep using the project model.")}
+      </p>}
       {receipt?.scope === testScope && (
         <Panel className="test-receipt">
           <Status
@@ -420,6 +425,7 @@ export function Resources({ kind }: { kind: string }) {
               show={show}
               edit={edit}
               testing={testing}
+              siteModel={kind === "endpoints" && category === "model" ? siteModel : undefined}
               test={(id) => test.mutate(id)}
               cancel={() =>
                 void write(

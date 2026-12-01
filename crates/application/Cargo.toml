@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 [dependencies]
+url.workspace = true
 oas-domain.workspace = true
 oas-runtime.workspace = true
 tokio.workspace = true

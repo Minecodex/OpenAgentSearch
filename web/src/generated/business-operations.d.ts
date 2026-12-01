@@ -89,6 +89,50 @@ export interface operations {
                     "application/json": components["schemas"]["Failure"];
                 };
             };
+            /** @description 站点材料授权已撤销 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "example-error",
+                     *       "status": "error",
+                     *       "data": null,
+                     *       "warnings": [],
+                     *       "error": {
+                     *         "code": "SITE_ACCESS_REVOKED",
+                     *         "message": "站点材料授权已撤销",
+                     *         "details": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description 项目缺少定向网页所需生成模型（MODEL_NOT_CONFIGURED）、站点需要登录，或查询期间配置版本已变化 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "example-error",
+                     *       "status": "error",
+                     *       "data": null,
+                     *       "warnings": [],
+                     *       "error": {
+                     *         "code": "SITE_LOGIN_REQUIRED",
+                     *         "message": "此站点需要登录或重新认证。",
+                     *         "details": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
             /** @description 输入字节超限 */
             413: {
                 headers: {
@@ -313,6 +357,50 @@ export interface operations {
                      *       "error": {
                      *         "code": "UNAUTHORIZED",
                      *         "message": "项目身份无效",
+                     *         "details": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description 站点材料授权已撤销 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "example-error",
+                     *       "status": "error",
+                     *       "data": null,
+                     *       "warnings": [],
+                     *       "error": {
+                     *         "code": "SITE_ACCESS_REVOKED",
+                     *         "message": "站点材料授权已撤销",
+                     *         "details": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description 站点需要登录，或查询期间配置版本已变化 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "example-error",
+                     *       "status": "error",
+                     *       "data": null,
+                     *       "warnings": [],
+                     *       "error": {
+                     *         "code": "SITE_LOGIN_REQUIRED",
+                     *         "message": "此站点需要登录或重新认证。",
                      *         "details": null
                      *       }
                      *     }
@@ -550,6 +638,50 @@ export interface operations {
                      *       "error": {
                      *         "code": "UNAUTHORIZED",
                      *         "message": "项目身份无效",
+                     *         "details": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description 站点材料授权已撤销 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "example-error",
+                     *       "status": "error",
+                     *       "data": null,
+                     *       "warnings": [],
+                     *       "error": {
+                     *         "code": "SITE_ACCESS_REVOKED",
+                     *         "message": "站点材料授权已撤销",
+                     *         "details": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Failure"];
+                };
+            };
+            /** @description 站点需要登录，或查询期间配置版本已变化 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "request_id": "example-error",
+                     *       "status": "error",
+                     *       "data": null,
+                     *       "warnings": [],
+                     *       "error": {
+                     *         "code": "SITE_LOGIN_REQUIRED",
+                     *         "message": "此站点需要登录或重新认证。",
                      *         "details": null
                      *       }
                      *     }

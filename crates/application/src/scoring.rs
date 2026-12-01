@@ -7,9 +7,14 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, time::Instant};
 impl Run<'_> {
     pub async fn model(&self, task: &str, input: &Value) -> Result<CallOutput> {
+        self.site_validate_access(task.starts_with("site_")).await?;
         let endpoint = self.model_endpoint()?.clone();
         let mut payload = self.model_input(input);
-        for attempt in 0..if task == "score" { 1 } else { 2 } {
+        for attempt in 0..if task == "score" || task.starts_with("site_") {
+            1
+        } else {
+            2
+        } {
             let queued = Instant::now();
             let lease = self
                 .bounded(self.engine.scheduler.model_permit_class(
@@ -60,7 +65,11 @@ impl Run<'_> {
                 payload["_correction"] = json!(model::CORRECTION);
             }
         }
-        Err(protocol("MODEL_FAILED"))
+        Err(protocol(if task.starts_with("site_") {
+            "MODEL_FORMAT_INVALID"
+        } else {
+            "MODEL_FAILED"
+        }))
     }
     pub async fn score(&self, question: &str, candidates: &mut [Value]) -> Result<bool> {
         let endpoint = self.model_endpoint()?.clone();
@@ -235,6 +244,9 @@ fn normalize_no_evidence(task: &str, value: &mut Value, input: &Value) -> bool {
     changed
 }
 pub(crate) fn valid_output(task: &str, value: &Value, input: &Value) -> bool {
+    if task.starts_with("site_") {
+        return value.is_object();
+    }
     match task {
         "cache_summary" => value["summary"]
             .as_str()

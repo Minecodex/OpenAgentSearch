@@ -1,0 +1,40 @@
+import {test,before,after} from 'node:test';
+import {assert} from './proof.mjs';
+import {setup,close,admin,project,upstream,sleep} from './context.mjs';
+
+let made,category;
+const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
+before(async()=>{
+ await setup();made=await project({name:'Scoped date acceptance'});
+ for(let n=0;n<200;n++){
+  if((await admin('diagnostics')).scheduler.ready_workers>=1)break;
+  assert.ok(n<199);await sleep(100);
+ }
+ category=await admin(path('categories'),{name:'Weather',description:'City weather'},'POST',201);
+});
+after(close);
+
+test('Firefox verifies scoped dates, recovers from an unrelated time note and rejects another month beside a fresh module',async()=>{
+ for(const scenario of [{suffix:'',stale:false},{suffix:'?detached=1',stale:false,detached:true},{suffix:'?mode=stale',stale:true}]){
+  const page=await admin(path('pages'),{name:'广州今日天气',url:upstream+'/site/date-context'+scenario.suffix,category_id:category.id,country:'CN',fields:[],protected:false,enabled:true,account_id:null},'POST',201);
+  let task=await admin(path('trials'),{page_id:page.id,query:'今天天气怎么样',region:'中国 广东 广州',current_time:'2026-12-01T01:06:02Z'},'POST',202);
+  for(let n=0;n<300&&['pending','running'].includes(task.state);n++){
+   await sleep(100);task=await admin(path('tasks/')+task.id);
+  }
+  assert.equal(task.state,scenario.stale?'error':'complete',JSON.stringify(task.error));
+  if(scenario.stale){
+   assert.equal(task.error.code,'SITE_CONDITION_MISMATCH');
+   assert.equal(task.error.details.queries[0].constraints.date,'2026-12-01');
+  }else{
+   assert.equal(task.result.verified,true);
+   assert.ok(task.result.result.body.includes('2026-12-01 07:30'));
+   assert.ok(task.result.result.body.includes('26°C'));
+   assert.ok(!task.result.result.body.includes('周边地区'));
+   assert.equal(task.result.result.facts.find(f=>f.field==='date').date_context.date,'2026-12-01');
+   if(scenario.detached){
+    assert.equal(task.result.verification_retries,1,'the first unrelated note must be rejected before correction');
+    assert.ok(!task.result.result.body.includes('数据来源'),'the unqualified note is removed while its scoped timestamp remains');
+   }
+  }
+ }
+});

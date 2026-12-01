@@ -290,3 +290,23 @@
 | A27.new_only | 新设置仅影响之后产生的数据 | docker |
 | A27.physical_cleanup_lag | 物理回收滞后不暴露过期数据 | docker |
 | A27.seven_to_three | 全局保留七天可修改为三天 | docker |
+| P31.analysis_confirm | 未知网页真实分析、审阅及归类原子保存，重复确认返回同一结果 | docker |
+| P31.scope_version | 项目隔离、并发版本冲突及冲突后的草稿保留 | docker |
+| P32.multiple_pages | 全部适用网页及同站多日期分别提交并核验 | docker |
+| P32.page_parameters | 参数只遵守本网页字段，缺失或无效参数不影响其他网页 | docker |
+| P32.country | 明确查询地点优先，按国家筛选并在无适用入口时回退默认网页 | docker |
+| P33.trial | 网页行试查展示实际填写、提交及本次响应证据 | docker |
+| P33.empty | 明确零命中独立记录，区别于加载和执行失败 | docker |
+| P33.stale | 错误日期和旧回执均不能成为成功结果 | docker |
+| P34.login | 人工登录核验身份后保存加密账号快照 | docker |
+| P34.profile_reuse | 跨请求恢复会话 Cookie、sessionStorage 及受保护正文 | docker |
+| P34.revoke | 凭据轮换使会话和旧材料的历史读取失效 | docker |
+| P35.ui | 正式管理台分类、网页字段编辑及中英文、深浅主题 | docker |
+| P36.sms_sso | 短信与 SSO 弹窗登录，同站不同账号保持隔离 | docker |
+| P36.restart_cancel | 取消、执行器及服务重启回收租约并恢复已保存会话 | docker |
+| P36.expiry | 远端认证失效返回重新登录状态 | docker |
+| P37.deadline | 慢来源不阻止在共同截止内交付已核验的部分结果 | docker |
+| P38.public_context | 公开查询复用空闲进程，同时清除作业 Cookie 并隔离账号 profile | docker |
+| P39.revocation_cleanup | 账号停用后及时回收人工登录作业、租约及浏览器容量 | docker |
+| P40.cross_worker | 加密账号快照迁移到不同 Pod UID 的执行器后仍能恢复受保护查询 | docker |
+| P40.restore_failure | 无法恢复的浏览器快照返回重新登录诊断并清除会话和租约 | docker |

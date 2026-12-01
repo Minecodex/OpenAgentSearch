@@ -1,7 +1,8 @@
 import { ExecutionTabs } from "./execution-tabs";
 import { ArchivedMaterials } from "./material-preview";
-import { executionGroups, materialPages, preferredMaterialSpan, stageGroupKey, preferredStage, groupStatus } from "./trace-model";
+import { executionGroups, linkedMaterialPage, materialPages, preferredMaterialSpan, stageGroupKey, preferredStage, groupStatus } from "./trace-model";
 import { WebMaterials } from "./web-materials";
+import { isRequestAccessDenied, retryRequestRead, useRequestAccessGuard, useRequestDenial, useRequestRead } from "./request-access";
 import { LanguagePicker } from "./language-picker";
 import { stageTiming, stageWindow } from "./trace-timing";
 import {
@@ -43,7 +44,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useMutation, useQuery, useQueries } from "@tanstack/react-query";
-import { api, write, collectPath, type Entity, type Envelope } from "./api";
+import { api, ApiError, write, collectPath, type Entity, type Envelope } from "./api";
 import { useApp } from "./state";
 import {
   Btn,
@@ -395,7 +396,7 @@ export function Records() {
                     </DataTable.Cell>
                   )}
                   <DataTable.Cell>
-                    {r.project_name || t("独立测试", "Standalone test")}
+                    {r.project_name || (r.origin === "administrator" && !r.project_id ? t("公共资源", "Public resources") : t("独立测试", "Standalone test"))}
                     <small className="row-sub">
                       <Operation value={r.operation} />
                     </small>
@@ -528,6 +529,9 @@ export function Trace() {
   const location = useLocation();
   const workbench = useRef<HTMLDivElement>(null);
   const { id = "" } = useParams();
+  const accessDenial = useRequestDenial(id);
+  const readRequest = useRequestRead(id);
+  const guardRequest = useRequestAccessGuard(id);
   const { t, language } = useApp();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -554,7 +558,8 @@ export function Trace() {
   const setStage = (stage: string) => update({ stage });
   const detail = useQuery({
     queryKey: ["request", id],
-    queryFn: () => api<Entity>("/admin/v1/requests/" + id),
+    queryFn: () => readRequest<Entity>(),
+    enabled: !accessDenial,
     retry: false,
     refetchInterval: (q) =>
       q.state.error ||
@@ -567,46 +572,75 @@ export function Trace() {
           ? 250
           : false,
   });
+  const requestUnavailable = !!accessDenial || detail.isError;
   const calls = useQuery({
     queryKey: ["request-calls", id],
-    queryFn: async () => ({
-      items: await collectPath("/admin/v1/endpoint-calls?request_id=" + id),
-    }),
+    queryFn: () => guardRequest(async () => ({
+      items: await collectPath("/admin/v1/endpoint-calls?request_id=" + id, items => {
+        if (items.some(call => call.site_access_denied === true)) {
+          throw new ApiError(200, "SITE_ACCESS_REVOKED",
+            t("此站点记录的访问权限已撤销。", "Access to this site record was revoked."));
+        }
+      }),
+    })),
+    retry: retryRequestRead,
     enabled:
-      !!detail.data?.response_payload &&
+      !requestUnavailable && !!detail.data?.response_payload &&
       !detail.data.incomplete_reasons?.includes("diagnostics_pending"),
   });
   const evidence = useQuery({
     queryKey: ["evidence", id],
-    queryFn: () => api<Entity>("/admin/v1/requests/" + id + "/evidence"),
+    queryFn: () => readRequest<Entity>("/evidence"),
+    retry: retryRequestRead,
     enabled:
-      !!detail.data?.response_payload &&
+      !requestUnavailable && !!detail.data?.response_payload &&
       !detail.data.incomplete_reasons?.includes("diagnostics_pending"),
   });
-  const spans: Entity[] = detail.data?.spans || [];
+  const spans: Entity[] = requestUnavailable ? [] : detail.data?.spans || [];
   const active = spans.find((s) => s.span_id === stage) || spans[0];
   const activeKey = stageGroupKey(active?.stage);
   const groups = executionGroups(spans);
   const span = useQuery({
     queryKey: ["span", id, active?.span_id],
-    queryFn: () =>
-      api<Entity>("/admin/v1/requests/" + id + "/spans/" + active?.span_id),
-    enabled: tab === "execution" && !!active && activeKey !== "materials",
+    queryFn: () => readRequest<Entity>("/spans/" + active?.span_id),
+    enabled: !requestUnavailable && tab === "execution" && !!active && activeKey !== "materials",
+    retry: retryRequestRead,
   });
   const sourceDetails = useQueries({
     queries: (activeKey === "materials" ? spans.filter(s => s.stage === "source") : []).map(item=>({
       queryKey:["span",id,item.span_id],
-      queryFn:()=>api<Entity>("/admin/v1/requests/"+id+"/spans/"+item.span_id),
+      queryFn:()=>readRequest<Entity>("/spans/"+item.span_id),
       enabled:tab==="execution",
+      retry: retryRequestRead,
     })),
   });
   const olderLookups = activeKey === "cache_lookup" && tab === "execution" && evidence.data?.cache_lookups?.some((row: Entity) => !row.span_id)
     ? spans.filter(s => s.stage === "cache_lookup" && !evidence.data?.cache_lookups?.some((row: Entity) => row.span_id === s.span_id)) : [];
   const lookupDetails = useQueries({ queries: olderLookups.map(item => ({
     queryKey: ["span", id, item.span_id],
-    queryFn: () => api<Entity>("/admin/v1/requests/" + id + "/spans/" + item.span_id),
+    queryFn: () => readRequest<Entity>("/spans/" + item.span_id),
+    retry: retryRequestRead,
   })) });
-  const pages = materialPages(spans, calls.data?.items || [], evidence.data?.candidates || [], sourceDetails.flatMap(q => q.data ? [q.data] : []));
+  const callRecords = calls.isError ? [] : calls.data?.items || [];
+  const candidates = evidence.isError ? [] : evidence.data?.candidates || [];
+  const sourcePayloads = sourceDetails.flatMap(q => q.data && !q.isError ? [q.data] : []);
+  const siteHistory = {
+    operation: detail.data?.metadata?.operation,
+    response: detail.data?.response_payload,
+    evidence: evidence.isError ? undefined : evidence.data,
+  };
+  const materialTabs = materialPages(spans, callRecords, candidates, sourcePayloads, siteHistory);
+  const selectedMaterial = activeKey === "materials" ? linkedMaterialPage(materialTabs, active.span_id) : undefined;
+  const siteSpanId = selectedMaterial?.site ? selectedMaterial.id : undefined;
+  const siteDetail = useQuery({
+    queryKey: ["span", id, siteSpanId],
+    queryFn: () => readRequest<Entity>("/spans/" + siteSpanId),
+    enabled: !requestUnavailable && tab === "execution" && !!siteSpanId,
+    retry: false,
+  });
+  const pages = siteDetail.data && !siteDetail.isError
+    ? materialPages(spans, callRecords, candidates, [...sourcePayloads, siteDetail.data], siteHistory)
+    : materialTabs;
   const candidate = evidence.data?.candidates?.find((c: Entity) =>
     params.get("candidate")
       ? c.candidate_id === params.get("candidate")
@@ -621,7 +655,10 @@ export function Trace() {
   const data = detail.data,
     meta = data?.metadata;
   async function download() {
-    const report = await api<Entity>("/admin/v1/requests/" + id + "/export");
+    const report = await readRequest<Entity>("/export").catch(error => {
+      if (!isRequestAccessDenied(error)) throw error;
+    });
+    if (!report) return;
     const markdown = requestReport(report, language);
     const object = URL.createObjectURL(
       new Blob([markdown], { type: "text/markdown" }),
@@ -632,12 +669,15 @@ export function Trace() {
     a.click();
     URL.revokeObjectURL(object);
   }
-  if (detail.isPending)
+  if (!accessDenial && detail.isPending)
     return <Empty>{t("正在读取记录…", "Loading record…")}</Empty>;
-  if (!data)
+  if (requestUnavailable || !data)
     return (
       <>
-        <Notice error={detail.error} />
+        <Notice error={accessDenial || detail.error} />
+        {accessDenial && <Btn onPress={() => window.location.reload()}>
+          {t("重新检查权限", "Check access again")}
+        </Btn>}
         <Btn onPress={() => nav("/requests")}>
           {t("返回请求列表", "Back to requests")}
         </Btn>
@@ -704,8 +744,10 @@ export function Trace() {
         sub={[
           isTest
             ? t("功能测试", "Capability test")
-            : "POST /v1/search/" + meta.operation,
-          meta.project_name || (isTest ? t("独立测试", "Standalone test") : ""),
+            : meta.origin === "administrator"
+              ? "POST /admin/v1/" + (meta.project_id ? "projects/{project}/" : "") + (meta.operation === "site_analysis" ? "site-analysis" : "site-trials")
+              : "POST /v1/search/" + meta.operation,
+          meta.project_name || (meta.origin === "administrator" && !meta.project_id ? t("公共资源", "Public resources") : isTest ? t("独立测试", "Standalone test") : ""),
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -816,7 +858,7 @@ export function Trace() {
                     />
                   </div>
                   {activeKey === "materials" ? <WebMaterials requestId={id} pages={pages} activeSpanId={active.span_id}
-                    calls={calls.data?.items || []} record={data} evidence={evidence.data || {}} select={setStage}
+                    calls={callRecords} record={data} evidence={evidence.data || {}} siteDetail={siteDetail} select={setStage}
                     openCandidate={candidate => update({candidate})} openCall={call => update({tab:"calls",call,call_kind:""})}/> : <ExecutionTabs items={executionItems} value={active.span_id} change={setStage}>
                   <Notice error={span.error} />
                   {span.isLoading && (
@@ -928,6 +970,7 @@ export function Trace() {
                     </Empty>
                   )}
                   <Notice error={evidence.error} />
+                  <SiteTrace items={evidence.data?.sites||[]}/>
                   {!!evidence.data?.candidates?.length && (
                     <details className="read-request-input">
                       <summary>
@@ -1049,3 +1092,4 @@ export function CallTable({ calls }: { calls: Entity[] }) {
     </>
   );
 }
+import {SiteTrace} from "./site-trace";

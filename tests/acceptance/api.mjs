@@ -156,6 +156,13 @@ test('A13 diagnostic backpressure drops only observations and database keyset cu
  const made=await project();const before=await admin('diagnostics');const blocked=blockDiagnostics(4);await sleep(350);
  const results=await Promise.all(Array.from({length:20},(_,index)=>business(made,'list',{query:'rain '+index})));check('A13.queue_business_independent',()=>assert.ok(results.every(r=>r.status==='success')));await blocked;await sleep(350);
  const after=await admin('diagnostics');check('A13.drop_counter',()=>assert.ok(after.diagnostics.dropped>before.diagnostics.dropped));assert.equal(after.scheduler.active_requests,0);assert.ok(Object.values(after.scheduler.active_leases).every(n=>n===0));
+ // Backpressure may discard every burst observation; pagination needs known retained calls.
+ for(let index=0;index<2;index++){
+  let available=false;for(let n=0;n<100;n++){if((await admin('diagnostics')).diagnostics.queue_remaining>0){available=true;break;}await sleep(40);}
+  assert.ok(available,'Diagnostic queue did not regain capacity after the lock was released');
+  const seed=await business(made,'list',{query:'cursor seed '+index}),saved=await recorded(seed.request_id);
+  assert.ok(!saved.incomplete_reasons.includes('diagnostic_queue_full'),'The pagination seed must retain its diagnostic calls');
+ }
  const query='endpoint-calls?'+q({project_id:made.project.id,limit:'1'}),page=await admin(query);assert.ok(page.next_cursor);const next=await admin(query+'&cursor='+page.next_cursor);assert.notEqual(page.items[0].call_id,next.items[0].call_id);await admin(query+'&language=zh&cursor='+page.next_cursor,undefined,'GET',400);
  await prove('A13.unknown_ratio',async()=>{const value=await admin('endpoint-statistics?'+q({project_id:made.project.id,from:'2001-01-01T00:00:00Z',to:'2001-01-02T00:00:00Z'}));assert.equal(value.overview.p95_ms,null);assert.equal(value.overview.quality_denominator,0);});
 });

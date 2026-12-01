@@ -3,24 +3,30 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
+import {writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fixture} from './fixture.mjs';
+import {configureResourceGroup,resourceFlags,recordBrowserRuntime} from './resources.mjs';
 
 const exec=promisify(execFile),name='oas-native-'+randomUUID(),key=randomUUID();
 const docker=async(...args)=>(await exec('docker',args,{timeout:30000,maxBuffer:4*1024*1024})).stdout.trim();
-let site,base,job;
+let site,base,job;const responses=[];
 async function ready(){return (await fetch(base+'/health/ready')).json();}
 async function command(action,fields={}){
  const response=await fetch(base+'/internal/jobs',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
   body:JSON.stringify({...job,action,...fields}),signal:AbortSignal.timeout(35000)});
- return {status:response.status,value:await response.json()};
+ const value=await response.json();
+ responses.push({action,query:fields.query,engine:fields.engine,status:response.status,code:value.code,readiness:value.search_readiness,engine_answer:value.engine_answer,location:value.location});
+ return {status:response.status,value};
 }
 async function newJob(){job={job_id:randomUUID(),request_id:randomUUID(),owner:'native-integration',pod_uid:name,deadline_ms:45000};
  const opened=await command('open');assert.equal(opened.value.opened,true,JSON.stringify(opened));}
 before(async()=>{
  assert.ok(process.env.OAS_TEST_BROWSER_IMAGE,'Set OAS_TEST_BROWSER_IMAGE');
+ configureResourceGroup();
  site=await fixture();
- await docker('run','-d','--name',name,'--label','oas.task=native-messaging-1122','-p','127.0.0.1::8090','--shm-size=256m','--memory=900m',
+ await docker('run',...resourceFlags('browser'),'-d','--name',name,'--label','oas.task=native-messaging-1122','-p','127.0.0.1::8090','--shm-size=256m',
   '--add-host','host.docker.internal:host-gateway','-e','OAS_WORKER_KEY='+key,'-e','POD_UID='+name,'-e','OAS_WORKER_SLOTS=1',
   '-e','OAS_NATIVE_DEBUG=1','-e','OAS_EGRESS_ALLOW_HOSTS=host.docker.internal','-e','OAS_TEST_GOOGLE_ORIGIN=http://host.docker.internal:18780',
   '-e','OAS_TEST_BAIDU_ORIGIN=http://host.docker.internal:18780',process.env.OAS_TEST_BROWSER_IMAGE);
@@ -34,7 +40,14 @@ afterEach(async()=>{
  assert.fail('Native worker did not release its slot after the test');
 });
 after(async()=>{
- try{if(process.env.OAS_NATIVE_LOGS)console.log(await docker('logs',name));}finally{
+ try{
+  if(process.env.OAS_RUNTIME_FILE){
+   const directory=dirname(process.env.OAS_RUNTIME_FILE);
+   await writeFile(join(directory,name+'.json'),JSON.stringify({responses,requests:site?.requests.map(({method,request_url,received_at})=>({method,request_url,received_at}))},null,2));
+   await writeFile(join(directory,name+'.log'),await docker('logs',name));
+  }else if(process.env.OAS_NATIVE_LOGS)console.log(await docker('logs',name));
+  recordBrowserRuntime(name,'before-remove');
+ }finally{
   await docker('rm','-fv',name).catch(()=>{});site?.closeAllConnections();await new Promise(resolve=>site?site.close(resolve):resolve());
  }
 });
@@ -97,13 +110,25 @@ test('fragment completion and copy controls inside a still-generating AI body ne
  await command('close');
 });
 
-test('Baidu citation panels belong to the current answer and ignore stale floating panels and replaced answer bodies',async()=>{
+test('Baidu popup references bind to the current answer or preserve verified search material without old sources',async()=>{
  await newJob();
- for(const query of ['popup-ai-card','popup-stale-ai-card']){
+ let completed=0;
+ for(const query of ['popup-ai-card','popup-stale-ai-card','popup-second-ai-card']){
   const response=await command('search',{engine:'baidu',query,count:5});assert.equal(response.status,200,JSON.stringify(response));
-  assert.deepEqual(response.value.engine_answer.sources.map(s=>s.url),['https://example.org/rain-source']);
-  if(query.includes('stale'))assert.match(response.value.engine_answer.content,/New rainfall answer/);
+  assert.equal(response.value.current,true);assert.equal(new URL(response.value.location).searchParams.get('wd'),query);
+  assert.ok(response.value.hits.some(hit=>hit.url==='http://host.docker.internal:18780/article'&&hit.title==='Rainfall field guide'));
+  assert.doesNotMatch(JSON.stringify(response.value),/https:\/\/example\.org\/(?:stale-source|stale-answer-source)/);
+  if(response.value.engine_answer){
+   completed++;assert.equal(response.value.search_readiness.return_reason,'ai_answer_ready');
+   assert.deepEqual(response.value.engine_answer.sources.map(s=>s.url),['https://example.org/rain-source']);
+   assert.equal(response.value.engine_answer.content,query.includes('stale')?'New rainfall answer.':'A rain gauge measures precipitation.');
+  }else{
+   const state=response.value.search_readiness;
+   assert.ok(['material_ready','deadline_material'].includes(state.return_reason),JSON.stringify({query,response}));
+   if(state.answer_state!=='ready')assert.ok(response.value.cards.some(card=>card.content.includes(query.includes('stale')?'New rainfall answer':'A rain gauge measures precipitation')),JSON.stringify({query,response}));
+  }
  }
+ assert.ok(completed>0,'the real Firefox path must still retrieve a fresh popup reference');
  await command('close');
 });
 

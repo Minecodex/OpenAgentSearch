@@ -1,6 +1,7 @@
 import { FileText, Layers3, List } from "lucide-react";
 import { useApp } from "./state";
 import type { Entity } from "./api";
+import { savedTrialPreview } from "./trace-model";
 type Translate = (zh: string, en: string) => string;
 export function operationName(value: string, t: Translate) {
   return (
@@ -9,6 +10,8 @@ export function operationName(value: string, t: Translate) {
         list: t("搜索列表", "Search list"),
         content: t("网页正文", "Article content"),
         summary: t("综合总结", "Synthesis"),
+        site_analysis:t("网页分析","Webpage analysis"),
+        site_trial:t("网页试查","Webpage trial"),
       } as Record<string, string>
     )[value] || value
   );
@@ -22,6 +25,7 @@ export function originName(value: string, t: Translate) {
         endpoint_test: t("接入点测试", "Endpoint test"),
         proxy_test: t("代理测试", "Proxy test"),
         cache_background: t("缓存后台", "Cache background"),
+        administrator:t("站点管理","Site management"),
       } as Record<string, string>
     )[value] || value
   );
@@ -58,6 +62,10 @@ export function testOutcome(value: string | null | undefined, t: Translate) {
     STAGE_BUDGET_EXCEEDED: t("阶段处理时限已用尽", "Stage time budget exhausted"),
     DEADLINE_EXCEEDED: t("请求总时限已用尽", "Request deadline exceeded"),
     ACCESS_DENIED: t("目标网页拒绝访问", "The page denied access"),
+    site_archive_budget: t("网页快照超出归档限额，已保留核验正文", "The page snapshot exceeded the archive limit. Verified text was saved."),
+    site_archive_byte_limit: t("网页快照超出大小限额，已保留核验正文", "The page snapshot exceeded the size limit. Verified text was saved."),
+    site_archive_unavailable: t("网页快照未保存，已保留核验正文", "The page snapshot could not be saved. Verified text was saved."),
+    SITE_RESULT_UNVERIFIED: t("未能核验本次网页结果", "The webpage result could not be verified"),
     URL_NOT_ALLOWED: t("目标地址不符合访问策略", "The destination is not allowed"),
     CONTENT_UNAVAILABLE: t("未能取得有效正文", "No readable article received"),
     MODEL_FAILED: t("模型未完成处理", "Model processing failed"),
@@ -73,7 +81,7 @@ export function testOutcome(value: string | null | undefined, t: Translate) {
   };
   return value ? outcomes[value] || value : t("未记录", "Not recorded");
 }
-export function resultPreview(record: Entity, t: Translate) {
+export function resultPreview(record: Entity, t: Translate, response?: Entity) {
   return record.origin?.endsWith("_test")
     ? testOutcome(
         record.response_preview ||
@@ -81,6 +89,7 @@ export function resultPreview(record: Entity, t: Translate) {
         t,
       )
     : record.response_preview ||
+        (record.operation === "site_trial" && savedTrialPreview(response)) ||
         (record.status === "empty"
           ? t("没有匹配结果", "No matching results")
           : t("未记录摘要", "No preview recorded"));

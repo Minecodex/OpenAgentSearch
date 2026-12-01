@@ -25,10 +25,15 @@ impl Repository {
         duration: u64,
     ) -> Result<()> {
         let response = &execution.response;
+        let access = execution
+            .evidence
+            .get("site_access")
+            .cloned()
+            .unwrap_or(json!([]));
         let delta = json!({"status":response["status"],"duration_ms":duration,"upstream_calls":execution.calls.iter().filter(|c|c["sent"]==true).count(),
-            "model_calls":execution.calls.iter().filter(|c|c["sent"]==true&&c["kind"]=="model").count(),"incomplete":true,
+            "model_calls":execution.calls.iter().filter(|c|c["sent"]==true&&c["kind"]=="model").count(),"incomplete":true,"site_access":access,
             "response_preview":truncate(response["data"]["summary"].as_str().or(response["data"]["text"].as_str()).or(response["error"]["message"].as_str()).unwrap_or(""),300)});
-        let payload = json!({"response_payload":response,"spans":[],"evidence":{"variants":[],"candidates":[],"sources":[],"segments":[]},"execution_summary":execution_summary(&start.operation,&execution.calls,&execution.evidence),
+        let payload = json!({"response_payload":response,"spans":[],"evidence":{"variants":[],"candidates":[],"sources":[],"segments":[],"site_access":access},"execution_summary":execution_summary(&start.operation,&execution.calls,&execution.evidence),
             "config_version":start.snapshot["project"]["version"],"incomplete_reasons":["diagnostics_pending"]});
         sqlx::query("UPDATE requests SET record=record||$2,payload=payload||$3,state='finished' WHERE id=$1").bind(Uuid::parse_str(&start.id).unwrap()).bind(delta).bind(payload).execute(&self.pool).await.map_err(|_|Error::internal())?;
         Ok(())
@@ -54,6 +59,11 @@ impl Repository {
                 .map_err(|_| Error::internal())?;
         let mut record: Value = row.get("record");
         record["incomplete"] = json!(false);
+        record["site_access"] = execution
+            .evidence
+            .get("site_access")
+            .cloned()
+            .unwrap_or(json!([]));
         let mut payload: Value = row.get("payload");
         let expiry: DateTime<Utc> = row.get("expires_at");
         record["status"] = if execution.response["data"]["reason"] == "CANCELLED" {
@@ -83,6 +93,7 @@ impl Repository {
             300
         ));
         for c in &mut execution.calls {
+            c["site_access"] = record["site_access"].clone();
             c["project_id"] = json!(start.project);
             c["origin"] = json!(start.origin);
             c["operation"] = json!(start.operation);
@@ -230,6 +241,7 @@ impl Repository {
         object
             .entry("incomplete_reasons")
             .or_insert_with(|| json!([]));
+        self.site_history_check(id).await?;
         Ok(payload)
     }
     pub async fn list_records(
@@ -293,6 +305,7 @@ impl Repository {
         .ok_or_else(missing)?;
         let mut value = row;
         value["material_id"] = json!(material);
+        self.site_history_check(request).await?;
         Ok(value)
     }
     pub async fn public_detail(&self, request: &str) -> Result<Value> {
@@ -305,15 +318,20 @@ impl Repository {
         object.entry("config_version").or_insert(Value::Null);
         object.entry("incomplete_reasons").or_insert(json!([]));
         object.entry("execution_summary").or_insert_with(||json!({"retrieval":null,"score_batches":null,"answer_source":null,"endpoints":{"search":null,"reader":null,"model":null}}));
+        self.site_history_check(request).await?;
         Ok(payload)
     }
     pub async fn evidence(&self, request: &str) -> Result<Value> {
-        sqlx::query_scalar("SELECT COALESCE(payload->'evidence','{\"variants\":[],\"candidates\":[],\"sources\":[],\"segments\":[]}'::jsonb) FROM requests WHERE id=$1 AND expires_at>statement_timestamp()")
-            .bind(Uuid::parse_str(request).map_err(|_|missing())?).fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)
+        let result=sqlx::query_scalar("SELECT COALESCE(payload->'evidence','{\"variants\":[],\"candidates\":[],\"sources\":[],\"segments\":[]}'::jsonb) FROM requests WHERE id=$1 AND expires_at>statement_timestamp()")
+            .bind(Uuid::parse_str(request).map_err(|_|missing())?).fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)?;
+        self.site_history_check(request).await?;
+        Ok(result)
     }
     pub async fn span(&self, request: &str, span: &str) -> Result<Value> {
-        sqlx::query_scalar("SELECT s FROM requests r CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.payload->'spans','[]'::jsonb)) s WHERE r.id=$1 AND r.expires_at>statement_timestamp() AND s->'span'->>'span_id'=$2 LIMIT 1")
-            .bind(Uuid::parse_str(request).map_err(|_|missing())?).bind(span).fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)
+        let result=sqlx::query_scalar("SELECT s FROM requests r CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.payload->'spans','[]'::jsonb)) s WHERE r.id=$1 AND r.expires_at>statement_timestamp() AND s->'span'->>'span_id'=$2 LIMIT 1")
+            .bind(Uuid::parse_str(request).map_err(|_|missing())?).bind(span).fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)?;
+        self.site_history_check(request).await?;
+        Ok(result)
     }
 }
 fn execution_summary(op: &str, calls: &[Value], e: &Value) -> Value {

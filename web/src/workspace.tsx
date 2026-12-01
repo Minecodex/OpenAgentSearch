@@ -1,4 +1,6 @@
 import { useState, lazy, Suspense } from "react";
+import {Layers,KeyRound} from "lucide-react";
+const Sites=lazy(()=>import("./sites").then(m=>({default:m.Sites})));
 import {
   Link,
   NavLink,
@@ -80,6 +82,8 @@ const groups: readonly {
       ["/endpoints", Waypoints, "接入点", "Endpoints"],
       ["/proxies", Network, "VPN 代理", "VPN proxies"],
       ["/language-routes", Globe2, "语言路由", "Language routes"],
+      ["/site-categories",Layers,"站点分类","Site categories"],
+      ["/site-accounts",KeyRound,"网站账号","Website accounts"],
     ],
   },
   {
@@ -233,6 +237,8 @@ export function Workspace() {
                 element={<Resources key="pools" kind="proxy-pools" />}
               />
               <Route path="/language-routes" element={<LanguageRoutes />} />
+              <Route path="/site-categories" element={<Sites key="categories"/>}/>
+              <Route path="/site-accounts" element={<Sites key="accounts" mode="accounts"/>}/>
               <Route path="/playground" element={<Playground />} />
               <Route path="/requests" element={<Records />} />
               <Route path="/requests/:id" element={<Trace />} />

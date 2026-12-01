@@ -1,0 +1,4530 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenAgentSearch site management",
+    "version": "1.0.0",
+    "description": "分类、网页字段、国家路由、账号和站点任务契约。"
+  },
+  "security": [
+    {
+      "AdminSession": []
+    }
+  ],
+  "paths": {
+    "/admin/v1/projects/{project}/site-catalog": {
+      "get": {
+        "operationId": "getSiteCatalog",
+        "summary": "读取项目站点配置和登录状态。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteCatalogResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-categories": {
+      "get": {
+        "operationId": "listSiteCategorys",
+        "summary": "分页读取分类。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ListSiteCategorysResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSiteCategory",
+        "summary": "创建分类。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/CreateSiteCategoryResponse201"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CreateSiteCategoryRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-categories/{key}": {
+      "get": {
+        "operationId": "getSiteCategory",
+        "summary": "读取分类。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteCategoryResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSiteCategory",
+        "summary": "更新分类并校验版本。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UpdateSiteCategoryResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UpdateSiteCategoryRequestBody"
+        }
+      },
+      "delete": {
+        "operationId": "archiveSiteCategory",
+        "summary": "归档分类，被引用时拒绝删除。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ArchiveSiteCategoryResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-pages": {
+      "get": {
+        "operationId": "listSitePages",
+        "summary": "分页读取网页。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ListSitePagesResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSitePage",
+        "summary": "创建网页。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/CreateSitePageResponse201"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CreateSitePageRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-pages/{key}": {
+      "get": {
+        "operationId": "getSitePage",
+        "summary": "读取网页。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSitePageResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSitePage",
+        "summary": "更新网页并校验版本。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UpdateSitePageResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UpdateSitePageRequestBody"
+        }
+      },
+      "delete": {
+        "operationId": "archiveSitePage",
+        "summary": "归档网页，被引用时拒绝删除。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ArchiveSitePageResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-accounts": {
+      "get": {
+        "operationId": "listSiteAccounts",
+        "summary": "分页读取网站账号。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ListSiteAccountsResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSiteAccount",
+        "summary": "创建网站账号。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/CreateSiteAccountResponse201"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CreateSiteAccountRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-accounts/{key}": {
+      "get": {
+        "operationId": "getSiteAccount",
+        "summary": "读取网站账号。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteAccountResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSiteAccount",
+        "summary": "更新网站账号并校验版本。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UpdateSiteAccountResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UpdateSiteAccountRequestBody"
+        }
+      },
+      "delete": {
+        "operationId": "archiveSiteAccount",
+        "summary": "归档网站账号，被引用时拒绝删除。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ArchiveSiteAccountResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-analysis": {
+      "post": {
+        "operationId": "startSiteAnalysis",
+        "summary": "启动网页分析任务。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/StartSiteAnalysisResponse202"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StartSiteAnalysisRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-login": {
+      "post": {
+        "operationId": "startSiteLogin",
+        "summary": "启动网页登录任务。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/StartSiteLoginResponse202"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StartSiteLoginRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-trials": {
+      "post": {
+        "operationId": "startSiteTrial",
+        "summary": "启动网页试查任务。",
+        "description": "失败任务的 error.details 保留逐参数组的 parameters、constraints 和条件核验诊断，可通过同一任务标识查看请求记录。日期核验可使用同一结果区域声明并与可见内容匹配的 date_context，事实与正文保留其来源时间。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/StartSiteTrialResponse202"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StartSiteTrialRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}": {
+      "get": {
+        "operationId": "getSiteTask",
+        "summary": "读取本人创建的站点任务。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteTaskResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelSiteTask",
+        "summary": "取消站点任务并回收浏览器。",
+        "description": "登录任务由创建它的有效管理会话取消。撤销网站账号授权后仍可取消；登录取消回执仅返回任务元数据，input 为空对象，result、error、confirmed 为空。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CancelSiteTaskResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/confirm": {
+      "post": {
+        "operationId": "confirmSiteAnalysis",
+        "summary": "原子确认分析草稿及其分类归属。重复确认返回原回执。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ConfirmSiteAnalysisResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ConfirmSiteAnalysisRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/control": {
+      "post": {
+        "operationId": "controlSiteLogin",
+        "summary": "向当前网页登录会话发送操作或凭据引用。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ControlSiteLoginResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ControlSiteLoginRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/frame": {
+      "get": {
+        "operationId": "getSiteLoginFrame",
+        "summary": "读取当前网页登录画面，画面不归档。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteLoginFrameResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/observe": {
+      "get": {
+        "operationId": "observeSiteLogin",
+        "summary": "读取当前登录页的无秘密控件引用。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ObserveSiteLoginResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/finish": {
+      "post": {
+        "operationId": "finishSiteLogin",
+        "summary": "核验账号及受保护资源后保存加密 profile。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FinishSiteLoginResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/FinishSiteLoginRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/method": {
+      "post": {
+        "operationId": "acceptSiteTrialMethod",
+        "summary": "保存当前网页版本已验证的查询方法。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AcceptSiteTrialMethodResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/AcceptSiteTrialMethodRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist": {
+      "get": {
+        "operationId": "getSiteLoginAssist",
+        "summary": "读取登录辅助进度",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "stepSiteLoginAssist",
+        "summary": "执行一个登录辅助步骤",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/StepSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StepSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist/pause": {
+      "post": {
+        "operationId": "pauseSiteLoginAssist",
+        "summary": "接管登录窗口",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PauseSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/PauseSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist/approve": {
+      "post": {
+        "operationId": "approveSiteLoginAssist",
+        "summary": "确认当前登录任务的凭据接收来源",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ApproveSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ApproveSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist/code": {
+      "post": {
+        "operationId": "codeSiteLoginAssist",
+        "summary": "输入本次收到的验证码",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CodeSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CodeSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-catalog": {
+      "get": {
+        "operationId": "getPublicSiteCatalog",
+        "summary": "读取公共站点配置和登录状态。",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteCatalogResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-categories": {
+      "get": {
+        "operationId": "listPublicSiteCategorys",
+        "summary": "分页读取分类。",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ListSiteCategorysResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPublicSiteCategory",
+        "summary": "创建分类。",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/CreateSiteCategoryResponse201"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CreateSiteCategoryRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-categories/{key}": {
+      "get": {
+        "operationId": "getPublicSiteCategory",
+        "summary": "读取分类。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteCategoryResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updatePublicSiteCategory",
+        "summary": "更新分类并校验版本。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UpdateSiteCategoryResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UpdateSiteCategoryRequestBody"
+        }
+      },
+      "delete": {
+        "operationId": "archivePublicSiteCategory",
+        "summary": "归档分类，被引用时拒绝删除。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ArchiveSiteCategoryResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-pages": {
+      "get": {
+        "operationId": "listPublicSitePages",
+        "summary": "分页读取网页。",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ListSitePagesResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPublicSitePage",
+        "summary": "创建网页。",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/CreateSitePageResponse201"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CreateSitePageRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-pages/{key}": {
+      "get": {
+        "operationId": "getPublicSitePage",
+        "summary": "读取网页。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSitePageResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updatePublicSitePage",
+        "summary": "更新网页并校验版本。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UpdateSitePageResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UpdateSitePageRequestBody"
+        }
+      },
+      "delete": {
+        "operationId": "archivePublicSitePage",
+        "summary": "归档网页，被引用时拒绝删除。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ArchiveSitePageResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-accounts": {
+      "get": {
+        "operationId": "listPublicSiteAccounts",
+        "summary": "分页读取网站账号。",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ListSiteAccountsResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPublicSiteAccount",
+        "summary": "创建网站账号。",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/CreateSiteAccountResponse201"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CreateSiteAccountRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-accounts/{key}": {
+      "get": {
+        "operationId": "getPublicSiteAccount",
+        "summary": "读取网站账号。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteAccountResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updatePublicSiteAccount",
+        "summary": "更新网站账号并校验版本。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/UpdateSiteAccountResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/UpdateSiteAccountRequestBody"
+        }
+      },
+      "delete": {
+        "operationId": "archivePublicSiteAccount",
+        "summary": "归档网站账号，被引用时拒绝删除。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ArchiveSiteAccountResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-analysis": {
+      "post": {
+        "operationId": "startPublicSiteAnalysis",
+        "summary": "启动网页分析任务。",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/StartSiteAnalysisResponse202"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StartSiteAnalysisRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-login": {
+      "post": {
+        "operationId": "startPublicSiteLogin",
+        "summary": "启动网页登录任务。",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/StartSiteLoginResponse202"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StartSiteLoginRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-trials": {
+      "post": {
+        "operationId": "startPublicSiteTrial",
+        "summary": "启动网页试查任务。",
+        "description": "失败任务的 error.details 保留逐参数组的 parameters、constraints 和条件核验诊断，可通过同一任务标识查看请求记录。日期核验可使用同一结果区域声明并与可见内容匹配的 date_context，事实与正文保留其来源时间。",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/StartSiteTrialResponse202"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StartSiteTrialRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}": {
+      "get": {
+        "operationId": "getPublicSiteTask",
+        "summary": "读取本人创建的站点任务。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteTaskResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelPublicSiteTask",
+        "summary": "取消站点任务并回收浏览器。",
+        "description": "登录任务由创建它的有效管理会话取消。撤销网站账号授权后仍可取消；登录取消回执仅返回任务元数据，input 为空对象，result、error、confirmed 为空。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CancelSiteTaskResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/confirm": {
+      "post": {
+        "operationId": "confirmPublicSiteAnalysis",
+        "summary": "原子确认分析草稿及其分类归属。重复确认返回原回执。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ConfirmSiteAnalysisResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ConfirmSiteAnalysisRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/control": {
+      "post": {
+        "operationId": "controlPublicSiteLogin",
+        "summary": "向当前网页登录会话发送操作或凭据引用。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ControlSiteLoginResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ControlSiteLoginRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/frame": {
+      "get": {
+        "operationId": "getPublicSiteLoginFrame",
+        "summary": "读取当前网页登录画面，画面不归档。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteLoginFrameResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/observe": {
+      "get": {
+        "operationId": "observePublicSiteLogin",
+        "summary": "读取当前登录页的无秘密控件引用。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ObserveSiteLoginResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/finish": {
+      "post": {
+        "operationId": "finishPublicSiteLogin",
+        "summary": "核验账号及受保护资源后保存加密 profile。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FinishSiteLoginResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/FinishSiteLoginRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/method": {
+      "post": {
+        "operationId": "acceptPublicSiteTrialMethod",
+        "summary": "保存当前网页版本已验证的查询方法。",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/AcceptSiteTrialMethodResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/AcceptSiteTrialMethodRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/assist": {
+      "get": {
+        "operationId": "getPublicSiteLoginAssist",
+        "summary": "读取登录辅助进度",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/GetSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "stepPublicSiteLoginAssist",
+        "summary": "执行一个登录辅助步骤",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/StepSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/StepSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/assist/pause": {
+      "post": {
+        "operationId": "pausePublicSiteLoginAssist",
+        "summary": "接管登录窗口",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PauseSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/PauseSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/assist/approve": {
+      "post": {
+        "operationId": "approvePublicSiteLoginAssist",
+        "summary": "确认当前登录任务的凭据接收来源",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ApproveSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ApproveSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-tasks/{task}/assist/code": {
+      "post": {
+        "operationId": "codePublicSiteLoginAssist",
+        "summary": "输入本次收到的验证码",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CodeSiteLoginAssistResponse200"
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CodeSiteLoginAssistRequestBody"
+        }
+      }
+    },
+    "/admin/v1/site-settings": {
+      "get": {
+        "operationId": "getPublicSiteSettings",
+        "summary": "读取公共站点管理模型。",
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SiteSettings"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "分类错误，按 Accept-Language 返回中文或英文。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updatePublicSiteSettings",
+        "summary": "按版本配置或清除站点分析模型。",
+        "description": "模型列表中的设定、切换和取消共用此接口。未配置时，当前版本测试通过的首个可用生成模型自动选用；已有选择不会被后续测试覆盖。",
+        "x-description-en": "Used by the model-list selection, switch and clear actions. When unset, the first available generation model to pass a current-version test is selected automatically; later tests preserve an existing choice.",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SiteSettings"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "分类错误，按 Accept-Language 返回中文或英文。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "AdminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "oas_admin_session"
+      }
+    },
+    "schemas": {
+      "SiteField": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,80}$"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "date",
+              "number",
+              "enum"
+            ]
+          },
+          "required": {
+            "type": "boolean",
+            "default": false,
+            "description": "使用本网页表单查询时必填；模型明确选择读取已有目标页面时不提交表单，参数为空并独立核验结果约束。",
+            "x-description-en": "Required when querying this page's form. An explicit read of an existing target page submits no form parameters and independently verifies result constraints."
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "maxItems": 512
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type"
+        ]
+      },
+      "SiteCategoryInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SiteAccountInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "expected_identity": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "secret_action": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "replace",
+              "clear"
+            ],
+            "default": "keep"
+          },
+          "secret": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "password": {
+                "type": "string",
+                "maxLength": 4096,
+                "minLength": 1
+              }
+            },
+            "required": [
+              "password"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SitePageInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^([A-Z]{2})?$",
+            "default": ""
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteField"
+            },
+            "maxItems": 64
+          },
+          "protected": {
+            "type": "boolean",
+            "default": false
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "allowed_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "maxItems": 20
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "login_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "maxItems": 16,
+            "description": "额外批准的凭据接收 HTTPS origin。"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "account_id"
+              ],
+              "properties": {
+                "account_id": {
+                  "type": "string"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "protected"
+              ],
+              "properties": {
+                "protected": {
+                  "const": true
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SiteCategory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "项目归属标识；公共资源为空。"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "public",
+              "project"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "version",
+          "project_id",
+          "scope"
+        ]
+      },
+      "SiteAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "expected_identity": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "has_secret": {
+            "type": "boolean"
+          },
+          "credential_version": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "项目归属标识；公共资源为空。"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "public",
+              "project"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "enabled",
+          "has_secret",
+          "project_id",
+          "scope"
+        ]
+      },
+      "SitePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^([A-Z]{2})?$",
+            "default": ""
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteField"
+            },
+            "maxItems": 64
+          },
+          "protected": {
+            "type": "boolean",
+            "default": false
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "allowed_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "maxItems": 20
+          },
+          "method": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "项目归属标识；公共资源为空。"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "login_state": {
+            "type": "string",
+            "enum": [
+              "public",
+              "unauthenticated",
+              "authenticated",
+              "expired"
+            ]
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "login_origins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "maxItems": 16,
+            "description": "额外批准的凭据接收 HTTPS origin。"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "public",
+              "project"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "country",
+          "fields",
+          "category_id",
+          "version",
+          "enabled",
+          "protected",
+          "login_state",
+          "project_id",
+          "scope"
+        ]
+      },
+      "SiteTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "analysis",
+              "login",
+              "trial"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "waiting_user",
+              "complete",
+              "error",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "任务结果。试查的 queries 保留每组参数、核验结果或 error；partial 表示部分成功，verified 仅在全部组通过时为 true。",
+            "x-description-en": "Task result. Trial queries retain each parameter group and its verified result or error; partial marks mixed outcomes, and verified is true only when all groups pass."
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "confirmed": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "项目归属标识；公共资源为空。"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "public",
+              "project"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "input",
+          "expires_at",
+          "project_id",
+          "scope"
+        ]
+      },
+      "SiteEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "success",
+              "partial",
+              "empty",
+              "error"
+            ]
+          },
+          "data": {},
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "request_id",
+          "status",
+          "data",
+          "warnings",
+          "error"
+        ]
+      },
+      "SiteCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteCategory"
+            }
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SitePage"
+            }
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAccount"
+            }
+          },
+          "available_accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAccount"
+            },
+            "description": "当前范围内网页可绑定的账号。"
+          }
+        },
+        "required": [
+          "categories",
+          "pages",
+          "accounts",
+          "available_accounts"
+        ]
+      },
+      "SiteTaskInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          },
+          "constraints": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "pattern": "\\S"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "description": "结果侧语义约束。显式 parameters 未提供 constraints 时，默认使用这些参数；自由搜索词应另给语义条件。",
+            "maxProperties": 64,
+            "propertyNames": {
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "current_time": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [],
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "parameters"
+              ],
+              "properties": {
+                "parameters": {
+                  "minProperties": 1
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "constraints": {
+                  "minProperties": 1
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SiteControl": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pointer",
+              "text",
+              "key",
+              "scroll"
+            ]
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 999
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "key": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "delta": {
+            "type": "integer"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "credential_ref": {
+            "type": "string",
+            "enum": [
+              "username",
+              "password"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "click",
+              "down",
+              "move",
+              "up"
+            ]
+          },
+          "button": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  0
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "left"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "document_id"
+        ]
+      },
+      "SiteFrame": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "type": "string"
+          },
+          "frame": {
+            "type": "string",
+            "pattern": "^data:image/png;base64,"
+          },
+          "viewport": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "width": {
+                "type": "integer"
+              },
+              "height": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "width",
+              "height"
+            ]
+          }
+        },
+        "required": [
+          "document_id",
+          "frame",
+          "viewport"
+        ]
+      },
+      "SiteConfirm": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "$ref": "#/components/schemas/SitePageInput"
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "category_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "category": {
+            "$ref": "#/components/schemas/SiteCategoryInput"
+          }
+        },
+        "required": [
+          "page"
+        ]
+      },
+      "SiteReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SiteCategory"
+          },
+          "page": {
+            "$ref": "#/components/schemas/SitePage"
+          }
+        },
+        "required": [
+          "category",
+          "page"
+        ]
+      },
+      "SiteAssistChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "origin",
+              "sms",
+              "qr",
+              "captcha",
+              "identity",
+              "unknown"
+            ]
+          },
+          "document_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "origin": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048
+                }
+              },
+              "required": [
+                "label",
+                "url"
+              ]
+            }
+          },
+          "destination_masked": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "kind",
+          "document_id"
+        ]
+      },
+      "SiteAssistProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "continue",
+              "waiting_user",
+              "complete",
+              "error"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sms_sent": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "password_submits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "challenge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteAssistChallenge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "mode",
+          "reason",
+          "step",
+          "steps",
+          "revision",
+          "sms_sent",
+          "password_submits",
+          "instruction",
+          "challenge"
+        ]
+      },
+      "SiteAssistStep": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "resume": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_id"
+        ]
+      },
+      "SiteAssistApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "origin"
+            ]
+          },
+          "document_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "origin": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "approved": {
+            "const": true
+          }
+        },
+        "required": [
+          "kind",
+          "document_id",
+          "origin",
+          "approved"
+        ]
+      },
+      "SiteAssistCode": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 32,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "document_id",
+          "ref",
+          "value"
+        ]
+      },
+      "SiteSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "model_endpoint_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "version",
+          "model_endpoint_id"
+        ]
+      },
+      "SiteSettingsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "model_endpoint_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "expected_version",
+          "model_endpoint_id"
+        ]
+      }
+    },
+    "responses": {
+      "GetSiteCatalogResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteCatalog"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "SiteErrorResponse": {
+        "description": "分类错误，按 Accept-Language 返回中文或英文。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteEnvelope"
+            }
+          }
+        }
+      },
+      "ListSiteCategorysResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SiteCategory"
+                          }
+                        },
+                        "next_cursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "next_cursor"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CreateSiteCategoryResponse201": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteCategory"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GetSiteCategoryResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteCategory"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "UpdateSiteCategoryResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteCategory"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ArchiveSiteCategoryResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "null"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ListSitePagesResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SitePage"
+                          }
+                        },
+                        "next_cursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "next_cursor"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CreateSitePageResponse201": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SitePage"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GetSitePageResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SitePage"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "UpdateSitePageResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SitePage"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ArchiveSitePageResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "null"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ListSiteAccountsResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/SiteAccount"
+                          }
+                        },
+                        "next_cursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "next_cursor"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CreateSiteAccountResponse201": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAccount"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GetSiteAccountResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAccount"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "UpdateSiteAccountResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAccount"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ArchiveSiteAccountResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "null"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "StartSiteAnalysisResponse202": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteTask"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "StartSiteLoginResponse202": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteTask"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "StartSiteTrialResponse202": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteTask"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GetSiteTaskResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteTask"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CancelSiteTaskResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteTask"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ConfirmSiteAnalysisResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteReceipt"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ControlSiteLoginResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "accepted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "accepted"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GetSiteLoginFrameResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteFrame"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ObserveSiteLoginResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "FinishSiteLoginResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AcceptSiteTrialMethodResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SitePage"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GetSiteLoginAssistResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAssistProgress"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "StepSiteLoginAssistResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAssistProgress"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "PauseSiteLoginAssistResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAssistProgress"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ApproveSiteLoginAssistResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAssistProgress"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CodeSiteLoginAssistResponse200": {
+        "description": "操作结果。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteEnvelope"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/SiteAssistProgress"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "requestBodies": {
+      "CreateSiteCategoryRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteCategoryInput"
+            }
+          }
+        }
+      },
+      "UpdateSiteCategoryRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteCategoryInput"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "expected_version": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "expected_version"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CreateSitePageRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SitePageInput"
+            }
+          }
+        }
+      },
+      "UpdateSitePageRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SitePageInput"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "expected_version": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "expected_version"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "CreateSiteAccountRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteAccountInput"
+            }
+          }
+        }
+      },
+      "UpdateSiteAccountRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteAccountInput"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "expected_version": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "expected_version"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "StartSiteAnalysisRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteTaskInput"
+            }
+          }
+        }
+      },
+      "StartSiteLoginRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteTaskInput"
+            }
+          }
+        }
+      },
+      "StartSiteTrialRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteTaskInput"
+            }
+          }
+        }
+      },
+      "ConfirmSiteAnalysisRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteConfirm"
+            }
+          }
+        }
+      },
+      "ControlSiteLoginRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteControl"
+            }
+          }
+        }
+      },
+      "FinishSiteLoginRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "expected_identity": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "selector": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "expected_identity"
+              ]
+            }
+          }
+        }
+      },
+      "AcceptSiteTrialMethodRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          }
+        }
+      },
+      "StepSiteLoginAssistRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteAssistStep"
+            }
+          }
+        }
+      },
+      "PauseSiteLoginAssistRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          }
+        }
+      },
+      "ApproveSiteLoginAssistRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteAssistApproval"
+            }
+          }
+        }
+      },
+      "CodeSiteLoginAssistRequestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SiteAssistCode"
+            }
+          }
+        }
+      }
+    }
+  }
+}

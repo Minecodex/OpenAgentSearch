@@ -168,7 +168,7 @@ test('Atlas request investigation restores the selected record, submitted comman
   await p.keyboard.press('Control+k');assert.equal(await p.locator('.atlas-modal-layer').count(),0);
   await p.goto(base+'/requests?project_id='+made.project.id);
   const compact=p.getByRole('button',{name:'紧凑',exact:true});
-  await compact.click();assert.equal(await p.getByRole('columnheader',{name:'结果摘要'}).count(),0);
+  await compact.click();await p.getByRole('columnheader',{name:'结果摘要'}).waitFor({state:'detached'});assert.equal(await p.getByRole('columnheader',{name:'结果摘要'}).count(),0);
   const expand=p.getByRole('button',{name:/^展开行摘要/}).first();await expand.click();const prior=p.url();
   await p.getByRole('link',{name:'打开完整请求'}).click();await p.locator('.stage-inspect').waitFor();
   assert.equal(await p.getByRole('tablist',{name:'请求详情视图',exact:true}).getByRole('tab').count(),5);

@@ -165,16 +165,43 @@ impl Repository {
         } else {
             None
         };
-        Ok(
-            json!({"items":rows.into_iter().map(|r|r.get::<Value,_>("item")).collect::<Vec<_>>(),"next_cursor":next}),
-        )
+        let mut items = Vec::new();
+        for row in rows {
+            let mut item: Value = row.get("item");
+            if self
+                .site_check_access(record_project(&item)?, &item["site_access"], false)
+                .await
+                .is_err()
+            {
+                if item.get("response_preview").is_some() {
+                    item["response_preview"] = json!("");
+                }
+                if item.get("input_preview").is_some() {
+                    item["input_preview"] = json!("");
+                }
+                item["site_access_denied"] = json!(true);
+            }
+            items.push(item);
+        }
+        Ok(json!({"items":items,"next_cursor":next}))
     }
     pub async fn endpoint_call(&self, id: &str) -> Result<Value> {
-        sqlx::query_scalar("SELECT body FROM endpoint_calls WHERE id=$1 AND expires_at>now()")
-            .bind(Uuid::parse_str(id).map_err(|_| missing())?)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|_| Error::internal())?
-            .ok_or_else(missing)
+        let value: Value =
+            sqlx::query_scalar("SELECT body FROM endpoint_calls WHERE id=$1 AND expires_at>now()")
+                .bind(Uuid::parse_str(id).map_err(|_| missing())?)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|_| Error::internal())?
+                .ok_or_else(missing)?;
+        self.site_check_access(record_project(&value)?, &value["site_access"], false)
+            .await?;
+        Ok(value)
     }
+}
+
+fn record_project(record: &Value) -> Result<Option<Uuid>> {
+    record["project_id"]
+        .as_str()
+        .map(|id| Uuid::parse_str(id).map_err(|_| missing()))
+        .transpose()
 }

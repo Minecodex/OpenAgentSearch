@@ -15,6 +15,7 @@ mod proof;
 mod rewrite;
 mod scoring;
 mod search_cards;
+pub mod sites;
 mod sources;
 mod synthesis;
 pub use journal::Dispatch;
@@ -75,9 +76,27 @@ pub struct BrowserOpen<'a> {
     pub job: &'a str,
     pub cancel: &'a CancellationToken,
 }
+pub struct SiteInvocation<'a> {
+    pub action: &'a str,
+    pub input: &'a Value,
+    pub snapshot: &'a Snapshot,
+    pub scheduler: &'a oas_runtime::Scheduler,
+    pub request: &'a str,
+    pub deadline: tokio::time::Instant,
+    pub cancel: &'a CancellationToken,
+}
 
 #[async_trait]
 pub trait Transport: Send + Sync {
+    async fn site(&self, invocation: SiteInvocation<'_>) -> Result<Value> {
+        match invocation.action {
+            "catalog" => Ok(serde_json::json!({"categories":[],"pages":[],"accounts":[]})),
+            "geo" => Ok(
+                serde_json::json!({"raw":invocation.input["address"],"country":null,"candidates":[]}),
+            ),
+            _ => Err(oas_domain::Error::unavailable()),
+        }
+    }
     async fn validate(&self, endpoint: &Endpoint) -> Result<()>;
     /// A cached body is subject to the same destination policy as an upstream read.
     async fn validate_read_target(&self, _url: &str) -> Result<()> {

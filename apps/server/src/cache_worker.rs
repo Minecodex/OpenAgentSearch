@@ -641,6 +641,7 @@ pub async fn latest_snapshot(app: &App, scope: &Scope) -> Result<Snapshot> {
             probes.insert(row.get::<String, _>("egress_id"), row.get("body"));
         }
         Snapshot {
+            site_execution: oas_domain::SiteExecution::Business,
             project,
             endpoints: vec![serde_json::from_value(resource).map_err(|_| Error::internal())?],
             proxies: vec![],

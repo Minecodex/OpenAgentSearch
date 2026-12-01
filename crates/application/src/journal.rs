@@ -32,6 +32,12 @@ impl Journal {
         let i = *self.call_index.get(id)?;
         self.calls.get_mut(i)
     }
+    pub fn add_call(&mut self, value: Value) {
+        if let Some(id) = value["call_id"].as_str() {
+            self.call_index.insert(id.to_owned(), self.calls.len());
+        }
+        self.calls.push(value);
+    }
     pub fn span(&mut self, id: &str) -> Option<&mut Value> {
         let i = *self.span_index.get(id)?;
         self.spans.get_mut(i)

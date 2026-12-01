@@ -1,4 +1,5 @@
 const oasDocument = [...crypto.getRandomValues(new Uint32Array(4))].join('-');
+browser.runtime.sendMessage({op:'site_archive_document',document_id:oasDocument}).catch(()=>{});
 function oasIdentity() {
   const state={webdriver:navigator.webdriver,page_webdriver:window.wrappedJSObject.navigator.webdriver};
   if(state.webdriver!==false || state.page_webdriver!==false)throw Error('BROWSER_FAILED');
@@ -7,6 +8,8 @@ function oasIdentity() {
 browser.runtime.onMessage.addListener(message => {
   const identity=oasIdentity();
   const args=message.args||{};
+  if(message.op==='site_evidence')return Promise.resolve({...identity,...oasSiteVerifiedEvidence(args)});
+  if(message.op.startsWith('site_'))return Promise.resolve({...identity,...oasSiteMessage(message.op,args)});
   if(message.op==='state')return Promise.resolve({...identity,document_id:oasDocument,ready:document.readyState,url:location.href,document_uri:document.documentURI});
   if(message.op==='form') {
     const state=oasForm(args.engine,args.target,args.home);

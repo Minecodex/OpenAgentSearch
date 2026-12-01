@@ -2,6 +2,8 @@ $schema: https://json-schema.org/draft/2020-12/schema
 title: EndpointCall
 type: object
 properties:
+  site_access: {type: array, items: {type: object, additionalProperties: true}}
+  site_access_denied: {type: boolean}
   stage: {type: string, minLength: 1}
   estimated_input_tokens: {type: integer, minimum: 0, description: 发送前对完整提示词的计数。}
   input_tokens: {type: integer, minimum: 0, description: 上游确认的实际输入 Token；未提供时省略。}
@@ -38,7 +40,7 @@ properties:
   operation: {type: string, minLength: 1}
   origin:
     type: string
-    enum: [business, debug, endpoint_test, proxy_test, cache_background]
+    enum: [business, debug, endpoint_test, proxy_test, cache_background, administrator]
   queue_ms: {type: integer, minimum: 0}
   execution_ms: {type: integer, minimum: 0}
   sent: {type: boolean}

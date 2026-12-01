@@ -36,7 +36,7 @@ properties:
   proxy_version: {type: integer, minimum: 1}
   proxy_name: {type: string}
   scheme: {enum: [socks5, https]}
-  reused_context: {type: boolean, description: 是否在同一逻辑调用的后续尝试中复用浏览器作业；不同查询和网页分别持有独立作业。}
+  reused_context: {type: boolean, description: 普通查询表示同一逻辑调用的后续尝试是否复用作业；站点查询表示是否恢复已核验的账号快照。不同网页及参数组分别持有独立作业。}
   phases:
     type: array
     items: {$ref: ./phase.schema.yaml}

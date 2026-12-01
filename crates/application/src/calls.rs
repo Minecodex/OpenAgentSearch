@@ -17,6 +17,11 @@ pub(crate) struct CallOutput {
     pub call_id: String,
     pub article: Option<Arc<Article>>,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum MaterialOrigin<'a> {
+    SiteResult,
+    Source { id: &'a str, data: &'a Value },
+}
 // A switch of search engine shares the original browser invocation's deadline.
 struct AttemptWindow {
     deadline: tokio::time::Instant,
@@ -58,10 +63,51 @@ impl Run<'_> {
         url: &str,
         value: &Value,
         article: Option<&Article>,
-        source: Option<&str>,
+        origin: Option<MaterialOrigin<'_>>,
     ) {
+        let source = match origin {
+            Some(MaterialOrigin::Source { id, .. }) => Some(id),
+            _ => None,
+        };
+        if !matches!(origin, Some(MaterialOrigin::SiteResult)) {
+            let mut journal = self.journal.lock().unwrap();
+            if let Some(saved) = journal
+                .materials
+                .iter_mut()
+                .find(|m| m["call_id"] == call && m["material_role"] == "site_result")
+            {
+                // The projection comes from the exact bounded article used for
+                // this source. Its snippet/title and truncation may differ from
+                // the complete document that was archived at verification.
+                if let Some(MaterialOrigin::Source { id, data }) = origin
+                    && data["text"].as_str().is_some_and(|text| !text.is_empty())
+                {
+                    if saved["text"] == data["text"]
+                        && saved["markdown"] == data["markdown"]
+                        && (saved["source_id"].is_null() || saved["source_id"] == id)
+                    {
+                        saved["source_id"] = json!(id);
+                    } else if !journal.materials.iter().any(|m| {
+                        m["call_id"] == call
+                            && m["material_role"] == "source_projection"
+                            && m["source_id"] == id
+                            && m["text"] == data["text"]
+                            && m["markdown"] == data["markdown"]
+                    }) {
+                        journal.materials.push(json!({"material_id":oas_domain::id(),"call_id":call,"source_id":id,
+                            "kind":"webpage","state":"complete","material_role":"source_projection","media_type":"text/markdown",
+                            "url":url,"body":data["markdown"],"markdown":data["markdown"],"text":data["text"],
+                            "lengths":data["lengths"],"truncated":data["truncated"],"segment_version":oas_domain::model::SEGMENT_VERSION}));
+                    }
+                }
+                return;
+            }
+        }
         let media = value["media_type"].as_str().unwrap_or("text/markdown");
         let mut material = json!({"material_id":id(),"call_id":call,"kind":"webpage","state":"complete","url":url,"media_type":media,"body":value["archive_body"].as_str().or(value["body"].as_str()).unwrap_or("")});
+        if matches!(origin, Some(MaterialOrigin::SiteResult)) {
+            material["material_role"] = json!("site_result");
+        }
         if value["_cache"] == true {
             material["cache"] = value["cache"].clone();
         }
@@ -71,6 +117,12 @@ impl Run<'_> {
         if value["archive_incomplete"] == true {
             material["state"] = json!("incomplete");
             material["reason"] = json!("source_byte_limit");
+        }
+        if let Some(reason) = value["_site_archive_reason"].as_str() {
+            if !media.contains("html") {
+                material["state"] = json!("incomplete");
+            }
+            material["reason"] = json!(reason);
         }
         if let Some(final_url) = value["final_url"].as_str().filter(|s| !s.is_empty()) {
             material["final_url"] = json!(final_url);
@@ -88,7 +140,7 @@ impl Run<'_> {
                 value["final_url"].as_str(),
                 self.snapshot.project.body_limit,
             );
-            for key in ["text", "markdown", "lengths", "truncated"] {
+            for key in ["lengths", "truncated"] {
                 material[key] = data[key].clone();
             }
             material["text"] = json!(article.text());
@@ -541,6 +593,9 @@ impl Run<'_> {
             })
         } else {
             self.bounded(async {
+                if endpoint.kind == "model" {
+                    self.site_validate_access(task.starts_with("site_")).await?;
+                }
                 if task == "extract" {
                     self.check_reader_dispatch(input["url"].as_str().unwrap_or_default())
                         .await?;

@@ -34,7 +34,11 @@ export async function project(extra={},endpoints={}){
 export async function business(made,op,input,expected=200,headers={}){
  const response=await fetch(base+'/v1/search/'+op,{method:'POST',headers:{Authorization:'Bearer '+made.api_key,'Content-Type':'application/json',...headers},body:typeof input==='string'?input:JSON.stringify(input)});const value=await response.json();
  if(response.status!==expected && /^[a-f0-9-]{36}$/.test(value.request_id||'')){
-  try{await recorded(value.request_id);await writeFile('artifacts/failed-browser-'+value.request_id+'.json',JSON.stringify(await admin('requests/'+value.request_id+'/export'),null,2));}catch{}
+  try{
+   await recorded(value.request_id);const exported=await admin('requests/'+value.request_id+'/export');
+   exported.fixture_resources=server.requests.filter(r=>r.method==='GET'&&['/article','/style.css','/pixel.gif','/font.woff2'].includes(r.path)).map(r=>({path:r.path,received_at:r.received_at}));
+   await writeFile('artifacts/failed-browser-'+value.request_id+'.json',JSON.stringify(exported,null,2));
+  }catch{}
  }
  assert.equal(response.status,expected,JSON.stringify(value));return value;
 }

@@ -365,7 +365,7 @@ export function Playground() {
     for (const key of op === "content"
       ? ["max_chars"]
       : op === "list"
-        ? ["language", "time_range", "count"]
+        ? ["language", "time_range", "count","region","current_time"]
         : [
             "language",
             "time_range",
@@ -759,6 +759,10 @@ export function Playground() {
 
                           </>
                         )}
+                        {op==="list"&&<>
+                          <Field label={t("调用方地区","Caller region")} value={draft.region||""} change={v=>set("region",v)}/>
+                          <LocalDateTimePicker value={draft.current_time||""} change={v=>set("current_time",v)}/>
+                        </>}
                       </div>
                     </fieldset>
                   )}

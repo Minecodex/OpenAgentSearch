@@ -24,7 +24,10 @@ test('Atlas signs in, executes real synthesis, drills into persisted evidence an
   await p.getByRole('dialog').getByLabel('名称',{exact:true}).fill('Unsaved research');
   await p.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).last().click();
   const confirm=p.getByRole('alertdialog');await confirm.waitFor();assert.ok(await confirm.getByRole('button',{name:'继续编辑'}).isVisible());
-  await confirm.getByRole('button',{name:'继续编辑'}).click();assert.equal(await p.getByRole('dialog').getByLabel('名称',{exact:true}).inputValue(),'Unsaved research');
+  await confirm.getByRole('button',{name:'继续编辑'}).click();
+  await confirm.waitFor({state:'hidden'});
+  const restoredName=p.getByRole('dialog').getByLabel('名称',{exact:true});
+  await restoredName.focus();assert.equal(await restoredName.inputValue(),'Unsaved research');
   await p.keyboard.press('Escape');await p.getByRole('alertdialog').getByRole('button',{name:'放弃修改',exact:true}).click();
   await card.getByRole('button',{name:'调试',exact:true}).click();await p.getByLabel('搜索问题',{exact:true}).fill('rainfall');
   await p.getByTestId('run').click();await p.locator('.summary-result').waitFor();

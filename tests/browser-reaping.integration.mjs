@@ -5,6 +5,7 @@ import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {fixture} from './fixture.mjs';
+import {resourceFlags,configureResourceGroup,recordBrowserRuntime} from './resources.mjs';
 
 const execute = promisify(execFile);
 async function docker(...args) {
@@ -40,6 +41,7 @@ async function assertReaped(container, group) {
 }
 
 test('retired Firefox process trees are fully reaped between jobs in the same worker', {timeout: 120000}, async t => {
+  configureResourceGroup();
   const image = process.env.OAS_TEST_BROWSER_IMAGE;
   assert.ok(image, 'Set OAS_TEST_BROWSER_IMAGE to the browser image under test');
   const container = 'oas-reaping-' + randomUUID();
@@ -52,12 +54,15 @@ test('retired Firefox process trees are fully reaped between jobs in the same wo
     return new Promise(resolve => site.close(resolve));
   });
 
-  await docker('create', '--init=false', '--name', container, '--label', 'oas.test=browser-reaping',
+  await docker('create', ...resourceFlags('browser'), '--init=false', '--name', container, '--label', 'oas.test=browser-reaping',
     '--publish', '127.0.0.1::8090', '--shm-size=256m', '--add-host', 'host.docker.internal:host-gateway',
     '-e', 'OAS_WORKER_KEY=' + key, '-e', 'POD_UID=' + container, '-e', 'OAS_WORKER_SLOTS=1',
     '-e', 'OAS_TEST_GOOGLE_ORIGIN=' + articleOrigin, '-e', 'OAS_TEST_BAIDU_ORIGIN=' + articleOrigin + '/refused',
     '-e', 'OAS_EGRESS_ALLOW_HOSTS=host.docker.internal', image);
-  t.after(() => docker('rm', '-fv', container));
+  t.after(async () => {
+    try {if(await docker('inspect','--format','{{.State.Running}}',container)==='true')recordBrowserRuntime(container,'before-remove');}
+    finally {await docker('rm','-fv',container);}
+  });
   await docker('start', container);
   const base = 'http://' + await docker('port', container, '8090/tcp');
   const ready = async () => (await fetch(base + '/health/ready', {signal: AbortSignal.timeout(3000)})).json();
@@ -128,6 +133,8 @@ test('retired Firefox process trees are fully reaped between jobs in the same wo
   await eventually(async () => (await ready()).warm_slots === 1, 'replacement slot did not warm up');
   assert.equal((await ready()).boot_id, initial.boot_id);
   assert.equal((await ready()).free_slots, 1);
+  let runtimeError;try{recordBrowserRuntime(container,'before-stop');}catch(error){runtimeError=error;}
   await docker('stop', '--time', '15', container);
   assert.equal(await docker('inspect', '--format', '{{.State.ExitCode}}', container), '0');
+  if(runtimeError)throw runtimeError;
 });

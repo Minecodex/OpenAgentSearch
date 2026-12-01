@@ -91,6 +91,7 @@ mod tests {
     }
     fn snapshot() -> Snapshot {
         Snapshot {
+            site_execution: oas_domain::SiteExecution::Business,
             project: serde_json::from_value(
                 json!({"id":"p","name":"p","search_pools":[],"reader_pools":[]}),
             )

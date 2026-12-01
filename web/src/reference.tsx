@@ -6,13 +6,18 @@ import businessUrl from "./generated/business.openapi.json?url";
 import managementUrl from "./generated/management.openapi.json?url";
 import { operationName } from "./request-display";
 import { RequestParameters } from "./request-parameters";
-import reference from "./generated/reference.json";
+import referenceText from "./generated/reference.json?raw";
 import { useApp } from "./state";
 import { Btn, DataTable, Empty, Head, Notice, Panel, ViewTabs } from "./ui";
 import { SearchBox } from "./filter-controls";
 import type { Entity } from "./api";
 
-type Operation = (typeof reference)[number];
+type Operation = {
+  path:string;method:string;summary:string;english:string;group:string;
+  description:string;englishDescription:string;parameters:Entity[];
+  input:Entity|null;examples:Entity;outputs:Record<string,Entity>;responses:string[];
+};
+const reference:Operation[]=JSON.parse(referenceText);
 const operationKey = (doc: Operation) => doc.method + " " + doc.path;
 const docTitle = (doc: Operation, t: (zh: string, en: string) => string) =>
   doc.group === "business"

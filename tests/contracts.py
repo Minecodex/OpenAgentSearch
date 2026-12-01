@@ -87,9 +87,27 @@ def run():
             schema = next(key for key in schemas if key.startswith('Retention') and key != 'RetentionWrite') if endpoint.startswith('settings') else schema
         check(schema, get(endpoint), endpoint)
         count += 1
+    check('SiteSettings', get('site-settings'), 'site-settings')
+    count += 1
+    prefixes = ['site-'] + ['projects/' + project['id'] + '/site-' for project in get('projects?limit=100')['items']]
+    for prefix in prefixes:
+        catalog = get(prefix + 'catalog')
+        check('SiteCatalog', catalog, prefix + 'catalog')
+        count += 1
+        for kind, schema in [('categories', 'SiteCategory'), ('pages', 'SitePage'), ('accounts', 'SiteAccount')]:
+            for item in catalog[kind]:
+                check(schema, item, prefix + kind)
+                check(schema, get(prefix + kind + '/' + item['id']), prefix + kind + '/item')
+                count += 2
     for record in get('requests?limit=8')['items']:
+        if record.get('site_access_denied'):
+            continue
         rid = record['request_id']
         detail = get('requests/' + rid)
+        if record.get('operation') in ['site_analysis', 'site_trial']:
+            prefix = 'projects/' + record['project_id'] + '/' if record.get('project_id') else ''
+            check('SiteTask', get(prefix + 'site-tasks/' + rid), 'site-task')
+            count += 1
         check('RequestDetail', detail, 'detail')
         check('Evidence', get('requests/' + rid + '/evidence'), 'evidence')
         check('Export', get('requests/' + rid + '/export'), 'export')
