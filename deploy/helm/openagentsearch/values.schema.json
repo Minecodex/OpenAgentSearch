@@ -253,22 +253,69 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": {"type":"boolean"},
-            "image": {"type":"string"},
-            "existingClaim": {"type":"string"},
-            "resources": {"type":"object"},
-            "url": {"type":"string","pattern":"^$|^https?://"},
-            "profile": {"type":"string","pattern":"^$|^[a-f0-9]{64}$"},
-            "existingSecret": {"type":"string"},
-            "secretKey": {"type":"string","minLength":1}
+            "enabled": {
+              "type": "boolean"
+            },
+            "image": {
+              "type": "string"
+            },
+            "existingClaim": {
+              "type": "string"
+            },
+            "resources": {
+              "type": "object"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^$|^https?://"
+            },
+            "profile": {
+              "type": "string",
+              "pattern": "^$|^[a-f0-9]{64}$"
+            },
+            "existingSecret": {
+              "type": "string"
+            },
+            "secretKey": {
+              "type": "string",
+              "minLength": 1
+            }
           },
-          "allOf": [{
-            "if":{"required":["enabled"],"properties":{"enabled":{"const":true}}},
-            "then":{"required":["image","existingClaim","profile"],"properties":{
-              "image":{"minLength":1},"existingClaim":{"minLength":1},
-              "profile":{"minLength":64},"url":{"maxLength":0}
-            }}
-          }]
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "image",
+                  "existingClaim",
+                  "profile"
+                ],
+                "properties": {
+                  "image": {
+                    "minLength": 1
+                  },
+                  "existingClaim": {
+                    "minLength": 1
+                  },
+                  "profile": {
+                    "minLength": 64
+                  },
+                  "url": {
+                    "maxLength": 0
+                  }
+                }
+              }
+            }
+          ]
         },
         "lookupTimeoutMs": {
           "type": "integer",
@@ -320,6 +367,25 @@
           }
         }
       }
+    },
+    "geodata": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "extraEnv"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

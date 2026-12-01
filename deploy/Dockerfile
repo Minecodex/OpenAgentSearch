@@ -40,7 +40,7 @@ EXPOSE 80
 FROM runtime-base AS browser
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends firefox-esr fonts-noto-cjk fonts-liberation tini \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends firefox-esr fonts-noto-cjk fonts-liberation tini xvfb xdotool xclip libnss3-tools \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /home/oas && chown oas /home/oas
 WORKDIR /app

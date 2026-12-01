@@ -14,6 +14,10 @@ use std::{
 use tokio_util::sync::CancellationToken;
 #[path = "browser_concurrency_tests.rs"]
 mod browser_concurrency;
+#[path = "site_authorization_tests.rs"]
+mod site_authorization;
+#[path = "sites/routing_tests.rs"]
+mod site_routing_audit;
 struct Fake {
     mode: &'static str,
     active: std::sync::atomic::AtomicUsize,
@@ -316,6 +320,7 @@ fn snapshot() -> Snapshot {
     let project=serde_json::from_value(json!({"id":"project","name":"Test","rewrite_count":0,"search_pools":[["search"]],"reader_pools":[["reader"]],"model_endpoint_id":"model"})).unwrap();
     let endpoints=[("search","search"),("reader","reader"),("model","model")].into_iter().map(|(id,kind)|serde_json::from_value(json!({"id":id,"kind":kind,"name":id,"provider":"test","adapter":"test","base_url":null,"timeout_ms":1000,"max_concurrency":10,"rpm":100,"version":1,"availability":"available","managed_by":"administrator","has_secret":false,"last_test":null,"options":{}})).unwrap()).collect();
     Snapshot {
+        site_execution: oas_domain::SiteExecution::Business,
         project,
         endpoints,
         proxies: vec![],

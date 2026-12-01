@@ -11,6 +11,9 @@ pub mod privacy;
 #[path = "../../../tests/rust_proof.rs"]
 mod proof;
 pub mod search_cards;
+pub mod site_prompt;
+mod site_view;
+pub mod sites;
 pub mod tokens;
 pub mod validation;
 pub mod worker;
@@ -262,8 +265,15 @@ pub struct Hit {
     pub call_id: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteExecution {
+    Business,
+    Administration { project_id: Option<Uuid> },
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
+    pub site_execution: SiteExecution,
     pub project: Project,
     pub endpoints: Vec<Endpoint>,
     pub proxies: Vec<Value>,
@@ -276,9 +286,26 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn site_caller(&self) -> Result<Option<Uuid>> {
+        match self.site_execution {
+            SiteExecution::Business => Uuid::parse_str(&self.project.id)
+                .map(Some)
+                .map_err(|_| Error::internal()),
+            SiteExecution::Administration { project_id } => Ok(project_id),
+        }
+    }
+
     /// Safe execution metadata shared by foreground and maintenance histories.
     pub fn recording(&self) -> Value {
-        json!({"project":self.project,"routes_version":self.routes["version"].as_u64().unwrap_or(0),
+        let project = if matches!(
+            self.site_execution,
+            SiteExecution::Administration { project_id: None }
+        ) {
+            Value::Null
+        } else {
+            json!(self.project)
+        };
+        json!({"project":project,"routes_version":self.routes["version"].as_u64().unwrap_or(0),
             "endpoints":self.endpoints.iter().map(|e|json!({"id":e.id,"name":e.name,"version":e.version,"kind":e.kind,"provider":e.provider,"adapter":e.adapter,"timeout_ms":e.timeout_ms,"max_concurrency":e.max_concurrency,"rpm":e.rpm})).collect::<Vec<_>>()})
     }
 }

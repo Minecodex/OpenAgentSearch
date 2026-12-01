@@ -108,6 +108,7 @@ async fn inner(
             probes.insert("default_network".into(), probe);
         }
         let snapshot = Snapshot {
+            site_execution: oas_domain::SiteExecution::Business,
             project,
             endpoints: vec![endpoint.clone()],
             proxies: vec![],
@@ -178,7 +179,7 @@ async fn inner(
     {
         receipt["diagnostics"] = details;
     }
-    let _=sqlx::query("UPDATE resources SET body=jsonb_set(body,'{last_test}',$3) WHERE id=$1 AND version=$2 AND (body->'last_test'->>'started_at' IS NULL OR (body->'last_test'->>'started_at')::timestamptz<=$4)").bind(uuid::Uuid::parse_str(rid).unwrap()).bind(resource["version"].as_i64().unwrap()).bind(&receipt).bind(start.started_at).execute(&app.repo.pool).await;
+    app.repo.record_resource_test(kind, rid, &receipt).await?;
     if kind == "proxies" {
         let state = match receipt["diagnostics"]["proxy_healthy"].as_bool() {
             Some(true) => app

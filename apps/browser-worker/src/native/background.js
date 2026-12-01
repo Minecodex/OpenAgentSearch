@@ -9,7 +9,7 @@ async function poll(command,read) {
   while(remaining(command)>0) {
     try {const value=await read();if(value)return value;}
     catch(error){
-      if(/^(ENDPOINT_|ACCESS_|UPSTREAM_|SEARCH_|CONTENT_|URL_|BROWSER_)/.test(error.message))throw error;
+      if(/^(ENDPOINT_|ACCESS_|UPSTREAM_|SEARCH_|CONTENT_|URL_|BROWSER_|SITE_)/.test(error.message))throw error;
       if(OAS_NATIVE_DEBUG && command.lastError!==error.message){console.error('Native page receiver:',error.message);command.lastError=error.message;}
     }
     await pause(Math.min(50,remaining(command)));
@@ -33,10 +33,49 @@ async function home(command,args) {
   try{previous=(await message(searchTab,'state')).document_id;}catch{}
   startCapture(searchTab);
   await browser.tabs.update(searchTab,{url:args.home});
+  const target=new URL(args.home).href;
+  let settled=null,reloaded=false,lastReadiness;
+  function debugReadiness(state,extra={}){
+    if(!OAS_NATIVE_DEBUG)return;
+    const summary=JSON.stringify({same_document:state.document_id===previous,form_ready:state.ready===true,
+      denied:state.denied===true,reloaded,...extra});
+    if(summary!==lastReadiness){lastReadiness=summary;console.log('Native home readiness:',summary);}
+  }
   return poll(command,async()=>{
+    // A receiver can disappear between polls. Only a fully confirmed sample
+    // may carry the preceding stability interval on to the next poll.
+    const previousSample=settled;
+    settled=null;
     assertStatus(searchTab,true);
     const state=check(await message(searchTab,'form',{engine:args.engine,home:args.home,count:args.count}));
-    if(state.document_id===previous)return null;
+    if(state.document_id===previous){
+      const [tab,raw]=await Promise.all([browser.tabs.get(searchTab),message(searchTab,'state')]);
+      const doc=check(raw),confirmed=!!previous&&doc.document_id===previous;
+      // Read the network state after the tab and DOM replies; a late main
+      // request or redirect must keep its capture until its final response.
+      const capture=assertStatus(searchTab,true);
+      const request=capture?.mainRequest??null,status=capture?.status??null;
+      const pending=request!==null&&(status===null||status<200||(status>=300&&status<400));
+      // Browser-provided location.href and Tab.url are already serialized URLs.
+      const tabHome=tab.url===target,docHome=doc.url===target,atHome=confirmed&&tabHome&&docHome;
+      const tabComplete=tab.status==='complete',docComplete=doc.ready==='complete';
+      debugReadiness(state,{confirmed,tab_home:tabHome,document_home:docHome,tab_complete:tabComplete,
+        document_complete:docComplete,request_seen:request!==null,response_seen:status!==null,request_pending:pending});
+      if(atHome&&state.denied)throw Error('ENDPOINT_RISK_CONTROL');
+      if(!atHome||!state.ready||!tabComplete||!docComplete||pending)return null;
+      // A tab may still report the outgoing document on the first poll.
+      // Reload only a persistently settled homepage and require its replacement.
+      const now=Date.now();
+      settled=previousSample&&previousSample.request===request&&previousSample.status===status?
+        previousSample:{request,status,since:now};
+      if(!reloaded&&now-settled.since>=150&&command.expires-now>200){
+        reloaded=true;
+        startCapture(searchTab);
+        await browser.tabs.reload(searchTab,{bypassCache:true});
+      }
+      return null;
+    }
+    debugReadiness(state);
     if(state.denied)throw Error('ENDPOINT_RISK_CONTROL');
     return state.ready?state:null;
   });
@@ -45,9 +84,27 @@ async function removeReader(tab) {
   const container=readers.get(tab);readers.delete(tab);pageCaptures.delete(tab);
   try{await browser.tabs.remove(tab);}finally{if(container)await browser.contextualIdentities.remove(container);}
 }
+async function initialHealth(command) {
+  let settled=null;
+  return poll(command,async()=>{
+    const previous=settled;settled=null;
+    const tabs=await browser.tabs.query({windowType:'normal',active:true});
+    const usable=tabs.filter(tab=>Number.isInteger(tab.id)&&tab.id>=0&&Number.isInteger(tab.windowId)&&tab.windowId>=0&&
+      tab.active&&tab.status==='complete'&&!tab.discarded);
+    const prior=previous&&usable.find(tab=>tab.id===previous.id&&tab.windowId===previous.windowId);
+    const tab=prior||usable[0];
+    if(!tab)return null;
+    const now=Date.now();
+    settled={id:tab.id,windowId:tab.windowId,since:prior?previous.since:now};
+    if(now-settled.since<150)return null;
+    remaining(command);
+    return {driver:'native_messaging',webdriver:navigator.webdriver};
+  });
+}
 async function run(command) {
   const args=command.args||{};
-  if(command.op==='health')return {driver:'native_messaging',webdriver:navigator.webdriver};
+  if(command.op.startsWith('site_'))return oasSiteBackground(command,args);
+  if(command.op==='health')return initialHealth(command);
   if(command.op==='home')return home(command,args);
   if(command.op==='prepare_search') {
     if(!safeURL(args.target)||new URL(args.target).origin!==new URL(args.home).origin)throw Error('URL_NOT_ALLOWED');

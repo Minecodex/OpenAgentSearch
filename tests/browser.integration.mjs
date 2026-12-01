@@ -1,5 +1,6 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
 import {fixture} from './fixture.mjs';
 import {settled} from './support.mjs';
 const base=process.env.OAS_TEST_API||'http://127.0.0.1:18080';
@@ -11,8 +12,13 @@ async function call(path,body,method='POST'){
 before(async()=>{
   server=await fixture();const r=await fetch(base+'/admin/v1/session',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password:process.env.OAS_TEST_PASSWORD||'admin123'})});
   assert.equal(r.status,200);cookie=r.headers.get('set-cookie').split(';')[0];csrf=(await r.json()).data.csrf_token;
-  const entities=await call('/admin/v1/endpoints?limit=100',null,'GET');const search=entities.items.find(e=>e.adapter==='browser_search'),reader=entities.items.find(e=>e.adapter==='browser_reader');
-  assert.ok(search.ready_pods>0);
+  let entities;for(let n=0;n<200;n++){
+    entities=await call('/admin/v1/endpoints?limit=100',null,'GET');
+    if(entities.items.find(e=>e.adapter==='browser_search')?.ready_pods>0)break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  const search=entities.items.find(e=>e.adapter==='browser_search'),reader=entities.items.find(e=>e.adapter==='browser_reader');
+  assert.ok(search.ready_pods>0,'Firefox capability did not register within 20 seconds');
   const made=await call('/admin/v1/projects',{name:'Firefox research',search_pools:[[search.id]],reader_pools:[[reader.id]],model_endpoint_id:entities.items.find(e=>e.kind==='model').id});
   key=made.api_key;project=made.project;
 });
@@ -23,6 +29,9 @@ async function business(op,input){
   if(!r.ok){
     await settled(base,data.request_id,{Cookie:cookie});
     const details=await call('/admin/v1/endpoint-calls?request_id='+data.request_id,null,'GET');
+    const exported=await call('/admin/v1/requests/'+data.request_id+'/export',null,'GET');
+    exported.fixture_requests=server.requests.map(({path,method,received_at})=>({path,method,received_at}));
+    await writeFile('artifacts/failed-browser-'+data.request_id+'.json',JSON.stringify(exported,null,2));
     console.error('Browser failure calls',JSON.stringify(details.items));
   }
   assert.ok(r.ok,JSON.stringify(data));await settled(base,data.request_id,{Cookie:cookie});return data;

@@ -48,7 +48,7 @@ pub fn validate_command(op: &str, c: &Command, p: &Project) -> Result<()> {
 pub fn validate_refresh_query(c: &Command, p: &Project) -> Result<()> {
     validate_input("list", c, p, true)
 }
-fn validate_input(op: &str, c: &Command, p: &Project, regional_list: bool) -> Result<()> {
+fn validate_input(op: &str, c: &Command, p: &Project, _regional_list: bool) -> Result<()> {
     if let Some(language) = &c.language {
         language_tag(language)?;
     }
@@ -82,12 +82,7 @@ fn validate_input(op: &str, c: &Command, p: &Project, regional_list: bool) -> Re
         if q.is_empty() || q.chars().count() > 2048 || c.url.is_some() {
             return Err(Error::invalid("query"));
         }
-        if op == "list"
-            && (c.source_count.is_some()
-                || c.max_chars.is_some()
-                || (c.region.is_some() && !regional_list)
-                || c.current_time.is_some())
-        {
+        if op == "list" && (c.source_count.is_some() || c.max_chars.is_some()) {
             return Err(Error::invalid("body"));
         }
         if op == "summary" && c.count.is_some() {

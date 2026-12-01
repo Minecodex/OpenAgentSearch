@@ -24,6 +24,7 @@ import {
   Table,
   Tabs,
   Description,
+  Switch,
 } from "@heroui/react";
 import { Check, X } from "lucide-react";
 import { ApiError } from "./api";
@@ -87,6 +88,22 @@ export function Btn({
     </Button>
   );
 }
+export function Toggle({ label, value, change, disabled = false, small = false, hideLabel = false }: {
+  label: string;
+  value: boolean;
+  change: (value: boolean) => void;
+  disabled?: boolean;
+  small?: boolean;
+  hideLabel?: boolean;
+}) {
+  return <Switch className="oas-toggle" size={small ? "sm" : "md"} isSelected={value} onChange={change} isDisabled={disabled}>
+    <Switch.Content>
+      <Switch.Control><Switch.Thumb /></Switch.Control>
+      <Label className={hideLabel ? "sr-only" : undefined}>{label}</Label>
+    </Switch.Content>
+  </Switch>;
+}
+
 export function Field({
   label,
   value,
@@ -143,12 +160,14 @@ export function Select({
   change,
   options,
   disabled = false,
+  hideLabel = false,
 }: {
   label: string;
   value: string;
   change: (v: string) => void;
   options: { value: string; label: string }[];
   disabled?: boolean;
+  hideLabel?: boolean;
 }) {
   return (
     <HeroSelect
@@ -157,7 +176,7 @@ export function Select({
       value={"item:" + value}
       onChange={(key) => change(String(key || "item:").slice(5))}
     >
-      <Label>{label}</Label>
+      <Label className={hideLabel ? "sr-only" : undefined}>{label}</Label>
       <HeroSelect.Trigger>
         <HeroSelect.Value />
         <HeroSelect.Indicator />
@@ -379,6 +398,8 @@ export function Dialog({
   save,
   busy = false,
   layout = "standard",
+  saveLabel,
+  footerActions,
 }: {
   title: string;
   children: ReactNode;
@@ -387,6 +408,8 @@ export function Dialog({
   save?: () => void;
   busy?: boolean;
   layout?: "standard" | "wide";
+  saveLabel?: string;
+  footerActions?: ReactNode;
 }) {
   const { t } = useApp();
   const [discard, setDiscard] = useState(false);
@@ -417,10 +440,11 @@ export function Dialog({
             <div className="dialog-body">{children}</div>
             <footer className="form-actions">
               <Btn onPress={dismiss}>{t("关闭", "Close")}</Btn>
+              {footerActions}
               {save && (
                 <Btn primary onPress={save} disabled={busy}>
                   <Check size={16} aria-hidden="true" />
-                  {t("保存", "Save")}
+                  {saveLabel || t("保存", "Save")}
                 </Btn>
               )}
             </footer>
@@ -441,14 +465,24 @@ export function Dialog({
     </>
   );
 }
-export function Facts({ items, compact=false }: { items: [string, ReactNode][]; compact?: boolean }) {
+export function Facts({
+  items,
+  compact = false,
+}: {
+  items: [string, ReactNode][];
+  compact?: boolean;
+}) {
   return (
     <dl className="facts-grid">
       {items.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
           <dd>
-            {compact && typeof value === "string" ? <OverflowText>{value}</OverflowText> : value ?? "—"}
+            {compact && typeof value === "string" ? (
+              <OverflowText>{value}</OverflowText>
+            ) : (
+              (value ?? "—")
+            )}
           </dd>
         </div>
       ))}

@@ -1,4 +1,5 @@
 import {searchDocument} from './search-fixtures.mjs';
+import {siteHandler} from './site-fixture.mjs';
 import {parseModelPrompt} from './prompt-fixture.mjs';
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
@@ -11,8 +12,9 @@ export function fixture(port=18780, host='0.0.0.0'){
     const origin=process.env.OAS_FIXTURE_PUBLIC||'http://host.docker.internal:'+port;
     const page=origin+'/article';
     const match=url.pathname.match(/^\/case\/([^/]+)(\/.*)$/);const mode=match?.[1]||'normal';if(match)url.pathname=match[2];
-    requests.push({path:url.pathname,request_url:req.url,method:req.method,mode,input,authorization:req.headers.authorization,egress:req.headers['x-oas-fixture-egress']});if(requests.length>10000)requests.shift();
+    requests.push({path:url.pathname,request_url:req.url,method:req.method,mode,input,received_at:Date.now(),authorization:req.headers.authorization,egress:req.headers['x-oas-fixture-egress']});if(requests.length>10000)requests.shift();
     const json=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+    if(await siteHandler(req,res,url,input,Buffer.concat(chunks)))return;
     let body='<html><head><title>Rainfall field guide</title><link rel="stylesheet" href="/style.css"></head><body><main><aside>Station A</aside><article><h1>Rainfall measurements</h1><p>A rain gauge measures accumulated rainfall in millimetres. 雨量计记录累积降水。🙂</p><p>Read the scale at the same time each day.</p><table><tr><th>Station</th><th>Rain</th></tr><tr><td>A</td><td>12 mm</td></tr></table><pre><code>rain = 12;</code></pre><img src="/pixel.gif" alt="Gauge"></article></main></body></html>';
     if(mode==='long')body=body.replace('</article>','<p>'+('雨量计每日上午记录降水，单位为毫米。 Rain is measured daily. 🙂 '.repeat(3000))+'</p></article>');
     if(mode==='escaped')body='<html><body><article><p>*alpha</p></article></body></html>';
@@ -25,7 +27,11 @@ export function fixture(port=18780, host='0.0.0.0'){
     if(url.pathname.startsWith('/risk/')){json({error:{code:'risk_control'}},429);return;}
     if(url.pathname.startsWith('/target-denied/')){json({error:{code:'ACCESS_DENIED'}},403);return;}
     if(url.pathname.startsWith('/slow/')){await new Promise(r=>setTimeout(r,1200));url.pathname=url.pathname.slice(5);}
-    if(url.pathname==='/hold-article'){await new Promise(resolve=>{server.held??=[];server.held.push(resolve);});res.writeHead(200,{'Content-Type':'text/html'});res.end(body);return;}
+    if(url.pathname==='/hold-article'){
+      server.releasedHolds??=new Set();
+      if(!server.releasedHolds.has(req.url))await new Promise(resolve=>{server.held??=[];server.held.push(()=>{server.releasedHolds.add(req.url);resolve();});});
+      res.writeHead(200,{'Content-Type':'text/html'});res.end(body);return;
+    }
     if(url.pathname==='/slow-article'){await new Promise(r=>setTimeout(r,8000));res.writeHead(200,{'Content-Type':'text/html'});res.end(body);return;}
     if(url.pathname==='/cache-retry-later'){
       res.writeHead(429,{'Content-Type':'text/html','Retry-After':'3600'});res.end('Please retry later');return;

@@ -52,6 +52,11 @@ const labels: Record<string, [string, string]> = {
 const stages: Record<string, [string, string]> = {
   admit: ["请求准入", "Admission"],
   rewrite: ["问题改写", "Query rewriting"],
+  site_understand:["问题理解","Question understanding"],
+  site_analyze:["网页分析","Webpage analysis"],
+  site_plan:["网页参数规划","Webpage planning"],
+  site_step:["浏览器动作","Browser action"],
+  site_query:["网页查询与核验","Webpage query and verification"],
   search: ["网页搜索", "Web search"],
   cache_lookup:["缓存检索","Cache lookup"],
   cache_read:["读取缓存正文","Cached article read"],

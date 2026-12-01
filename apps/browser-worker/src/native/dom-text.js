@@ -30,7 +30,7 @@ const googleText = (() => {
     }
     return node.getAttribute('alttext') || expression(node);
   }
-  function read(root, skipped = new Set(), limit = 8192) {
+  function read(root, skipped = new Set(), limit = 8192, hidden = unavailable) {
     let visited = 0, size = 0, overflow = false;
     const cap = Math.max(32768, limit + 1);
     function walk(node, pre = false) {
@@ -41,13 +41,13 @@ const googleText = (() => {
       const tag = node.tagName.toUpperCase(), role = node.getAttribute('role');
       // aria-hidden is used for already-loaded folded answers. CSS visibility,
       // hidden and inert still apply; the DOM is never expanded or mutated.
-      if (omitted.has(tag) || unavailable(node) ||
+      if (omitted.has(tag) || hidden(node) ||
           ['navigation', 'toolbar', 'menu', 'menubar', 'dialog'].includes(role)) return '';
       if (tag === 'MATH') return math(node);
       if (node.matches('.katex, mjx-container')) {
         const formula = node.querySelector('math');
-        if (formula) return math(formula);
-        if (node.getAttribute('aria-label')) return node.getAttribute('aria-label');
+        if (formula && !skipped.has(formula)) return math(formula);
+        if (!formula && node.getAttribute('aria-label')) return node.getAttribute('aria-label');
       }
       if (['IMG', 'SVG', 'CANVAS'].includes(tag)) {
         return node.getAttribute('alt') || node.getAttribute('aria-label') ||
@@ -69,7 +69,7 @@ const googleText = (() => {
           ['TD', 'TH'].includes(child.tagName) || ['cell', 'columnheader', 'rowheader'].includes(child.getAttribute('role')));
         // Nested layout tables are containers; only actual leaf data rows use pipes.
         if (cells.length && !cells.some(cell => cell.querySelector('table,[role="table"]'))) {
-          return '\n' + cells.filter(cell => !unavailable(cell)).map(cell => walk(cell, pre).trim()).join(' | ') + '\n';
+          return '\n' + cells.filter(cell => !hidden(cell)).map(cell => walk(cell, pre).trim()).join(' | ') + '\n';
         }
       }
       if (tag === 'BUTTON' || role === 'button') {

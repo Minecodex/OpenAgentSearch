@@ -38,7 +38,7 @@ export function TraceHeading({
     : response?.error?.message ||
       response?.data?.summary ||
       response?.data?.text ||
-      resultPreview(m, t);
+      resultPreview(m, t, response);
   return (
     <div className="trace-summary-grid">
       <section>

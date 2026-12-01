@@ -4,9 +4,15 @@ pub mod crypto;
 pub mod diagnostics;
 pub mod discovery;
 mod engine_health;
+pub mod geodata;
+mod geodata_source;
 pub mod providers;
 mod records;
 pub mod repository;
+mod resource_tests;
+mod site_authority;
+mod site_transport;
+pub mod sites;
 
 mod statistics;
 

@@ -2453,6 +2453,162 @@
       "required_suites": [
         "docker"
       ]
+    },
+    {
+      "id": "P31.analysis_confirm",
+      "description": "未知网页真实分析、审阅及归类原子保存，重复确认返回同一结果",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P31.scope_version",
+      "description": "项目隔离、并发版本冲突及冲突后的草稿保留",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P32.multiple_pages",
+      "description": "全部适用网页及同站多日期分别提交并核验",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P32.page_parameters",
+      "description": "参数只遵守本网页字段，缺失或无效参数不影响其他网页",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P32.country",
+      "description": "明确查询地点优先，按国家筛选并在无适用入口时回退默认网页",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P33.trial",
+      "description": "网页行试查展示实际填写、提交及本次响应证据",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P33.empty",
+      "description": "明确零命中独立记录，区别于加载和执行失败",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P33.stale",
+      "description": "错误日期和旧回执均不能成为成功结果",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P34.login",
+      "description": "人工登录核验身份后保存加密账号快照",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P34.profile_reuse",
+      "description": "跨请求恢复会话 Cookie、sessionStorage 及受保护正文",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P34.revoke",
+      "description": "凭据轮换使会话和旧材料的历史读取失效",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P35.ui",
+      "description": "正式管理台分类、网页字段编辑及中英文、深浅主题",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P36.sms_sso",
+      "description": "短信与 SSO 弹窗登录，同站不同账号保持隔离",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P36.restart_cancel",
+      "description": "取消、执行器及服务重启回收租约并恢复已保存会话",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P36.expiry",
+      "description": "远端认证失效返回重新登录状态",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P37.deadline",
+      "description": "慢来源不阻止在共同截止内交付已核验的部分结果",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P38.public_context",
+      "description": "公开查询复用空闲进程，同时清除作业 Cookie 并隔离账号 profile",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P39.revocation_cleanup",
+      "description": "账号停用后及时回收人工登录作业、租约及浏览器容量",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P40.cross_worker",
+      "description": "加密账号快照迁移到不同 Pod UID 的执行器后仍能恢复受保护查询",
+      "area": "Plan3",
+      "required_suites": ["docker"]
+    },
+    {
+      "id": "P40.restore_failure",
+      "description": "无法恢复的浏览器快照返回重新登录诊断并清除会话和租约",
+      "area": "Plan3",
+      "required_suites": ["docker"]
     }
   ]
 }

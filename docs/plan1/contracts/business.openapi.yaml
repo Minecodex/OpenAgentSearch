@@ -83,6 +83,21 @@ paths:
                   code: UNAUTHORIZED
                   message: 项目身份无效
                   details: null
+        '403':
+          description: 站点材料授权已撤销
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Failure'
+              example:
+                request_id: example-error
+                status: error
+                data: null
+                warnings: []
+                error:
+                  code: SITE_ACCESS_REVOKED
+                  message: 站点材料授权已撤销
+                  details: null
         '413':
           description: 输入字节超限
           content:
@@ -97,6 +112,21 @@ paths:
                 error:
                   code: PAYLOAD_TOO_LARGE
                   message: 输入字节超限
+                  details: null
+        '409':
+          description: 项目缺少定向网页所需生成模型（MODEL_NOT_CONFIGURED）、站点需要登录，或查询期间配置版本已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Failure'
+              example:
+                request_id: example-error
+                status: error
+                data: null
+                warnings: []
+                error:
+                  code: SITE_LOGIN_REQUIRED
+                  message: 此站点需要登录或重新认证。
                   details: null
         '429':
           description: 速率或容量受限
@@ -179,9 +209,12 @@ paths:
                   code: DEADLINE_EXCEEDED
                   message: 超过总截止时间
                   details: null
-      description: 检索并去重，返回网页列表，可携带内置引擎 AI 卡。使用项目搜索池。同步请求总时限 15 秒。
+      description: 检索并去重，返回网页列表，可携带内置引擎 AI 卡。存在启用的定向网页时先使用项目生成模型理解问题并规划逐网页参数，未绑定模型返回 MODEL_NOT_CONFIGURED；非法参数最多纠正一次，仍非法返回 SITE_MODEL_INVALID，不静默丢弃或回退普通搜索。仅明确无适用网页时使用普通搜索池。同步请求总时限 15 秒。
       x-description-en: Retrieves and deduplicates webpage results using project search pools, with an optional
-        engine AI card. Synchronous deadline is 15 seconds.
+        engine AI card. Enabled directed pages require the project generation model; missing configuration returns
+        MODEL_NOT_CONFIGURED. Invalid page parameters receive at most one correction, then SITE_MODEL_INVALID,
+        without silently dropping groups or falling back. Ordinary search is used only when no page applies.
+        Synchronous deadline is 15 seconds.
   /v1/search/content:
     post:
       operationId: readContent
@@ -266,6 +299,21 @@ paths:
                   code: UNAUTHORIZED
                   message: 项目身份无效
                   details: null
+        '403':
+          description: 站点材料授权已撤销
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Failure'
+              example:
+                request_id: example-error
+                status: error
+                data: null
+                warnings: []
+                error:
+                  code: SITE_ACCESS_REVOKED
+                  message: 站点材料授权已撤销
+                  details: null
         '413':
           description: 输入字节超限
           content:
@@ -280,6 +328,21 @@ paths:
                 error:
                   code: PAYLOAD_TOO_LARGE
                   message: 输入字节超限
+                  details: null
+        '409':
+          description: 站点需要登录，或查询期间配置版本已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Failure'
+              example:
+                request_id: example-error
+                status: error
+                data: null
+                warnings: []
+                error:
+                  code: SITE_LOGIN_REQUIRED
+                  message: 此站点需要登录或重新认证。
                   details: null
         '429':
           description: 速率或容量受限
@@ -369,7 +432,7 @@ paths:
     post:
       operationId: summarizeSearch
       summary: 检索、打分、分段摘要与整体总结
-      description: 按项目配置改写、检索、去重、评分、取文并总结。按模型上下文选择一次生成或分批。需要配置模型。项目 search_original_query 默认开启；关闭后只检索改写查询，若无可用改写返回 QUERY_REWRITE_FAILED，原问题仍用于评分及总结。同步请求总时限 45 秒。
+      description: 按项目配置改写、检索、去重、评分、取文并总结。按模型上下文选择一次生成或分批。需要配置模型。项目 search_original_query 默认开启；关闭后只检索改写查询，若无可用改写返回 QUERY_REWRITE_FAILED，原问题仍用于评分及总结。定向网页已取得非空结果但没有足够相关材料时返回 SITE_EVIDENCE_INSUFFICIENT，仅全部来源明确零命中才返回空结果。同步请求总时限 45 秒。
       parameters:
       - in: header
         name: Accept-Language
@@ -455,6 +518,21 @@ paths:
                   code: UNAUTHORIZED
                   message: 项目身份无效
                   details: null
+        '403':
+          description: 站点材料授权已撤销
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Failure'
+              example:
+                request_id: example-error
+                status: error
+                data: null
+                warnings: []
+                error:
+                  code: SITE_ACCESS_REVOKED
+                  message: 站点材料授权已撤销
+                  details: null
         '413':
           description: 输入字节超限
           content:
@@ -469,6 +547,21 @@ paths:
                 error:
                   code: PAYLOAD_TOO_LARGE
                   message: 输入字节超限
+                  details: null
+        '409':
+          description: 站点需要登录，或查询期间配置版本已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Failure'
+              example:
+                request_id: example-error
+                status: error
+                data: null
+                warnings: []
+                error:
+                  code: SITE_LOGIN_REQUIRED
+                  message: 此站点需要登录或重新认证。
                   details: null
         '429':
           description: 速率或容量受限
@@ -553,7 +646,7 @@ paths:
                   details: null
       x-description-en: Rewrites, retrieves, deduplicates, scores and synthesizes using project configuration. Context
         determines single or batched generation. Requires a model. The original question remains part of retrieval.
-        Synchronous deadline is 45 seconds.
+        Nonempty directed-site results without enough relevant material return SITE_EVIDENCE_INSUFFICIENT; an empty directed response requires explicit zero results from all sources. Synchronous deadline is 45 seconds.
 components:
   securitySchemes:
     ProjectKey:
@@ -627,6 +720,8 @@ components:
       required:
       - query
       properties:
+        region: {$ref: '#/components/schemas/SummaryInput/properties/region'}
+        current_time: {$ref: '#/components/schemas/SummaryInput/properties/current_time'}
         query:
           type: string
           minLength: 1

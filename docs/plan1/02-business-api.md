@@ -2,7 +2,7 @@
 
 | 接口 | 必填输入 | 可选输入 | 结果 |
 | --- | --- | --- | --- |
-| `POST /v1/search/list` | `query` | `language, time_range, count` | 保持排名的 items 与可选的引擎 AI 卡片 engine_answer |
+| `POST /v1/search/list` | `query` | `language, time_range, count, region, current_time` | 保持排名的 items 与可选的引擎 AI 卡片 engine_answer |
 | `POST /v1/search/content` | **单个 `url`** | `max_chars` | 同页的 `markdown` 和 `text`、标题、请求 URL、已确认时的 `final_url`、截断信息 |
 | `POST /v1/search/summary` | `query` | `language, time_range, source_count, max_chars, region, current_time` | 整体 `summary`、各来源的评分与分段摘要、`citations` |
 
@@ -22,6 +22,8 @@
 | language | 否 | string | 业务语言标签，如 zh、en、ja、fr 或 zh-TW。决定语言优先路由的起始搜索池，并指导总结输出语言。省略时从第一池开始，总结使用问题语言。Accept-Language 单独控制错误文案。 |
 | time_range | 否 | string | 结果发布时间筛选，以请求到达时刻为基准。day 最近 24 小时，month 最近 30 天，year 最近 365 天。省略时不限时间。只派发给支持该窗口的来源。current_time 单独作为问题改写参照。 |
 | count | 否 | integer | 最多返回的结果数，整数 1–10 且不得超过项目 search_limit。省略使用项目值，初始为 10。实际命中数可以更少。 |
+| region | 否 | string | 1–128 个 Unicode 字符的调用方地址，与综合相同；用于问题理解和国家筛选。明确查询地点优先。 |
+| current_time | 否 | string | 带偏移的 RFC3339 时间，与综合相同；解释相对日期。 |
 
 ```sh
 curl -X POST "https://your-search-host/v1/search/list" \\
@@ -137,7 +139,7 @@ sequenceDiagram
 
 ## 调用方提供的改写上下文
 
-`POST /v1/search/summary` 与管理调试的 `POST /admin/v1/projects/{id}/debug/summary` 使用同一请求体。两个可选字段各自独立，最小请求仍是 `{"query":"附近今天有哪些降水观测？"}`。只有综合总结包含查询改写阶段。
+列表和综合的业务接口、管理调试接收同语义的地区和时间上下文。两个字段各自独立，最小请求仍是 `{"query":"附近今天有哪些降水观测？"}`。综合的普通检索包含问题改写；列表的普通检索仍使用原问题。两个接口均可在通用缓存前执行站点分类与逐网页参数规划，见 [Plan 3](../plan3/02-query-routing.md)。
 
 | 字段 | 格式 | 改写时如何使用 |
 | --- | --- | --- |

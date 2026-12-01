@@ -1,6 +1,92 @@
 openapi: 3.1.0
 info: {title: OpenAgentSearch 管理与健康 API, version: 1.0.0-draft}
 paths:
+  /admin/v1/projects/{project}/site-tasks/{task}/assist:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1assist'
+  /admin/v1/projects/{project}/site-tasks/{task}/assist/pause:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1assist~1pause'
+  /admin/v1/projects/{project}/site-tasks/{task}/assist/approve:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1assist~1approve'
+  /admin/v1/projects/{project}/site-tasks/{task}/assist/code:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1assist~1code'
+  /admin/v1/site-catalog:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-catalog'
+  /admin/v1/site-categories:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-categories'
+  /admin/v1/site-categories/{key}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-categories~1{key}'
+  /admin/v1/site-pages:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages'
+  /admin/v1/site-pages/{key}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}'
+  /admin/v1/site-accounts:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-accounts'
+  /admin/v1/site-accounts/{key}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-accounts~1{key}'
+  /admin/v1/site-analysis:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-analysis'
+  /admin/v1/site-login:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-login'
+  /admin/v1/site-trials:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-trials'
+  /admin/v1/site-tasks/{task}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}'
+  /admin/v1/site-tasks/{task}/confirm:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1confirm'
+  /admin/v1/site-tasks/{task}/control:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1control'
+  /admin/v1/site-tasks/{task}/frame:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1frame'
+  /admin/v1/site-tasks/{task}/observe:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1observe'
+  /admin/v1/site-tasks/{task}/finish:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1finish'
+  /admin/v1/site-tasks/{task}/method:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1method'
+  /admin/v1/site-tasks/{task}/assist:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1assist'
+  /admin/v1/site-tasks/{task}/assist/pause:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1assist~1pause'
+  /admin/v1/site-tasks/{task}/assist/approve:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1assist~1approve'
+  /admin/v1/site-tasks/{task}/assist/code:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-tasks~1{task}~1assist~1code'
+  /admin/v1/site-settings:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-settings'
+  /admin/v1/projects/{project}/site-catalog:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-catalog'
+  /admin/v1/projects/{project}/site-categories:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-categories'
+  /admin/v1/projects/{project}/site-categories/{key}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-categories~1{key}'
+  /admin/v1/projects/{project}/site-pages:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages'
+  /admin/v1/projects/{project}/site-pages/{key}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}'
+  /admin/v1/projects/{project}/site-accounts:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-accounts'
+  /admin/v1/projects/{project}/site-accounts/{key}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-accounts~1{key}'
+  /admin/v1/projects/{project}/site-analysis:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-analysis'
+  /admin/v1/projects/{project}/site-login:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-login'
+  /admin/v1/projects/{project}/site-trials:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-trials'
+  /admin/v1/projects/{project}/site-tasks/{task}:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}'
+  /admin/v1/projects/{project}/site-tasks/{task}/confirm:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1confirm'
+  /admin/v1/projects/{project}/site-tasks/{task}/control:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1control'
+  /admin/v1/projects/{project}/site-tasks/{task}/frame:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1frame'
+  /admin/v1/projects/{project}/site-tasks/{task}/observe:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1observe'
+  /admin/v1/projects/{project}/site-tasks/{task}/finish:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1finish'
+  /admin/v1/projects/{project}/site-tasks/{task}/method:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1method'
   /admin/v1/diagnostics:
     get:
       operationId: runtimeDiagnostics
@@ -328,6 +414,8 @@ paths:
     post:
       operationId: testEndpoint
       summary: 测试已保存的接入点
+      description: 保存当前版本测试回执；站点分析模型未配置时，首个通过测试的可用生成模型自动选用。已有选择不被覆盖，过期版本、已归档或被较新回执取代的测试不触发绑定。
+      x-description-en: Saves a current-version test receipt. When the site analysis model is unset, the first available generation model to pass is selected automatically. Existing choices and newer receipts are preserved; edited or archived endpoints cannot be selected by a stale test.
       security:
       - AdminSession: []
         Csrf: []
@@ -1327,6 +1415,28 @@ components:
         application/json:
           schema: {$ref: ./business.openapi.yaml#/components/schemas/Failure}
   schemas:
+    SiteAssistChallenge: {$ref: './site.openapi.yaml#/components/schemas/SiteAssistChallenge'}
+    SiteAssistProgress: {$ref: './site.openapi.yaml#/components/schemas/SiteAssistProgress'}
+    SiteAssistStep: {$ref: './site.openapi.yaml#/components/schemas/SiteAssistStep'}
+    SiteAssistApproval: {$ref: './site.openapi.yaml#/components/schemas/SiteAssistApproval'}
+    SiteAssistCode: {$ref: './site.openapi.yaml#/components/schemas/SiteAssistCode'}
+    SiteSettings: {$ref: './site.openapi.yaml#/components/schemas/SiteSettings'}
+    SiteSettingsInput: {$ref: './site.openapi.yaml#/components/schemas/SiteSettingsInput'}
+    SiteField: {$ref: './site.openapi.yaml#/components/schemas/SiteField'}
+    SiteCategoryInput: {$ref: './site.openapi.yaml#/components/schemas/SiteCategoryInput'}
+    SiteAccountInput: {$ref: './site.openapi.yaml#/components/schemas/SiteAccountInput'}
+    SitePageInput: {$ref: './site.openapi.yaml#/components/schemas/SitePageInput'}
+    SiteCategory: {$ref: './site.openapi.yaml#/components/schemas/SiteCategory'}
+    SiteAccount: {$ref: './site.openapi.yaml#/components/schemas/SiteAccount'}
+    SitePage: {$ref: './site.openapi.yaml#/components/schemas/SitePage'}
+    SiteTask: {$ref: './site.openapi.yaml#/components/schemas/SiteTask'}
+    SiteEnvelope: {$ref: './site.openapi.yaml#/components/schemas/SiteEnvelope'}
+    SiteCatalog: {$ref: './site.openapi.yaml#/components/schemas/SiteCatalog'}
+    SiteTaskInput: {$ref: './site.openapi.yaml#/components/schemas/SiteTaskInput'}
+    SiteControl: {$ref: './site.openapi.yaml#/components/schemas/SiteControl'}
+    SiteFrame: {$ref: './site.openapi.yaml#/components/schemas/SiteFrame'}
+    SiteConfirm: {$ref: './site.openapi.yaml#/components/schemas/SiteConfirm'}
+    SiteReceipt: {$ref: './site.openapi.yaml#/components/schemas/SiteReceipt'}
     RetentionView:
       type: object
       required: [retention_days, version]
@@ -1976,7 +2086,9 @@ components:
         upstream_calls: {type: integer, minimum: 0}
         model_calls: {type: integer, minimum: 0}
         incomplete: {type: boolean}
-        origin: {enum: [business, debug, endpoint_test, proxy_test, cache_background]}
+        origin: {enum: [business, debug, endpoint_test, proxy_test, cache_background, administrator]}
+        site_access: {type: array, items: {type: object, additionalProperties: true}}
+        site_access_denied: {type: boolean}
         project_name: {type: [string, 'null']}
         language: {type: [string, 'null']}
         query_preview: {type: [string, 'null'], description: 问题或 URL。独立测试显示当时记录的资源名称。}
@@ -2067,7 +2179,17 @@ components:
       required: [project, routes_version, endpoints]
       properties:
         cache: {$ref: '#/components/schemas/CacheBinding'}
-        project: {$ref: '#/components/schemas/RecordedProject'}
+        project:
+          anyOf: [{$ref: '#/components/schemas/RecordedProject'}, {type: 'null'}]
+        site_administration:
+          type: object
+          additionalProperties: false
+          required: [scope, project_id, administrator, model_endpoint_id]
+          properties:
+            scope: {enum: [public, project]}
+            project_id: {type: [string, 'null'], format: uuid}
+            administrator: {type: string}
+            model_endpoint_id: {type: [string, 'null'], format: uuid}
         routes_version: {type: integer, minimum: 0}
         endpoints:
           type: array
@@ -2197,6 +2319,8 @@ components:
     Evidence:
       type: object
       properties:
+        sites: {type: array, items: {type: object, additionalProperties: true}, description: 分类与逐网页规划、执行和核验记录。}
+        site_access: {type: array, items: {type: object, additionalProperties: true}, description: 站点材料交付与历史读取时再次核验的授权身份。}
         variants:
           type: array
           items:
@@ -2884,7 +3008,7 @@ components:
       name: origin
       schema:
         type: string
-        enum: [business, debug, endpoint_test, proxy_test, cache_background]
+        enum: [business, debug, endpoint_test, proxy_test, cache_background, administrator]
       required: false
     Capability: {in: query, name: kind, schema: {enum: [search, reader, model]}}
     BusinessLanguage: {in: query, name: language, schema: {type: string, minLength: 1}}

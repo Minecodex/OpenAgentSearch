@@ -61,6 +61,7 @@ pub(crate) struct QueryRanking {
     pub vector: Option<Vec<f32>>,
 }
 pub(crate) struct Run<'a> {
+    pub site_access: Arc<Mutex<Vec<Value>>>,
     pub test_cache_scope: Option<oas_domain::cache::Scope>,
     pub cache_blocked: Arc<std::sync::atomic::AtomicBool>,
     pub full_acquired: Arc<Mutex<std::collections::BTreeSet<String>>>,
@@ -101,7 +102,7 @@ impl Engine {
             run.cache_blocked
                 .store(safe != original, std::sync::atomic::Ordering::SeqCst);
         }
-        if op == "summary" || self.background && op == "list" {
+        if op == "summary" || op == "list" {
             if let Some(region) = &command.region {
                 run.query_context["region"] = json!(region.trim());
             }
@@ -151,7 +152,9 @@ impl Engine {
                 json!({"project_version":snapshot.project.version}),
                 started,
             );
-            run.execute(op, &command).await
+            let response = run.execute(op, &command).await;
+            run.site_validate_access(false).await?;
+            response
         };
         let response = match tokio::time::timeout_at(context.deadline, outcome).await {
             Ok(Ok(value)) => value,
@@ -292,9 +295,14 @@ impl Engine {
     }
 }
 impl<'a> Run<'a> {
-    fn new(engine: &'a Engine, snapshot: &'a Snapshot, context: &'a ExecutionContext) -> Self {
+    pub(crate) fn new(
+        engine: &'a Engine,
+        snapshot: &'a Snapshot,
+        context: &'a ExecutionContext,
+    ) -> Self {
         Self {
             test_cache_scope: None,
+            site_access: Arc::new(Mutex::new(Vec::new())),
             cache_blocked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             full_acquired: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
             cache_ranking: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -316,7 +324,7 @@ impl<'a> Run<'a> {
             parent: None,
         }
     }
-    async fn finish(self, mut response: Value) -> Execution {
+    pub(crate) async fn finish(self, mut response: Value) -> Execution {
         let rewrite_fallback = self.journal.lock().unwrap().rewrite_fallback.clone();
         if let Some(reason) = rewrite_fallback.filter(|_| response["error"].is_null()) {
             if response["status"] == "success" {
@@ -384,6 +392,7 @@ impl<'a> Run<'a> {
     pub fn fork(&self) -> Self {
         Self {
             test_cache_scope: self.test_cache_scope.clone(),
+            site_access: self.site_access.clone(),
             cache_blocked: self.cache_blocked.clone(),
             full_acquired: self.full_acquired.clone(),
             cache_ranking: self.cache_ranking.clone(),

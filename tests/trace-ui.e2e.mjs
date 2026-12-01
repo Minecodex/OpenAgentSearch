@@ -12,16 +12,19 @@ const fixture=traceFixture(),dist=resolve('web/dist');
 let server,browser,base;
 const errors=[];
 before(async()=>{
- server=http.createServer(async(req,res)=>{
-   let file=resolve(dist,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
-   const info=file.startsWith(dist+sep)?await stat(file).catch(()=>null):null;
-   if(!info?.isFile())file=resolve(dist,'index.html');
-   const types={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.json':'application/json'};
-   res.writeHead(200,{'Content-Type':types[extname(file)]||'text/html'});
-   res.end(await readFile(file));
- });
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- base='http://127.0.0.1:'+server.address().port;
+ if(process.env.OAS_TRACE_DEV_URL)base=process.env.OAS_TRACE_DEV_URL;
+ else {
+   server=http.createServer(async(req,res)=>{
+     let file=resolve(dist,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));
+     const info=file.startsWith(dist+sep)?await stat(file).catch(()=>null):null;
+     if(!info?.isFile())file=resolve(dist,'index.html');
+     const types={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.json':'application/json'};
+     res.writeHead(200,{'Content-Type':types[extname(file)]||'text/html'});
+     res.end(await readFile(file));
+   });
+   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+   base='http://127.0.0.1:'+server.address().port;
+ }
  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||
    ['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
 });
@@ -33,22 +36,48 @@ async function pageFor(language='zh',theme='light',width=1440,overrides={}) {
  const page=await context.newPage();page.setDefaultTimeout(10000);
  page.on('pageerror',error=>errors.push(error.message));
  const layoutReads=[];
+ const denied = (route,status,message) => route.fulfill({status,json:{
+   request_id:'fixture',status:'error',data:null,warnings:[],
+   error:{code:status===403?'SITE_ACCESS_REVOKED':status===404?'NOT_FOUND':'UPSTREAM_ERROR',message},
+ }});
  await page.route('**/admin/v1/**',async route=>{
-   const path=new URL(route.request().url()).pathname.replace('/admin/v1/','');
+   const url=new URL(route.request().url());
+   const path=url.pathname.replace('/admin/v1/','');
    let data;
    if(path==='session')data={username:'fixture',csrf_token:'fixture-token',expires_at:'2030-01-01T00:00:00Z'};
    else if(['projects','endpoints','proxies','proxy-pools'].includes(path)){
      data={items:path==='projects'?[fixture.project]:[],next_cursor:null};
-   }else if(path==='endpoint-calls')data={items:overrides.calls||fixture.calls,next_cursor:null};
-   else if(path==='requests/'+fixture.id)data=overrides.record||fixture.record;
+   }else if(path==='endpoint-calls'){
+     const calls=overrides.callList?.(url.searchParams.get('cursor'));
+     if(calls?.fault)return denied(route,calls.fault,'Could not load more calls');
+     data=calls||{items:overrides.calls||fixture.calls,next_cursor:null};
+   }else if(path==='requests/'+fixture.id){
+     const fault=overrides.detailFault?.();
+     if(overrides.waitForDetail)await overrides.waitForDetail(fault);
+     if(fault)return denied(route,fault,fault===404?'This request is no longer available':'Access to this site record was revoked');
+     data=overrides.record||fixture.record;
+   }
+   else if(overrides.alternateRecord&&path==='requests/'+overrides.alternateRecord.metadata.request_id)data=overrides.alternateRecord;
    else if(path.endsWith('/evidence'))data=overrides.evidence||fixture.evidence;
-   else if(path.includes('/spans/'))data=(overrides.payloads||fixture.payloads)[decodeURIComponent(path.split('/spans/')[1])];
-   else if(path.endsWith('/layout')){layoutReads.push(path);data=overrides.layout||fixture.layout;}
+   else if(path.includes('/spans/')){
+     const span=decodeURIComponent(path.split('/spans/')[1]);
+     if(span===overrides.deniedSpan)return denied(route,403,'Access to this site record was revoked');
+     if(span===overrides.failedSpan)return denied(route,500,'Could not load the span');
+     data=(overrides.payloads||fixture.payloads)[span];
+   }
+   else if(path.endsWith('/layout')){
+     layoutReads.push(path);
+     if(overrides.waitForLayout)await overrides.waitForLayout();
+     if(overrides.deniedLayout)return denied(route,403,'Access to this layout was revoked');
+     if(overrides.missingLayout)return denied(route,404,'This archived layout is missing');
+     data=overrides.layout||fixture.layout;
+   }
    else throw Error('Unexpected trace API request '+path);
    await route.fulfill({json:{request_id:'fixture',status:'success',data,warnings:[],error:null}});
  });
- await page.goto(base+'/requests/'+fixture.id);
- await page.locator('.stage-list .step-pick').first().waitFor();
+ await page.goto(base+'/requests/'+fixture.id+(overrides.search || ''));
+ await page.locator(overrides.search?.includes('tab=evidence')?'.trace-summary-grid':'.stage-list .step-pick')
+   .or(page.getByRole('alert')).first().waitFor();
  return {page,context,layoutReads};
 }
 async function stage(page,key){
@@ -81,7 +110,7 @@ test('execution tabs retain each outcome and duration, including URL-selected fa
    await p.reload();await tabs.nth(1).waitFor();
    assert.equal(await tabs.nth(1).getAttribute('aria-selected'),'true');
    await tabs.nth(0).click();
-   assert.ok((await p.locator('.stage-inspect').innerText()).includes('搜索或访问受到风控限制'));
+   await p.locator('.stage-inspect').getByText('搜索或访问受到风控限制',{exact:true}).waitFor();
  }finally{await context.close();}
 });
 
@@ -182,6 +211,357 @@ test('standalone content reader attempts share one webpage material tab',async()
    assert.equal(await p.getByRole('tablist',{name:'网页材料',exact:true}).getByRole('tab').count(),1);
    assert.equal(await p.getByRole('tablist',{name:'取文尝试',exact:true}).getByRole('tab').count(),2);
  }finally{await context.close();}
+});
+
+function siteFixture() {
+ const url='https://weather.example/forecast';
+ const run=(id,day,body,empty=false)=>({
+   call_id:id,page_id:'forecast',parameters:{day},constraints:{city:'Guangzhou'},verified:true,
+   result:{title:'Guangzhou forecast',url,body,empty,verified:true,media_type:'text/plain'},
+ });
+ const today=run('today',1,'Saved today. ![saved radar](https://weather.example/radar.png) [unsafe](javascript:alert(42)) <script>alert(42)</script>');
+ const tomorrow=run('tomorrow',2,'Old tomorrow text');
+ const zero=run('zero',3,'No trips found',true);
+ const failure={...run('failure',4,'Unverified response text'),verified:false};
+ const runs=[today,tomorrow,zero,failure];
+ const record=structuredClone(fixture.record);
+ record.metadata={...record.metadata,origin:'administrator',operation:'site_trial',response_preview:''};
+ record.response_payload={request_id:fixture.id,status:'partial',data:{...today,partial:true,verified:false,queries:runs},warnings:[],error:null};
+ const payloads={};
+ record.spans=runs.map((run,i)=>{
+   const span={span_id:run.call_id,stage:'site_query',status:run.verified?'success':'error',parent_id:null,start_offset_ms:5+i,duration_ms:25};
+   payloads[span.span_id]={span,input:{page_id:run.page_id,url,parameters:run.parameters},diagnostics:{},
+     output:{error:run.verified?null:'SITE_RESULT_UNVERIFIED'},replay:[]};
+   return span;
+ });
+ payloads.tomorrow.replay=[{
+   material_id:'tomorrow-html',call_id:'tomorrow',kind:'webpage',state:'complete',url,layout_state:'partial',
+   media_type:'text/html',body:'<article>Tomorrow HTML</article>',markdown:'# Archived tomorrow',text:'Archived tomorrow',
+ }];
+ const calls=record.spans.map(span=>({...fixture.calls[0],span_id:span.span_id,call_id:span.span_id,
+   stage:span.stage,status:span.status,kind:'reader',input_preview:url,endpoint_name:'Browser reader'}));
+ return {record,payloads,calls,evidence:{...fixture.evidence,candidates:[],sites:[{trial_queries:runs}]}};
+}
+
+test('historical site trial displays saved verified text without a layout request or unsafe content',async()=>{
+ const {page:p,context,layoutReads}=await pageFor('en','dark',420,{...siteFixture(),search:'?stage=today'});
+ const remoteRequests=[];
+ p.on('request',request=>{if(request.url().includes('weather.example'))remoteRequests.push(request.url());});
+ try {
+   assert.ok((await p.locator('.trace-summary-grid').innerText()).includes('Saved today.'));
+   const pages=p.getByRole('tablist',{name:'Webpage materials',exact:true}).getByRole('tab');
+   await pages.first().waitFor();
+   assert.equal(await pages.count(),4);
+   assert.equal(await pages.first().getAttribute('aria-selected'),'true');
+   assert.match(await pages.first().innerText(),/Guangzhou forecast.*day.*1/s);
+   const preview=p.getByRole('region',{name:'Historical replay'});
+   await preview.getByText('saved radar').waitFor();
+   assert.match(await preview.innerText(),/no historical layout was captured/i);
+   assert.equal(await preview.locator('iframe, img, script, a[href^="javascript:"]').count(),0);
+   assert.equal(await preview.getByRole('tab',{name:'Page layout',exact:true}).count(),0);
+   assert.equal(await preview.getByRole('tab',{name:'Page source',exact:true}).count(),0);
+   await preview.getByRole('tab',{name:'Plain text',exact:true}).click();
+   assert.match(await preview.locator('pre').innerText(),/Saved today/);
+   await pages.nth(2).click();
+   await preview.getByText('No trips found').waitFor();
+   assert.match(await pages.nth(2).innerText(),/Empty/);
+   await pages.nth(3).click();
+   await p.getByText('No archived webpage was saved for this attempt.').waitFor();
+   assert.equal(await preview.count(),0);
+   assert.doesNotMatch(await p.locator('.web-material-page').innerText(),/Unverified response text/);
+   assert.deepEqual(layoutReads,[]);
+   assert.deepEqual(remoteRequests,[]);
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+ } finally {await context.close();}
+});
+
+test('classified business history selects the real archive for its call and keeps same-URL groups distinct',async()=>{
+ const data=siteFixture();
+ data.record.metadata={...data.record.metadata,origin:'business',operation:'summary'};
+ const runs=data.record.response_payload.data.queries;
+ data.record.response_payload={...data.record.response_payload,data:{summary:'Weather answer',sources:[],citations:[]}};
+ data.evidence.sites=runs.map(result=>({page_id:result.page_id,title:'Registered forecast',
+   parameters:result.parameters,status:result.verified?'complete':'error',result}));
+ const source={span_id:'inline-source',stage:'source',status:'success',parent_id:null,start_offset_ms:35,duration_ms:10};
+ data.record.spans.push(source);
+ data.payloads[source.span_id]={span:source,input:{candidate_id:'c-inline',source_id:'s-inline',url:runs[1].result.url},output:{segments:1},replay:[]};
+ data.evidence.candidates=[{candidate_id:'c-inline',source_id:'s-inline',title:'Forecast synthesis input',
+   url:runs[1].result.url,material:'inline_body',hits:[{call_id:'tomorrow'}]}];
+ const {page:p,context,layoutReads}=await pageFor('zh','light',1440,{...data,search:'?stage=inline-source'});
+ try {
+   const pages=p.getByRole('tablist',{name:'网页材料',exact:true}).getByRole('tab');
+   assert.equal(await p.locator('.stage-list [data-stage=site_query]').count(),0);
+   await p.frameLocator('.stage-inspect iframe').getByRole('heading',{name:'归档雨量计页面'}).waitFor();
+   assert.equal(await pages.count(),4);
+   assert.equal(await pages.nth(1).getAttribute('aria-selected'),'true');
+   const frame=p.locator('.stage-inspect iframe');
+   assert.equal(await frame.getAttribute('sandbox'),'');
+   assert.equal(await frame.getAttribute('referrerpolicy'),'no-referrer');
+   assert.match(layoutReads[0],/\/replay\/tomorrow-html\/layout$/);
+   await p.getByRole('tab',{name:'Markdown 预览',exact:true}).click();
+   await p.getByRole('heading',{name:'Archived tomorrow'}).waitFor();
+   assert.doesNotMatch(await p.locator('.stage-inspect').innerText(),/Old tomorrow text|Saved today/);
+   await pages.first().click();
+   assert.equal(new URL(p.url()).searchParams.get('stage'),'today');
+   await p.reload();
+   await p.getByText('saved radar').waitFor();
+   assert.equal(await pages.first().getAttribute('aria-selected'),'true');
+ } finally {await context.close();}
+});
+
+test('site archive capture loss preserves verified Markdown and shows the snapshot reason',async()=>{
+ const data=siteFixture();
+ Object.assign(data.payloads.tomorrow.replay[0],{
+   media_type:'text/markdown',layout_state:undefined,state:'incomplete',reason:'site_archive_budget',body:'# Archived tomorrow',
+ });
+ const {page:p,context,layoutReads}=await pageFor('zh','dark',420,{...data,search:'?stage=tomorrow'});
+ try {
+   const preview=p.getByRole('region',{name:'历史回放'});
+   await preview.getByRole('heading',{name:'Archived tomorrow'}).waitFor();
+   assert.match(await preview.innerText(),/网页快照超出归档限额，已保留核验正文/);
+   assert.equal(await preview.getByRole('tab',{name:'网页原貌'}).count(),0);
+   assert.doesNotMatch(await preview.innerText(),/Old tomorrow text/);
+   assert.deepEqual(layoutReads,[]);
+ } finally {await context.close();}
+});
+
+for (const layout of [false,true]) {
+ test(`site ${layout?'layout':'span'} revocation removes all previously loaded request content`,async()=>{
+   const {page:p,context,layoutReads}=await pageFor('en','light',1440,{
+     ...siteFixture(),search:layout?'?stage=tomorrow':'?stage=today',
+     deniedLayout:layout,deniedSpan:layout?undefined:'today',
+   });
+   try {
+     const notice=p.getByRole('alert').filter({hasText:/Access to this .* was revoked/});
+     await notice.waitFor();
+     assert.equal(await p.locator('.trace-summary-grid,.stage-inspect').count(),0);
+     assert.equal(await p.getByRole('tab',{name:'Request and result',exact:true}).count(),0);
+     assert.doesNotMatch(await p.locator('body').innerText(),/Saved today|Old tomorrow text|Archived tomorrow/);
+     assert.equal(layoutReads.length,layout?1:0);
+   } finally {await context.close();}
+ });
+}
+
+test('a late layout denial remains scoped to the request that initiated the read',async()=>{
+ const started=Promise.withResolvers(), release=Promise.withResolvers();
+ const other=structuredClone(fixture.record);
+ other.metadata.request_id='00000000-0000-4000-8000-000000000100';
+ other.response_payload.data.summary='An independent request answer';
+ const {page:p,context}=await pageFor('en','light',1440,{
+   ...siteFixture(),search:'?stage=tomorrow',deniedLayout:true,alternateRecord:other,
+   waitForLayout:()=>{started.resolve();return release.promise;},
+ });
+ try {
+   await started.promise;
+   await p.evaluate(id=>{
+     window.history.pushState(null,'','/requests/'+id);
+     window.dispatchEvent(new PopStateEvent('popstate'));
+   },other.metadata.request_id);
+   const answer=p.locator('.trace-summary-grid').getByText('An independent request answer');
+   await answer.waitFor();
+   const refusal=p.waitForResponse(response=>response.url().endsWith('/layout')&&response.status()===403);
+   release.resolve();
+   await refusal;
+   assert.equal(await answer.isVisible(),true);
+   assert.equal(await p.getByText('Access to this layout was revoked').count(),0);
+ } finally {release.resolve();await context.close();}
+});
+
+const refocus = page => page.evaluate(()=>window.dispatchEvent(new Event('visibilitychange')));
+const requestPath = '/admin/v1/requests/'+fixture.id;
+
+test('a masked call-list page revokes an already loaded result view and a deliberate check fetches it fresh',async()=>{
+ const data=siteFixture();
+ let revoke=false,denyDetail=false,laterPages=0;
+ const {page:p,context}=await pageFor('en','light',1440,{
+   ...data,search:'?tab=evidence',
+   detailFault:()=>denyDetail?403:undefined,
+   callList:cursor=>{
+     if(cursor){laterPages++;return {fault:500};}
+     return revoke?{items:data.calls.map(call=>({...call,site_access_denied:true,input_preview:''})),next_cursor:'more'}:
+       {items:data.calls,next_cursor:null};
+   },
+ });
+ try {
+   await p.getByRole('heading',{name:'Classification and site execution'}).waitFor();
+   assert.match(await p.locator('.trace-summary-grid').innerText(),/Saved today/);
+   revoke=true;
+   await refocus(p);
+   await p.getByRole('alert').filter({hasText:/Access to this site record was revoked/}).waitFor();
+   assert.equal(laterPages,0);
+   assert.equal(await p.locator('.trace-summary-grid,.trace-response').count(),0);
+   assert.doesNotMatch(await p.locator('body').innerText(),/Saved today/);
+   denyDetail=true;
+   const denied=p.waitForResponse(response=>new URL(response.url()).pathname===requestPath&&response.status()===403);
+   await p.getByRole('button',{name:'Check access again'}).click();
+   await denied;
+   await p.getByRole('alert').filter({hasText:/Access to this site record was revoked/}).waitFor();
+   assert.equal(await p.locator('.trace-summary-grid,.trace-response').count(),0);
+   assert.equal(new URL(p.url()).searchParams.get('tab'),'evidence');
+   denyDetail=false;
+   revoke=false;
+   const fresh=p.waitForResponse(response=>new URL(response.url()).pathname===requestPath&&response.ok());
+   await p.getByRole('button',{name:'Check access again'}).click();
+   await fresh;
+   await p.locator('.trace-summary-grid').getByText(/Saved today/).waitFor();
+ } finally {await context.close();}
+});
+
+for(const layout of [false,true]) {
+ test(`an authoritative request 404 removes ${layout?'an already open layout':'cached verified plain text'}`,async()=>{
+   let expired=false;
+   const {page:p,context}=await pageFor('en','light',1440,{
+     ...siteFixture(),search:layout?'?stage=tomorrow':'?stage=today',
+     detailFault:()=>expired?404:undefined,
+   });
+   try {
+     if(layout)await p.frameLocator('.stage-inspect iframe').getByRole('heading',{name:'归档雨量计页面'}).waitFor();
+     else await p.getByRole('region',{name:'Historical replay'}).getByText('saved radar').waitFor();
+     expired=true;
+     const missing=p.waitForResponse(response=>new URL(response.url()).pathname===requestPath&&response.status()===404);
+     await refocus(p);
+     await missing;
+     await p.getByRole('alert').filter({hasText:'This request is no longer available'}).waitFor();
+     assert.equal(await p.locator('.trace-summary-grid,.stage-inspect,iframe').count(),0);
+     assert.doesNotMatch(await p.locator('body').innerText(),/Saved today|Archived tomorrow/);
+   } finally {await context.close();}
+ });
+}
+
+for(const expired of [false,true]) {
+ test(`a layout 404 rechecks whether the request is ${expired?'expired':'still retained'}`,async()=>{
+   let detailReads=0;
+   const {page:p,context}=await pageFor('en','light',1440,{
+     ...siteFixture(),search:'?stage=tomorrow',missingLayout:true,
+     detailFault:()=>++detailReads>1&&expired?404:undefined,
+   });
+   try {
+     if(expired) {
+       await p.getByRole('alert').filter({hasText:'This request is no longer available'}).waitFor();
+       assert.equal(await p.locator('.trace-summary-grid,.stage-inspect').count(),0);
+     } else {
+       await p.getByRole('alert').filter({hasText:'This archived layout is missing'}).waitFor();
+       await p.getByRole('tab',{name:'Markdown preview'}).click();
+       await p.getByRole('heading',{name:'Archived tomorrow'}).waitFor();
+     }
+     assert.ok(detailReads>1);
+   } finally {await context.close();}
+ });
+}
+
+test('a layout 404 supersedes a successful detail response held from before expiry',async()=>{
+ let expired=false,holdNextDetail=false;
+ const oldStarted=Promise.withResolvers(), releaseOld=Promise.withResolvers(), releaseExpired=Promise.withResolvers();
+ const isDetail=response=>new URL(response.url()).pathname===requestPath;
+ const {page:p,context}=await pageFor('en','light',1440,{
+   ...siteFixture(),search:'?stage=today',missingLayout:true,
+   detailFault:()=>expired?404:undefined,
+   waitForDetail:fault=>{
+     if(fault===404)return releaseExpired.promise;
+     if(holdNextDetail){holdNextDetail=false;oldStarted.resolve();return releaseOld.promise;}
+   },
+ });
+ try {
+   await p.getByRole('region',{name:'Historical replay'}).getByText('saved radar').waitFor();
+   holdNextDetail=true;
+   await refocus(p);
+   await oldStarted.promise;
+   expired=true;
+   await p.getByRole('tab',{name:/Guangzhou forecast.*day=2/}).click();
+   await p.getByRole('alert').filter({hasText:'This archived layout is missing'}).waitFor();
+
+   const oldSuccess=p.waitForResponse(response=>isDetail(response)&&response.ok());
+   const freshMissing=p.waitForResponse(response=>isDetail(response)&&response.status()===404);
+   releaseOld.resolve();
+   await oldSuccess;
+   releaseExpired.resolve();
+   await freshMissing;
+   await p.getByRole('alert').filter({hasText:'This request is no longer available'}).waitFor();
+   assert.equal(await p.locator('.trace-summary-grid,.stage-inspect').count(),0);
+   assert.equal(await p.getByRole('tab',{name:'Request and result',exact:true}).count(),0);
+   assert.doesNotMatch(await p.locator('body').innerText(),/Saved today|Archived tomorrow/);
+ } finally {
+   releaseOld.resolve();releaseExpired.resolve();
+   await context.close();
+ }
+});
+
+test('a non-authorization error does not hide the verified site result already saved in the receipt',async()=>{
+ const {page:p,context,layoutReads}=await pageFor('en','light',1440,{...siteFixture(),search:'?stage=today',failedSpan:'today'});
+ try {
+   await p.getByRole('region',{name:'Historical replay'}).getByText('saved radar').waitFor();
+   assert.match(await p.locator('.trace-summary-grid').innerText(),/Saved today/);
+   assert.deepEqual(layoutReads,[]);
+ } finally {await context.close();}
+});
+
+test('an unavailable layout with complete archived HTML shows its reason and retains source and Markdown',async()=>{
+ const data=siteFixture();
+ Object.assign(data.payloads.tomorrow.replay[0],{layout_state:'unavailable',reason:'site_archive_unavailable'});
+ const {page:p,context,layoutReads}=await pageFor('en','light',1440,{...data,search:'?stage=tomorrow'});
+ try {
+   const preview=p.getByRole('region',{name:'Historical replay'});
+   await preview.getByRole('heading',{name:'Archived tomorrow'}).waitFor();
+   assert.match(await preview.innerText(),/Page layout unavailable\. Archived HTML and Markdown are still available\./);
+   assert.equal(await preview.getByRole('tab',{name:'Page layout'}).count(),0);
+   await preview.getByRole('tab',{name:'Page source'}).click();
+   assert.match(await preview.getByText('<article>Tomorrow HTML</article>').innerText(),/Tomorrow HTML/);
+   assert.deepEqual(layoutReads,[]);
+ } finally {await context.close();}
+});
+
+for (const variant of ['legacy','modern','segments']) test(`a classified ${variant} snippet shows its exact retained projection and a separate full result`,async()=>{
+ const data=siteFixture();
+ data.record.metadata={...data.record.metadata,origin:'business',operation:'summary'};
+ const [today,tomorrow]=data.record.response_payload.data.queries;
+ const source={span_id:'snippet-source',stage:'source',status:'success',parent_id:null,start_offset_ms:35,duration_ms:10};
+ data.record.spans.push(source);
+ data.record.response_payload={...data.record.response_payload,data:{summary:'Weather answer',sources:[],citations:[]}};
+ data.payloads[source.span_id]={span:source,input:{candidate_id:'c-snippet',source_id:'s-snippet',url:today.result.url},output:{segments:1},replay:[]};
+ const projection={material_id:'exact-snippet',call_id:'tomorrow',kind:'webpage',state:'complete',
+   url:today.result.url,source_id:'s-snippet',media_type:'text/markdown',
+   body:'# Retained title\n\nBody limit',markdown:'# Retained title\n\nBody limit',text:'Retained title\n\nBody limit'};
+ const canonical={...projection,material_id:'canonical-forecast',material_role:'site_result',
+   body:'# Complete archived forecast',markdown:'# Complete archived forecast',text:'Complete archived forecast'};
+ const legacy={...projection};
+ for(const key of ['body','markdown','text'])legacy[key]+='\n\nTail beyond saved body limit';
+ data.payloads.tomorrow.replay=variant==='legacy'?[legacy]:variant==='modern'?
+   [canonical,{...projection,material_role:'source_projection'}]:[canonical];
+ data.evidence.sites=[{page_id:tomorrow.page_id,status:'complete',result:tomorrow}];
+ data.evidence.candidates=[{candidate_id:'c-snippet',source_id:'s-snippet',title:'Forecast snippet',
+   url:today.result.url,material:'search_snippet',snippet_preview:'Unretained candidate preview',hits:[{call_id:tomorrow.call_id}],
+   lengths:{text:{retained:projection.text.length}}}];
+ if(variant!=='legacy')data.evidence.segments=[{
+   source_id:'s-snippet',segment_id:'p1',start_char:0,end_char:projection.text.length,text_preview:projection.text,
+ }];
+ const {page:p,context,layoutReads}=await pageFor('en','light',1440,{...data,search:'?stage=snippet-source'});
+ try {
+   const snippet=p.locator('.final-snippet');
+   await snippet.getByText(/Retained title/).waitFor();
+   assert.match(await snippet.innerText(),/Body limit/);
+   assert.match(await snippet.innerText(),/Final search snippet/);
+   assert.equal(await p.locator('.stage-inspect iframe').count(),0);
+   assert.doesNotMatch(await p.locator('.stage-inspect').innerText(),/Complete archived forecast|Unretained candidate preview|Tail beyond saved body limit/);
+   await p.getByRole('tab',{name:/Guangzhou forecast.*day=2/}).click();
+   const full=p.getByRole('region',{name:'Historical replay'});
+   await full.getByText(variant==='legacy'?'Old tomorrow text':'Complete archived forecast').waitFor();
+   assert.doesNotMatch(await full.innerText(),/Retained title|Body limit/);
+   assert.deepEqual(layoutReads,[]);
+   if(variant==='modern'){
+     await p.evaluate(()=>{
+       const url=new URL(location.href);
+       url.searchParams.set('candidate','c-snippet');
+       url.searchParams.set('segment','p1');
+       window.history.pushState(null,'',url);
+       window.dispatchEvent(new PopStateEvent('popstate'));
+     });
+     const sheet=p.locator('.inspect-sheet');
+     const marked=sheet.locator('.original-range mark');
+     await marked.waitFor();
+     assert.match(await marked.innerText(),/Retained title[\s\S]*Body limit/);
+     assert.doesNotMatch(await sheet.innerText(),/Complete archived forecast/);
+   }
+ } finally {await context.close();}
 });
 
 test('synthesis strategy and passage labels are localized while raw model exchange remains available',async()=>{

@@ -188,6 +188,7 @@ fn snapshot() -> Snapshot {
         default_network_google_probe: None,
     };
     Snapshot {
+        site_execution: oas_domain::SiteExecution::Business,
         project: p,
         endpoints: ["a", "b", "c", BROWSER_SEARCH]
             .into_iter()

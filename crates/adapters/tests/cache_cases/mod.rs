@@ -1,4 +1,5 @@
 mod public_recall;
+mod selected;
 use oas_adapters::{
     cache::{self, CacheMetadata},
     repository::Repository,

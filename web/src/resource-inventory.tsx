@@ -15,6 +15,7 @@ export function ResourceInventory({
   test,
   testing,
   cancel,
+  siteModel,
 }: {
   kind: string;
   rows: Entity[];
@@ -23,6 +24,7 @@ export function ResourceInventory({
   test: (id: string) => void;
   testing: string;
   cancel: () => void;
+  siteModel?: { model?: string | null; ready: boolean; busy: boolean; set: (id: string | null) => void };
 }) {
   const { t, language, resources, name } = useApp();
   const endpoint = kind === "endpoints",
@@ -133,6 +135,7 @@ export function ResourceInventory({
                     <OverflowText>{e.base_url || e.host + ":" + e.port}</OverflowText>
                   </small>
                 )}
+                {e.kind === "model" && siteModel?.model === e.id && <small className="site-model-badge">{t("站点分析模型", "Site analysis model")}</small>}
               </DataTable.Cell>
               <DataTable.Cell>
                 {e.has_secret
@@ -208,6 +211,12 @@ export function ResourceInventory({
                       {t("测试", "Test")}
                     </Btn>
                   )}
+                  {e.kind === "model" && siteModel && <Btn small
+                    disabled={!siteModel.ready || siteModel.busy}
+                    pending={siteModel.busy}
+                    onPress={() => siteModel.set(siteModel.model === e.id ? null : e.id)}>
+                    {siteModel.model === e.id ? t("取消站点分析模型", "Unset site analysis model") : t("设为站点分析模型", "Use for site analysis")}
+                  </Btn>}
                 </div>
               </DataTable.Cell>
             </DataTable.Row>

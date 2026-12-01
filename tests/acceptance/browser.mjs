@@ -1,4 +1,5 @@
 import {test,before,beforeEach,after} from 'node:test';
+import {recordBrowserRuntime} from '../resources.mjs';
 import {assert,check,prove} from './proof.mjs';
 import {spawnSync} from 'node:child_process';
 import {writeFile} from 'node:fs/promises';
@@ -7,6 +8,7 @@ import {base,upstream,server,cookie,setup,close,admin,endpoint,project,business,
 let outlets;
 before(async()=>{await setup();outlets=await proxies();});after(()=>{close();outlets?.close();});
 const searchId='00000000-0000-4000-8000-000000000001',readerId='00000000-0000-4000-8000-000000000002';
+const configuredSlots=Number(process.env.OAS_TEST_BROWSER_SLOTS||4);
 function docker(...args){const r=spawnSync('docker',args,{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();}
 function owned(name){assert.match(process.env[name]||'',/^oas-local-[a-f0-9]{8}-(api|browser)$/);return process.env[name];}
 function probe(id,version,reachable){const value={reachable,checked_at:new Date().toISOString(),probe_pod_uid:'representative-fixture'};sql(`INSERT INTO probes(egress_id,version,body,generation) VALUES('${id}',${version},'${JSON.stringify(value)}',nextval('oas_probe_generation')) ON CONFLICT(egress_id) DO UPDATE SET version=EXCLUDED.version,body=EXCLUDED.body,generation=EXCLUDED.generation;`);return value;}
@@ -70,7 +72,11 @@ test('A21 language starts at the first matching pool regardless of eligibility a
 test('A23 current egress samples select the initial engine Google or Baidu, unknown and stale versions get zero search calls',async()=>{
  const made=await browserProject();for(const reachable of [true,false]){probe('default_network',1,reachable);const result=await business(made,'list',{query:'early-ai-card'});assert.equal(result.data.engine_answer.engine,reachable?'google':'baidu');assert.ok(result.data.engine_answer.sources.length);await recorded(result.request_id);const call=(await admin('endpoint-calls?request_id='+result.request_id)).items[0];check('A23.engine.default.'+(reachable?'google':'baidu'),()=>assert.equal(call.browser_job.search_engine,reachable?'google':'baidu'));assert.equal(call.browser_job.google_probe.probe_pod_uid,'representative-fixture');}
  const proxy=await proxiesResource();const pool=await admin('proxy-pools',{name:'Versioned sample',members:[{proxy_id:proxy.id,weight:1}]},'POST',201);probe(proxy.id,proxy.version,true);const current=await admin('proxies/'+proxy.id,{...proxyBody(proxy),port:18781,expected_version:proxy.version,secret_action:'keep'},'PUT');const bound=await browserProject(pool,{search_pools:[[searchId],[made.search.id]]});
- docker('pause',owned('OAS_TEST_BROWSER'));try{await sleep(150);probe(proxy.id,proxy.version,true);const result=await business(bound,'list',{query:'rain'});await recorded(result.request_id);assert.ok((await admin('endpoint-calls?request_id='+result.request_id)).items.every(c=>!c.browser_job));}finally{docker('unpause',owned('OAS_TEST_BROWSER'));}
+ docker('pause',owned('OAS_TEST_BROWSER'));try{await sleep(150);probe(proxy.id,proxy.version,true);const result=await business(bound,'list',{query:'rain'});await recorded(result.request_id);assert.ok((await admin('endpoint-calls?request_id='+result.request_id)).items.every(c=>!c.browser_job));}
+ finally{
+  try{await waitForScheduler(state=>state.ready_workers===0,'the paused worker must leave discovery before resuming');}
+  finally{docker('unpause',owned('OAS_TEST_BROWSER'));await waitForScheduler(state=>state.ready_workers===1&&state.recovering_workers===0,'the resumed worker must return to discovery');}
+ }
  probe(proxy.id,current.version,false);const measured=await business(bound,'list',{query:'rain'});await recorded(measured.request_id);assert.equal((await admin('endpoint-calls?request_id='+measured.request_id)).items[0].browser_job.search_engine,'baidu');
  const reader=await business(bound,'content',{url:upstream+'/article'});check('A23.reader_independent',()=>assert.ok(reader.data.text));
 });
@@ -93,17 +99,19 @@ test('A11 late opens stay closed and stale owners cannot close another worker jo
  assert.equal(worker('/internal/jobs',{...late,action:'cancel'}).status,200);await sleep(2200);check('A11.late_open',()=>assert.equal(worker('/internal/jobs',late).status,409));
  try{
   assert.equal(worker('/internal/jobs',cmd).status,200);assert.equal(worker('/internal/jobs',{...cmd,action:'close'}).status,200);assert.equal(worker('/internal/jobs',{...cmd,owner:'second-owner'}).status,409);
-  assert.equal(worker('/internal/jobs',{...cmd,job_id:nextId,owner:'second-owner'}).status,200);check('A11.stale_owner',()=>assert.equal(worker('/internal/jobs',{...cmd,job_id:nextId,action:'close'}).status,409));assert.equal(worker('/health/ready').body.free_slots,3);
+  assert.equal(worker('/internal/jobs',{...cmd,job_id:nextId,owner:'second-owner'}).status,200);check('A11.stale_owner',()=>assert.equal(worker('/internal/jobs',{...cmd,job_id:nextId,action:'close'}).status,409));assert.equal(worker('/health/ready').body.free_slots,configuredSlots-1);
  }finally{worker('/internal/jobs',{...cmd,job_id:nextId,owner:'second-owner',action:'close'});}
  const made=await browserProject(),rid=crypto.randomUUID(),start=server.requests.length;const pending=fetch(base+'/v1/search/content',{method:'POST',headers:{Authorization:'Bearer '+made.api_key,'Content-Type':'application/json','X-Request-ID':rid},body:JSON.stringify({url:upstream+'/slow-article'})}).then(async r=>({status:r.status,body:await r.json()}));
  for(let n=0;n<150&&!server.requests.slice(start).some(r=>r.path==='/slow-article');n++)await sleep(40);assert.ok(server.requests.slice(start).some(r=>r.path==='/slow-article'),'the current job must reach its target before the worker crashes');
  const browserContainer = owned('OAS_TEST_BROWSER');
- docker('kill', browserContainer);
+ let runtimeError;try{recordBrowserRuntime(browserContainer,'before-kill');}catch(error){runtimeError=error;}
  try {
+  docker('kill', browserContainer);
   const failed = await pending;
   check('A11.worker_crash', () => assert.ok(failed.status >= 400));
   await recorded(rid);
   await waitForScheduler(s => s.ready_workers === 0, 'discovery must remove the crashed worker');
+  if(runtimeError)throw runtimeError;
  } finally {
   docker('start', browserContainer);
  }
@@ -111,7 +119,7 @@ test('A11 late opens stay closed and stale owners cannot close another worker jo
   s => s.ready_workers === 1 && Object.values(s.active_leases).every(count => count === 0),
   'discovery and cleanup must complete before the next browser request',
  );
- assert.equal(worker('/health/ready').body.free_slots,4);const next=await business(made,'content',{url:upstream+'/article'});assert.ok(next.data.text);await recorded(next.request_id);
+ assert.equal(worker('/health/ready').body.free_slots,configuredSlots);const next=await business(made,'content',{url:upstream+'/article'});assert.ok(next.data.text);await recorded(next.request_id);
 });
 
 test('a missing browser cleanup receipt retains the slot until recovery confirms closure',async()=>{
@@ -132,7 +140,7 @@ test('a missing browser cleanup receipt retains the slot until recovery confirms
   await prove('A11.quarantine',async()=>{const d=await admin('diagnostics');assert.equal(d.scheduler.active_leases['worker:local-worker'],1);const calls=(await admin('endpoint-calls?request_id='+id)).items;assert.ok(calls.some(c=>c.browser_job.phases.some(p=>p.stage==='cleanup'&&p.status==='error')));});
  }finally{docker('unpause',owned('OAS_TEST_BROWSER'));}
  for(let n=0;n<150;n++){const d=await admin('diagnostics');if(Object.values(d.scheduler.active_leases).every(n=>n===0))break;await sleep(100);}
- await prove('A11.quarantine',async()=>{const d=await admin('diagnostics');assert.ok(Object.values(d.scheduler.active_leases).every(n=>n===0));assert.equal(worker('/health/ready').body.free_slots,4);});
+ await prove('A11.quarantine',async()=>{const d=await admin('diagnostics');assert.ok(Object.values(d.scheduler.active_leases).every(n=>n===0));assert.equal(worker('/health/ready').body.free_slots,configuredSlots);});
 });
 
 test('A15 scheduler ownership loss cancels active work and a restart recovers persisted configuration without old browser jobs',async()=>{
@@ -141,6 +149,11 @@ test('A15 scheduler ownership loss cancels active work and a restart recovers pe
  await sleep(150);sql("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND objid=77183002 AND pid<>pg_backend_pid();");
  const interrupted=await pending;assert.ok(interrupted.transport||interrupted.error?.code==='CANCELLED');for(let n=0;n<100;n++){const state=docker('inspect','-f','{{.State.Running}}',owned('OAS_TEST_SERVER'));if(state==='false')break;await sleep(100);}docker('start',owned('OAS_TEST_SERVER'));
  for(let n=0;n<100;n++){try{if((await fetch(base+'/health/ready')).ok)break;}catch{}await sleep(100);}
+  await waitForScheduler(s=>s.ready_workers===1&&!s.recovering_workers&&Object.values(s.active_leases).every(n=>n===0),'the restarted controller must rediscover its worker before browser requests');
+  for(let n=0;n<100;n++){
+   if((await admin('endpoints/'+readerId)).availability==='available')break;
+   assert.ok(n<99,'browser capability must recover after controller ownership loss');await sleep(100);
+  }
  const result=await business(made,'list',{query:'rain'});assert.ok(result.data.items.length);const d=await admin('diagnostics');check('A15.ownership_loss',()=>{assert.ok(interrupted.transport||interrupted.error?.code==='CANCELLED');assert.equal(d.scheduler.stopping,false);});assert.equal(sql('SELECT count(*) FROM browser_jobs;'),'0');
 });
 
@@ -175,28 +188,25 @@ test('a job freezes its egress Google sample while a later request uses the repl
 
 test('two healthy weighted exits remain bounded when both proxy leases are held',async()=>{
  const high=await proxiesResource('socks5',18781),low=await proxiesResource('https',18782);
- const preparedAt=server.requests.length;
  for(const proxy of [high,low]){
    const current=await admin('proxies/'+proxy.id,{...proxyBody(proxy),max_concurrency:1,expected_version:proxy.version,secret_action:'keep'},'PUT');
    probe(current.id,current.version,false);
  }
- for(let n=0;n<300;n++){
-   const homes=new Set(server.requests.slice(preparedAt).filter(r=>r.path==='/').map(r=>r.egress));
-   if(homes.has('https') && homes.has('socks'))break;
-   await sleep(100);
- }
  const pool=await admin('proxy-pools',{name:'Healthy weighted exits',members:[{proxy_id:high.id,weight:2},{proxy_id:low.id,weight:1}]},'POST',201),made=await browserProject(pool);
- const before=server.requests.length;const ids=[crypto.randomUUID(),crypto.randomUUID()];const first=business(made,'content',{url:upstream+'/hold-article?one'},200,{'X-Request-ID':ids[0]});let second,primaryError;
+ const before=server.requests.length,started=Date.now();const ids=[crypto.randomUUID(),crypto.randomUUID()];const first=business(made,'content',{url:upstream+'/hold-article?one'},200,{'X-Request-ID':ids[0]});let second,primaryError,thirdId;
  try{
-  for(let n=0;n<200&&!server.requests.slice(before).some(r=>r.path==='/hold-article');n++)await sleep(25);
-  const one=server.requests.slice(before).find(r=>r.path==='/hold-article');check('A10.weighted_choice',()=>assert.equal(one?.egress,'socks'));
+  let leased=false;
+  for(let n=0;n<100;n++){const state=(await admin('diagnostics')).scheduler;if(state.active_leases['proxy:'+high.id]===1){leased=true;break;}await sleep(20);}
+  assert.ok(leased,'the first dispatch must reserve the high-weight proxy');
   second=business(made,'content',{url:upstream+'/hold-article?two'},200,{'X-Request-ID':ids[1]});
-  for(let n=0;n<200&&server.requests.slice(before).filter(r=>r.path==='/hold-article').length<2;n++)await sleep(25);
+  while(Date.now()-started<12000&&server.requests.slice(before).filter(r=>r.path==='/hold-article').length<2)await sleep(25);
+  const one=server.requests.slice(before).find(r=>r.request_url==='/hold-article?one');check('A10.weighted_choice',()=>assert.equal(one?.egress,'socks'));
   check('A10.shared_proxy_limit',()=>assert.deepEqual(server.requests.slice(before).filter(r=>r.path==='/hold-article').map(r=>r.egress).sort(),['https','socks']));
-  const beforeThird=await admin('diagnostics');const third=await business(made,'content',{url:upstream+'/article'},429);await recorded(third.request_id);
+  const beforeThird=await admin('diagnostics');const third=await business(made,'content',{url:upstream+'/article'},429);thirdId=third.request_id;
   check('A10.both_saturated',()=>assert.equal(third.error.code,'CAPACITY_EXHAUSTED'));
   const after=await admin('diagnostics');check('A10.atomic_lease',()=>{assert.equal(after.scheduler.active_leases['proxy:'+high.id],1);assert.equal(after.scheduler.active_leases['proxy:'+low.id],1);assert.equal(after.scheduler.active_leases['worker:local-worker'],beforeThird.scheduler.active_leases['worker:local-worker']);});
- }catch(error){primaryError=error;throw error;}finally{for(const release of server.held||[])release();server.held=[];const results=await Promise.allSettled([first,...(second?[second]:[])]);if(results.some(r=>r.status==='rejected')){for(const id of ids){await recorded(id);await writeFile('artifacts/failed-browser-'+id+'.json',JSON.stringify(await admin('requests/'+id+'/export'),null,2));}console.error(docker('logs','--tail','50',owned('OAS_TEST_BROWSER')));}if(!primaryError)for(const result of results)assert.equal(result.status,'fulfilled',String(result.reason));}
+ }catch(error){primaryError=error;throw error;}finally{for(const release of server.held||[])release();server.held=[];const results=await Promise.allSettled([first,...(second?[second]:[])]);for(const release of server.held||[])release();server.held=[];if(results.some(r=>r.status==='rejected')){await writeFile('artifacts/failed-weighted-'+ids[0]+'.json',JSON.stringify(server.requests.slice(before).map(({authorization,...row})=>row),null,2));for(const id of second?ids:[ids[0]])try{await recorded(id);await writeFile('artifacts/failed-browser-'+id+'.json',JSON.stringify(await admin('requests/'+id+'/export'),null,2));}catch(error){console.error('Could not capture failed request',id,error.message);}console.error(docker('logs','--tail','50',owned('OAS_TEST_BROWSER')));}if(!primaryError)for(const result of results)assert.equal(result.status,'fulfilled',String(result.reason));}
+ if(thirdId)await recorded(thirdId);
 });
 
 test('Firefox capability tests and ordinary searches switch engines within the same job and time budget',async()=>{

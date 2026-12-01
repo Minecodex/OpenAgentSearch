@@ -8,6 +8,8 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub struct Providers {
+    pub(crate) site_leases:
+        std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, oas_runtime::Lease>>>,
     pub client: Client,
     pub repo: Repository,
     pub worker_key: String,
@@ -72,6 +74,7 @@ impl Providers {
             .build()
             .map_err(|_| Error::internal())?;
         Ok(Self {
+            site_leases: Default::default(),
             client,
             repo,
             worker_key: key,
@@ -157,7 +160,7 @@ impl Providers {
                 if let Some(engines)=e.options["engines"].as_array().filter(|engines|!engines.is_empty()){req=req.query(&[("engines",engines.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))]);}req
             },
             ("crawl4ai","extract")=>self.client.post(format!("{base}/crawl")).json(&json!({"urls":[url],"browser_config":{"type":"BrowserConfig","params":{}},"crawler_config":{"type":"CrawlerRunConfig","params":{"cache_mode":"bypass"}}})),
-            ("openai_compatible",_)=>return self.model(e,prepared,key,dispatch).await,
+            ("openai_compatible",_)=>return self.model(e,prepared,key,dispatch,task=="site_login_step").await,
             _=>return Err(upstream("SERVICE_UNAVAILABLE",503))
         };
         if !key.is_empty() {
@@ -373,6 +376,7 @@ impl Providers {
         prepared: &PreparedInvocation,
         key: &str,
         dispatch: &Dispatch,
+        private: bool,
     ) -> Result<Value> {
         let payload = prepared
             .model_request
@@ -399,7 +403,7 @@ impl Providers {
                 .await
                 .map_err(|_| upstream("MODEL_FAILED", 502))?,
             16 * 1024 * 1024,
-            Some(dispatch),
+            (!private).then_some(dispatch),
             false,
         )
         .await?;
@@ -416,6 +420,9 @@ impl Providers {
             .ok()
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({"_format_error":true}));
+        if private {
+            return Ok(parsed);
+        }
         parsed["_model_input"] = payload.clone();
         parsed["_usage"] = json!({"input_tokens":raw["usage"]["prompt_tokens"],"output_tokens":raw["usage"]["completion_tokens"]});
         parsed["_model_output"] = raw;
@@ -424,6 +431,9 @@ impl Providers {
 }
 #[async_trait]
 impl Transport for Providers {
+    async fn site(&self, invocation: oas_application::SiteInvocation<'_>) -> Result<Value> {
+        crate::site_transport::operate(self, invocation).await
+    }
     async fn validate_read_target(&self, url: &str) -> Result<()> {
         validate_target(url).await
     }

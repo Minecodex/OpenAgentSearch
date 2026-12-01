@@ -4,7 +4,9 @@ import { ArrowUpRight } from "lucide-react";
 import { CallFacts } from "./call-details";
 import { useEffect, useRef } from "react";
 import { useQueries } from "@tanstack/react-query";
-import { api, type Entity } from "./api";
+import type { Entity } from "./api";
+import { retryRequestRead, useRequestRead } from "./request-access";
+import { isSiteResultMaterial, isSiteSourceProjection, isSnippetMaterial, savedSiteSourceText } from "./trace-model";
 import { useApp } from "./state";
 import { Dialog, Empty, Facts, Notice, Sheet, Status } from "./ui";
 import { MarkdownView } from "./search";
@@ -150,6 +152,7 @@ export function CandidateSheet({
   selectSegment: (id: string) => void;
 }) {
   const { t } = useApp();
+  const readRequest = useRequestRead(requestId);
   const highlight = useRef<HTMLElement>(null);
   const related = calls
     .filter(
@@ -165,18 +168,27 @@ export function CandidateSheet({
   const spans = useQueries({
     queries: related.map((call) => ({
       queryKey: ["span", requestId, call.span_id],
-      queryFn: () =>
-        api<Entity>(`/admin/v1/requests/${requestId}/spans/${call.span_id}`),
+      queryFn: () => readRequest<Entity>("/spans/" + call.span_id),
+      retry: retryRequestRead,
     })),
   });
-  const materials = spans
-    .flatMap((query) => query.data?.replay || [])
-    .filter(
-      (m: Entity) =>
-        m.kind === "webpage" &&
-        (m.source_id === c.source_id || m.url === c.url),
-    );
-  const normalized = materials.find((m: Entity) => m.text)?.text || "";
+  const siteSnippet = isSnippetMaterial(c.material) && related.some(call => call.stage === "site_query");
+  const siteReplays: Entity[] = [];
+  const materials = spans.flatMap((query, index) => {
+    if (query.isError) return [];
+    const replay: Entity[] = query.data?.replay || [];
+    if (query.data?.span?.stage === "site_query") {
+      const sameCall = replay.filter(m => m.call_id === related[index].call_id);
+      siteReplays.push(...sameCall);
+      const projections = sameCall.filter(m => isSiteSourceProjection(m, c.source_id) &&
+        (!siteSnippet || m.material_role === "source_projection"));
+      return projections.length || siteSnippet ? projections : sameCall.filter(isSiteResultMaterial);
+    }
+    return replay.filter(m => m.kind === "webpage" &&
+      (m.source_id === c.source_id || m.url === c.url));
+  });
+  const normalized = (siteSnippet ? savedSiteSourceText(siteReplays, c, evidence) :
+    materials.find((m: Entity) => m.text)?.text) || "";
   const segments = (evidence.segments || []).filter(
     (s: Entity) => s.source_id === c.source_id,
   );

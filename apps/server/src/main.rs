@@ -4,6 +4,7 @@ mod cache_api;
 mod cache_worker;
 mod health;
 mod http;
+mod site_api;
 mod testing;
 mod traces;
 use anyhow::{Context, Result};
@@ -26,6 +27,7 @@ use tower_http::{
 
 #[derive(Clone)]
 pub struct App {
+    site_jobs: Arc<site_api::Jobs>,
     cache: Arc<oas_application::cache::CacheService>,
     repo: Repository,
     providers: Providers,
@@ -83,6 +85,38 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     repo.migrate().await?;
+    if ["geo-update", "geo-init"].contains(&std::env::args().nth(1).as_deref().unwrap_or("")) {
+        if std::env::args().nth(1).as_deref() == Some("geo-init")
+            && let Some(version) =
+                sqlx::query_scalar::<_, String>("SELECT version FROM geo_releases WHERE active")
+                    .fetch_optional(&repo.pool)
+                    .await?
+        {
+            println!(
+                "{}",
+                serde_json::json!({"version":version,"state":"already_initialized"})
+            );
+            return Ok(());
+        }
+        let version = std::env::args()
+            .nth(2)
+            .or_else(|| std::env::var("OAS_GEODATA_VERSION").ok())
+            .unwrap_or_else(|| format!("geo-{}", chrono::Utc::now().format("%Y%m%d")));
+        println!("{}", repo.geo_update(&version).await?);
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("geo-import") {
+        let args = std::env::args().skip(2).collect::<Vec<_>>();
+        if args.len() != 3 {
+            anyhow::bail!("geo-import requires version, source and sha256");
+        }
+        println!(
+            "{}",
+            repo.geo_import(&args[0], &args[1], &args[2], tokio::io::stdin())
+                .await?
+        );
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "migrate") {
         return Ok(());
     }
@@ -101,6 +135,7 @@ async fn main() -> Result<()> {
         anyhow::bail!("another scheduler owns this database")
     }
     repo.reconcile_abandoned().await?;
+    repo.site_recover().await?;
     let scheduler = Scheduler::default();
     for row in sqlx::query(
         "SELECT endpoint_id,blocked_until FROM endpoint_risk_cooldowns WHERE blocked_until>now()",
@@ -132,6 +167,7 @@ async fn main() -> Result<()> {
     });
     let cache = oas_adapters::cache::build(repo.clone()).await?;
     let app = App {
+        site_jobs: Arc::new(site_api::Jobs::default()),
         cache: cache.clone(),
         login: Arc::new(tokio::sync::Semaphore::new(3)),
         traces: traces.clone(),
@@ -150,6 +186,7 @@ async fn main() -> Result<()> {
             .unwrap_or_else(|_| "http://localhost:8080".into()),
     };
     tokio::spawn(cache_worker::supervise(app.clone()));
+    tokio::spawn(site_api::supervise(app.clone()));
     let check = app.clone();
     tokio::spawn(async move {
         loop {

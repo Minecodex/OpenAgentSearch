@@ -1,5 +1,13 @@
 # 09 Rust 实施与验收
 
+Plan 3 的 Rust、存储、Firefox 与管理台验收接入同一套本地编排，覆盖 `tests/acceptance/sites.mjs`、原生回执单元测试及 `crates/adapters/tests/sites.rs`。排查单一链路可配合 `OAS_TEST_FILES=acceptance/sites.mjs` 和 `OAS_TEST_DEV_BINARIES=1` 运行开发构建；开发构建禁止作为完整验收。正式完整回归使用默认发布构建。Cargo 并发限定为 1，隔离资源始终在 finally 回收。[Plan 3](../plan3/README.md)
+
+本地编排通过 `tests/resources.mjs` 配置独立的 cgroup v2 开发组，总上限为 2 核、4 GiB，禁用交换；Docker Linux 数据盘合计读 40 MiB/s、写 20 MiB/s、读写各 1000 IOPS。构建子容器最多 1.5 核、3 GiB，镜像使用独立的受限 BuildKit 构建器，构建阶段并行度为 1，不改变用户默认构建器。无法确认上限时拒绝开始重型工作。
+
+Linux PID 控制器同时计算进程和线程。开发组最多 1536 个任务，Firefox 子容器最多 1024 个任务；浏览器作业并发仍由执行器容量控制，不因线程额度增加而提高。每个接口／浏览器套件结束后，以及浏览器实例停止、故障注入和删除之前，保存实例、cgroup 标识、任务峰值、额度拒绝和内存 OOM 计数。容器重建前的记录单独保留，整轮再检查父组事件增量；仅在内核提供层级计数接口且挂载未禁用传播时，将父组标为包含子组事件。旧内核的父组零值不能替代已删除实例的记录。发生额度拒绝或 OOM 时，不能将已恢复的后续请求当作整轮验收通过。
+
+Cargo 产物使用按工作目录隔离的 Linux 缓存卷，避免大型中间文件通过 Windows 9p 目录反复读写。依赖未变化时复用本地工具依赖，Docker 网页构建仍执行锁文件对应的干净安装。缓存卷与 BuildKit 状态可复用；本次运行的容器、网络、临时数据卷和应用镜像回收。开发组限制不覆盖 Windows 文件绑定和 Docker 守护进程自身的全部 I/O，因此不把它描述为全机磁盘占用率的绝对保证。[Docker 构建器资源配置](https://docs.docker.com/build/builders/drivers/docker-container/)
+
 先跑通三个业务接口，再逐步接入搜索源、正文服务、观测和浏览器池。实现采用 Rust workspace 和独立构建的 HeroUI 管理台。
 
 ## 工程结构
@@ -91,7 +99,7 @@ flowchart LR
 
 `node tests/local.mjs` 创建独立 PostgreSQL、Rust API、前端和 Firefox，运行 Rust 单元、数据库仓储、HTTP、代理和浏览器 UI 验收，最后校验实时管理响应与 OpenAPI。需要 Node、Docker、本机 Chrome/Chromium 及 `tests/requirements.txt` 中的 Python 依赖；可用 `OAS_BUILD_CONTAINER` 复用已有的专用 Rust 验证容器。脚本生成的 CA 只用于测试栈，结束后连同测试容器、卷、网络和镜像一起清理。
 
-失败时在清理前保留测试 API 与 Firefox 容器日志。设置 OAS_TEST_NATIVE_DEBUG=1 可记录正文页面的就绪状态和响应匹配情况，用于定位跨作业复用及导航等待；生产默认关闭。
+失败时在清理前保留测试 API 与 Firefox 容器日志。排查多个失败时可设置 OAS_TEST_COLLECT_FAILURES=1，继续收集其余接口、浏览器和契约检查；存在任一失败仍返回非零，且不生成成功清单。设置 OAS_TEST_NATIVE_DEBUG=1 可记录正文页面的就绪状态和响应匹配情况，用于定位跨作业复用及导航等待；生产默认关闭。
 
 `tests/acceptance/api.mjs` 覆盖契约、事务、评分、预算、上下文与原生协议；`history.mjs` 覆盖整桶、边缘窗口及混合到期；`browser.mjs` 覆盖代理、引擎、故障回收与所有权；`ui.mjs` 覆盖资源编辑、双语主题、窄屏、引用下钻与离线回放。原问题开关的保存及快照、改写失败禁止回退、Q1 稳定编号，以及 Google 可达提示的三种缓存状态、键盘操作和四种语言主题组合均有回归覆盖。可控时钟的调度、配额、风控和采样周期在 Rust 单元测试中验证，数据库 feature `database-tests` 验证同一调用的幂等写入和冲突回滚。
 
@@ -106,3 +114,5 @@ flowchart LR
 卡片回归通过真实 Firefox 验证 Google/百度的普通卡片、实时 input.value、表格及代码，排除导航与广告；覆盖晚于 4 秒的首次材料、AI-only 回答、后代片段伪完成、百度旧引用浮层与正文替换。纯状态机测试使用可控时间核验最早返回、预算收缩、导航和接收端切换后的缓存失效。API 与页面验收覆盖 card-only 成功、综合评分后的行内取材、四种语言主题组合，以及与 AI 回答分离的展示。
 
 提示词回归覆盖自然语言参考、调用方午夜与时区保留、各阶段材料及原引用标识、伪结束标记转义、实际消息 token 边界、无有效改写回退和禁用原问题时的失败。模型替身解析真实的人类可读块，不在生产提示词中添加测试专用输入 JSON；长文与阶段预算用例仍验证分批、压缩和综合预留。
+
+公共/项目归属通过 `tests/acceptance/site-scopes.mjs` 验证目录分离、同名多分类合并、同 URL 不同账号的结果保留、公共模型与无隐藏项目的管理任务、共享 profile 跨调用项目复用、容量排队撤权及历史拒绝。数据库回归另验证从 0013 升级的 UUID 规范化、冲突回滚和修正后重试；关闭快照返回期间的 Key 轮换和创建会话结束均不能发布新 profile。

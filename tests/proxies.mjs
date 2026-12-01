@@ -1,22 +1,98 @@
 import net from 'node:net';
 import https from 'node:https';
+import {Transform} from 'node:stream';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-export async function proxies(){
-  const reads=socket=>async n=>{while(socket.readableLength<n){await new Promise((resolve,reject)=>{const onClose=()=>{socket.off('readable',onRead);reject(new Error('connection closed'));};const onRead=()=>{socket.off('close',onClose);resolve();};socket.once('readable',onRead);socket.once('close',onClose);});}return socket.read(n);};
-  const connect=(host,port)=>new Promise((resolve,reject)=>{const socket=net.connect({host,port},()=>resolve(socket));socket.once('error',reject);});
-  const tunnel=(socket,remote,label,head=Buffer.alloc(0))=>{
-    let buffer=head;let forwarded=false;
-    const send=chunk=>{buffer=Buffer.concat([buffer,chunk]);const at=buffer.indexOf('\r\n\r\n');if(at<0){if(buffer.length>16384)socket.destroy();return;}
-      socket.off('data',send);const headers=buffer.subarray(0,at).toString();remote.write(headers+'\r\nX-OAS-Fixture-Egress: '+label+'\r\n\r\n');remote.write(buffer.subarray(at+4));forwarded=true;socket.pipe(remote);
+function waitForData(socket){
+  return new Promise((resolve,reject)=>{
+    const cleanup=()=>{
+      socket.off('readable',readable);socket.off('end',closed);
+      socket.off('close',closed);socket.off('error',error);
     };
-    remote.pipe(socket);socket.on('close',()=>remote.destroy());socket.on('data',send);if(buffer.length)send(Buffer.alloc(0));
+    const readable=()=>{cleanup();resolve();};
+    const error=cause=>{cleanup();reject(cause);};
+    const closed=()=>error(new Error('Connection ended before the SOCKS field was complete'));
+    socket.once('readable',readable);socket.once('end',closed);
+    socket.once('close',closed);socket.once('error',error);
+  });
+}
+
+export async function readProxyBytes(socket,n){
+  const bytes=Buffer.alloc(n);
+  let offset=0;
+  while(offset<n){
+    const remaining=n-offset;
+    // Consume a partial field before waiting again. A 'readable' event does
+    // not guarantee that an entire field arrived in one TCP packet.
+    const chunk=socket.read(Math.min(socket.readableLength||remaining,remaining));
+    if(chunk!==null){offset+=chunk.copy(bytes,offset);continue;}
+    if(socket.errored)throw socket.errored;
+    if(socket.destroyed||socket.readableEnded)throw new Error('Connection ended before the SOCKS field was complete');
+    await waitForData(socket);
+  }
+  return bytes;
+}
+
+export function tunnel(socket,remote,label,head=Buffer.alloc(0)){
+  let prefix=Buffer.alloc(0);
+  const marked=new Transform({
+    transform(chunk,_encoding,done){
+      if(prefix===null)return done(null,chunk);
+      const data=prefix.length?Buffer.concat([prefix,chunk]):chunk;
+      const at=data.indexOf('\r\n\r\n');
+      if(at<0){
+        if(data.length>16384)return done(new Error('Fixture HTTP headers exceeded their limit'));
+        prefix=data;return done();
+      }
+      if(at+4>16384)return done(new Error('Fixture HTTP headers exceeded their limit'));
+      prefix=null;
+      this.push(data.subarray(0,at));
+      this.push('\r\nX-OAS-Fixture-Egress: '+label+'\r\n\r\n');
+      done(null,data.subarray(at+4));
+    },
+    flush(done){done(prefix===null?null:new Error('Incomplete fixture HTTP headers'));}
+  });
+  const abort=()=>{marked.destroy();socket.destroy();remote.destroy();};
+  for(const side of [socket,remote]){
+    side.once('error',abort);
+    side.once('close',()=>{
+      // A clean EOF is already relayed by pipe(). Let the peer finish flushing.
+      if(!side.readableEnded||!side.writableFinished)abort();
+    });
+  }
+  marked.once('error',abort);
+  if(socket.destroyed||remote.destroyed){abort();return;}
+  remote.pipe(socket);
+  marked.pipe(remote);
+  if(head.length)marked.write(head);
+  socket.pipe(marked);
+  socket.resume();
+}
+export async function proxies(){
+  const owned=new Set();
+  let closing=false;
+  const track=socket=>{
+    owned.add(socket);socket.once('close',()=>owned.delete(socket));
+    if(closing)socket.destroy();
+    return socket;
   };
+  const connect=(host,port)=>new Promise((resolve,reject)=>{
+    if(closing){reject(new Error('Fixture proxy is closing'));return;}
+    const socket=track(net.connect({host,port,allowHalfOpen:true}));
+    const cleanup=()=>{
+      socket.off('connect',connected);socket.off('error',failed);socket.off('close',closed);
+    };
+    const connected=()=>{cleanup();resolve(socket);};
+    const failed=error=>{cleanup();reject(error);};
+    const closed=()=>failed(socket.errored||new Error('Fixture connection closed'));
+    socket.once('connect',connected);socket.once('error',failed);socket.once('close',closed);
+  });
   const count={socks:0,https:0};
-  const socks=net.createServer(async socket=>{
+  const socks=net.createServer({allowHalfOpen:true},async socket=>{
+    track(socket);
     socket.on('error',()=>{});
     try{
-      const read=reads(socket);const header=await read(2);await read(header[1]);socket.write(Buffer.from([5,2]));
+      const read=n=>readProxyBytes(socket,n);const header=await read(2);await read(header[1]);socket.write(Buffer.from([5,2]));
       const auth=await read(2),username=(await read(auth[1])).toString(),len=await read(1),password=(await read(len[0])).toString();
       socket.write(Buffer.from([1,username==='sample'&&password==='sample-password'?0:1]));
       if(username!=='sample'||password!=='sample-password')return socket.end();
@@ -30,6 +106,7 @@ export async function proxies(){
     }catch{socket.end();}
   });
   const secure=https.createServer({key:readFileSync(resolve(process.env.OAS_PROXY_FIXTURE_DIR||'artifacts','proxy-key.pem')),cert:readFileSync(resolve(process.env.OAS_PROXY_FIXTURE_DIR||'artifacts','proxy-cert.pem'))});
+  secure.on('connection',track);
   secure.on('tlsClientError',error=>{console.error('Fixture TLS handshake:',error.message)});
   secure.on('connect',async(req,socket,head)=>{
     socket.on('error',()=>{});
@@ -40,5 +117,5 @@ export async function proxies(){
     }catch{socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');}
   });
   await Promise.all([new Promise(r=>socks.listen(18781,'0.0.0.0',r)),new Promise(r=>secure.listen(18782,'0.0.0.0',r))]);
-  return {count,close(){socks.close();secure.close();}};
+  return {count,close(){closing=true;socks.close();secure.close();for(const socket of owned)socket.destroy();}};
 }

@@ -44,3 +44,11 @@ clap = { version = "4", features = ["derive", "env"] }
 [profile.release]
 lto = "thin"
 strip = true
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

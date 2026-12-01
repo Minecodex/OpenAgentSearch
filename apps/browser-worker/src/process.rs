@@ -7,6 +7,29 @@ pub struct BrowserProcess {
     runtime: Handle,
 }
 impl BrowserProcess {
+    pub fn take_stdout(&mut self) -> Option<tokio::process::ChildStdout> {
+        self.child.as_mut()?.stdout.take()
+    }
+    pub async fn shutdown(&mut self) {
+        if let Some(child) = self.child.as_mut() {
+            #[cfg(unix)]
+            if let Some(pid) = child.id() {
+                unsafe {
+                    libc::kill(pid as i32, libc::SIGTERM);
+                }
+            }
+            if tokio::time::timeout(std::time::Duration::from_secs(4), child.wait())
+                .await
+                .is_ok_and(|r| r.is_ok())
+            {
+                self.child.take();
+                return;
+            }
+        }
+        if let Some(mut child) = self.stop() {
+            let _ = child.wait().await;
+        }
+    }
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
         #[cfg(unix)]
         {

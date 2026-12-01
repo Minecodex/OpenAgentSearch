@@ -27,6 +27,14 @@ pub struct Rejection {
     pub code: &'static str,
 }
 impl Registry {
+    pub async fn site_deadline(&self, id: &str, owner: &str, ttl: Duration) {
+        if let Some(entry) = self.entries.lock().await.get_mut(id)
+            && entry.owner == owner
+            && !entry.closed
+        {
+            entry.expires = Instant::now() + ttl;
+        }
+    }
     pub async fn enter(
         &self,
         id: &str,

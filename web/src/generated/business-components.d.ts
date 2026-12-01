@@ -30,6 +30,8 @@ export interface components {
             error: components["schemas"]["Message"];
         };
         ListInput: {
+            region?: components["schemas"]["SummaryInput"]["region"];
+            current_time?: components["schemas"]["SummaryInput"]["current_time"];
             /** @description 要检索的自然语言问题，1–2048 个 Unicode 字符，至少含一个非空白字符。保留明确的地点和时间。 */
             query: string;
             /** @description 业务语言标签，如 zh、en、ja、fr 或 zh-TW。决定语言优先路由的起始搜索池，并指导总结输出语言。省略时从第一池开始，总结使用问题语言。Accept-Language 单独控制错误文案。 */

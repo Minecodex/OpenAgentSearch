@@ -1,15 +1,52 @@
-import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile, mkdir, writeFile, readdir, unlink } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { bundle, createConfig } from "@redocly/openapi-core";
 import openapiTS, { astToString } from "openapi-typescript";
 import { parse } from "yaml";
+import { assertBundledReferences } from "./openapi-refs.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const contracts = resolve(root, "../docs/plan1/contracts");
 await mkdir(resolve(root, "src/generated"), { recursive: true });
 const references = [];
 const bundleConfig = await createConfig({});
 const files = new Map();
+async function declarationFiles(group, declaration, names) {
+  const name=String(declaration.name.escapedText);
+  const folder=resolve(root,"src/generated");
+  const imports=names.filter(other=>other!==name).map(other=>"import type { "+other+" } from \"./"+group+"-"+other+"\";").join("\n");
+  const text=astToString([declaration]);
+  const prefix=group+"-"+name+"-part-";
+  for(const entry of await readdir(folder)){
+    if(entry.startsWith(prefix)&&entry.endsWith(".d.ts")){
+      const target=resolve(folder,entry);
+      if(!target.startsWith(folder+sep))throw Error("Generated declaration path escaped its folder");
+      await unlink(target);
+    }
+  }
+  if((imports+"\n"+text).split("\n").length<=1900){
+    await writeFile(resolve(folder,group+"-"+name+".d.ts"),imports+"\n"+text);
+    return;
+  }
+  if(!ts.isInterfaceDeclaration(declaration))throw Error("Oversized generated declaration: "+name);
+  const chunks=[];
+  let members=[];
+  const create=(part,items)=>ts.factory.createInterfaceDeclaration([ts.factory.createModifier(ts.SyntaxKind.ExportKeyword)],part,undefined,undefined,items);
+  for(const member of declaration.members){
+    if(members.length && astToString([create("Part", [...members,member])]).split("\n").length>1750){chunks.push(members);members=[];}
+    members.push(member);
+  }
+  if(members.length)chunks.push(members);
+  const parts=chunks.map((_,index)=>"Part"+index);
+  for(let index=0;index<chunks.length;index++){
+    const body=imports+"\n"+astToString([create(parts[index],chunks[index])]);
+    if(body.split("\n").length>1900)throw Error("Oversized generated member: "+name);
+    await writeFile(resolve(folder,prefix+index+".d.ts"),body);
+  }
+  const links=parts.map((part,index)=>"import type { "+part+" } from \"./"+prefix+index+"\";").join("\n");
+  await writeFile(resolve(folder,group+"-"+name+".d.ts"),links+"\nexport interface "+name+" extends "+parts.join(", ")+" {}\n");
+}
 async function expand(value, file, seen = new Set()) {
   if (value == null || typeof value !== "object") return value;
   if (value.$ref) {
@@ -50,26 +87,17 @@ for (const group of ["business", "management"]) {
   });
   if (problems.some((p) => p.severity === "error"))
     throw new Error(problems.map((p) => p.message).join("\n"));
+  assertBundledReferences(bundled.parsed);
   await writeFile(
     resolve(root, "src/generated", group + ".openapi.json"),
     JSON.stringify(bundled.parsed),
   );
-  const ast = await openapiTS(new URL("file:///" + file.replaceAll("\\", "/")));
+  const ast = await openapiTS(bundled.parsed);
   const declarations = ast.filter((node) => node.name?.escapedText);
   const names = declarations.map((node) => String(node.name.escapedText));
   for (const declaration of declarations) {
     const name = String(declaration.name.escapedText);
-    const imports = names
-      .filter((other) => other !== name)
-      .map(
-        (other) =>
-          "import type { " + other + ' } from "./' + group + "-" + other + '";',
-      )
-      .join("\n");
-    await writeFile(
-      resolve(root, "src/generated", group + "-" + name + ".d.ts"),
-      imports + "\n" + astToString([declaration]),
-    );
+    await declarationFiles(group,declaration,names);
   }
   await writeFile(
     resolve(root, "src/generated", group + ".d.ts"),
@@ -87,7 +115,8 @@ for (const group of ["business", "management"]) {
           .split("/")
           .reduce((v, k) => v[k], schema)
       : value;
-  for (const [path, methods] of Object.entries(schema.paths)) {
+  for (const [path, sourceMethods] of Object.entries(schema.paths)) {
+    const methods=await expand(sourceMethods,file);
     for (const [method, operation] of Object.entries(methods)) {
       references.push({
         path,

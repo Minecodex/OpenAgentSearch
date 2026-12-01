@@ -565,50 +565,75 @@ impl CacheService {
             let Some(key) = page_key(url, false) else {
                 continue;
             };
-            let Ok(state) = self.metadata.source_state(scope, &key).await else {
-                continue;
-            };
-            let object_epoch = state.epoch;
-            match state.access {
-                PageAccess::Denied => continue,
-                PageAccess::Gone => {
-                    let recovery = JobPlan {
-                        kind: "content".into(),
-                        target: key.clone(),
-                        reason: "origin_recovery".into(),
-                        input: json!({"url":url}),
-                        object_epoch,
+            // Selection already runs after delivery. Do not lose required
+            // work to the foreground enqueue path's 40 ms best-effort limit.
+            // Re-read state after a transient failure, including a lost commit
+            // acknowledgement, so a completed body is never fetched again.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                let queued = timeout_at(deadline, async {
+                    let state = self.metadata.source_state(scope, &key).await?;
+                    let object_epoch = state.epoch;
+                    match state.access {
+                        PageAccess::Denied => return Ok(()),
+                        PageAccess::Gone => {
+                            let recovery = JobPlan {
+                                kind: "content".into(),
+                                target: key.clone(),
+                                reason: "origin_recovery".into(),
+                                input: json!({"url":url}),
+                                object_epoch,
+                            };
+                            return self
+                                .metadata
+                                .enqueue(scope, &self.binding, &recovery, request)
+                                .await;
+                        }
+                        _ => (),
+                    }
+                    let page = match self
+                        .metadata
+                        .page(scope, &self.binding, &key, now())
+                        .await?
+                    {
+                        Some(page) => Some(page),
+                        None => {
+                            self.metadata
+                                .pending_page(scope, &self.binding, &key, now())
+                                .await?
+                        }
                     };
-                    self.enqueue(scope, &recovery, request).await;
-                    continue;
+                    let plan = self.handler.on_selected(SelectedPage {
+                        url,
+                        key: &key,
+                        object_epoch,
+                        existing: page.as_ref(),
+                        acquired: acquired.contains(&key),
+                        summary_version: scope.summary_version.as_deref(),
+                    });
+                    if let Some(plan) = plan {
+                        self.metadata
+                            .enqueue(scope, &self.binding, &plan, request)
+                            .await?;
+                    }
+                    Ok::<_, oas_domain::Error>(())
+                })
+                .await;
+                match queued {
+                    Ok(Ok(())) => break,
+                    Ok(Err(error))
+                        if ["SERVICE_UNAVAILABLE", "INTERNAL_ERROR"]
+                            .contains(&error.code.as_str())
+                            && tokio::time::Instant::now() + Duration::from_millis(50)
+                                < deadline =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    result => {
+                        tracing::warn!(scope=%scope.project,target=%key,error=?result,"selected cache work did not queue");
+                        break;
+                    }
                 }
-                _ => (),
-            }
-            let page = match self
-                .metadata
-                .page(scope, &self.binding, &key, now())
-                .await
-                .ok()
-                .flatten()
-            {
-                Some(page) => Some(page),
-                None => self
-                    .metadata
-                    .pending_page(scope, &self.binding, &key, now())
-                    .await
-                    .ok()
-                    .flatten(),
-            };
-            let plan = self.handler.on_selected(SelectedPage {
-                url,
-                key: &key,
-                object_epoch,
-                existing: page.as_ref(),
-                acquired: acquired.contains(&key),
-                summary_version: scope.summary_version.as_deref(),
-            });
-            if let Some(plan) = plan {
-                self.enqueue(scope, &plan, request).await;
             }
         }
     }

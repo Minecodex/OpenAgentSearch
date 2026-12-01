@@ -1,4 +1,4 @@
-use crate::{Error, Result, truncate};
+use crate::{Error, Result};
 use pulldown_cmark::{Event, Options, Parser};
 use scraper::{ElementRef, Html, Selector};
 use serde_json::{Value, json};
@@ -123,27 +123,37 @@ impl Article {
         let full_text = self.text();
         let mut md = String::new();
         let mut text = String::new();
+        let (mut md_chars, mut text_chars) = (0, 0);
         for b in &self.blocks {
             let separator = if md.is_empty() { "" } else { "\n\n" };
-            if md.chars().count() + separator.len() + b.markdown.chars().count() <= limit
-                && text.chars().count() + separator.len() + b.text.chars().count() <= limit
-            {
+            let next_md = md_chars + separator.len() + b.markdown.chars().count();
+            let next_text = text_chars + separator.len() + b.text.chars().count();
+            if next_md <= limit && next_text <= limit {
                 md.push_str(separator);
                 md.push_str(&b.markdown);
                 text.push_str(separator);
                 text.push_str(&b.text);
+                md_chars = next_md;
+                text_chars = next_text;
             } else {
-                let remaining = limit
-                    .saturating_sub(md.chars().count().max(text.chars().count()) + separator.len());
+                let mut remaining =
+                    limit.saturating_sub(md_chars.max(text_chars) + separator.len());
                 if remaining > 0 {
-                    let mut tail = truncate(&b.text, remaining);
-                    while escaped(&tail).chars().count() > remaining {
-                        tail.pop();
-                    }
                     md.push_str(separator);
-                    md.push_str(&escaped(&tail));
                     text.push_str(separator);
-                    text.push_str(&tail);
+                    for c in b.text.chars() {
+                        let escape = markdown_escape(c);
+                        let cost = 1 + usize::from(escape);
+                        if cost > remaining {
+                            break;
+                        }
+                        if escape {
+                            md.push('\\');
+                        }
+                        md.push(c);
+                        text.push(c);
+                        remaining -= cost;
+                    }
                 }
                 break;
             }
@@ -170,10 +180,13 @@ fn plain(md: &str) -> String {
     }
     out.trim().to_owned()
 }
+fn markdown_escape(c: char) -> bool {
+    "\\`*_[]<>#".contains(c)
+}
 fn escaped(t: &str) -> String {
     let mut out = String::new();
     for c in t.chars() {
-        if "\\`*_[]<>#".contains(c) {
+        if markdown_escape(c) {
             out.push('\\')
         }
         out.push(c);
@@ -349,5 +362,33 @@ mod tests {
         .unwrap();
         assert!(a.text().contains("let a=1;"));
         assert!(a.markdown_text().contains("|1|2|"));
+    }
+    #[test]
+    fn large_punctuation_block_keeps_exact_unicode_and_escaped_prefix_after_code() {
+        let raw = "字*".repeat(50000);
+        let article = Article {
+            title: String::new(),
+            blocks: vec![
+                Block {
+                    markdown: "`hi`".into(),
+                    text: "hi".into(),
+                },
+                Block {
+                    markdown: escaped(&raw),
+                    text: raw,
+                },
+            ],
+        };
+        // Six characters of Markdown before the tail, then 10000 complete
+        // groups and one scalar. The next '*' needs two Markdown characters.
+        let data = article.data("https://example.org", None, 30008);
+        assert_eq!(
+            data["markdown"],
+            format!("`hi`\n\n{}字", "字\\*".repeat(10000))
+        );
+        assert_eq!(data["text"], format!("hi\n\n{}字", "字*".repeat(10000)));
+        assert_eq!(data["lengths"]["markdown"]["retained"], 30007);
+        assert_eq!(data["lengths"]["text"]["retained"], 20005);
+        assert_eq!(data["truncated"], true);
     }
 }

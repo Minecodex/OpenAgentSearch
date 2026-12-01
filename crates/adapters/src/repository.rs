@@ -165,6 +165,20 @@ impl Repository {
             {
                 return Err(Error::invalid("retention_days"));
             }
+        } else if name == "site-settings" {
+            allowed_fields(&body, &["expected_version", "model_endpoint_id"])?;
+            let model = body
+                .get("model_endpoint_id")
+                .ok_or_else(|| Error::invalid("model_endpoint_id"))?;
+            if !model.is_null() {
+                let key = model
+                    .as_str()
+                    .and_then(|v| Uuid::parse_str(v).ok())
+                    .ok_or_else(|| Error::invalid("model_endpoint_id"))?;
+                sqlx::query_scalar::<_,Uuid>("SELECT id FROM resources WHERE id=$1 AND kind='endpoints' AND body->>'kind'='model' AND NOT archived FOR SHARE")
+                    .bind(key).fetch_optional(&mut *tx).await.map_err(db)?.ok_or_else(||Error::invalid("model_endpoint_id"))?;
+                body["model_endpoint_id"] = json!(key);
+            }
         } else {
             sqlx::query("SELECT pg_advisory_xact_lock(77183001)")
                 .execute(&mut *tx)
@@ -649,7 +663,10 @@ impl Repository {
         }
         let rows=sqlx::query_scalar::<_,Value>("SELECT r.body FROM resource_links l JOIN resources r ON r.id=l.owner_id WHERE l.target_id=$1 AND NOT r.archived").bind(uuid).fetch_all(&mut *tx).await.map_err(db)?;
         let routes = self.setting("language-routes").await?;
+        let public_model = sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM settings WHERE name='site-settings' AND body->>'model_endpoint_id'=$1)")
+            .bind(uuid.to_string()).fetch_one(&mut *tx).await.map_err(db)?;
         if !rows.is_empty()
+            || public_model
             || routes["entries"]
                 .as_array()
                 .into_iter()
@@ -727,6 +744,40 @@ impl Repository {
         .map_err(db)?
         .ok_or_else(missing)?;
         let project: Project = serde_json::from_value(body).map_err(|_| Error::internal())?;
+        self.snapshot_for_policy(connection, project, oas_domain::SiteExecution::Business)
+            .await
+    }
+    pub async fn site_admin_snapshot(&self, owner: Option<Uuid>) -> Result<Snapshot> {
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        let execution = oas_domain::SiteExecution::Administration { project_id: owner };
+        let mut snapshot = if let Some(project) = owner {
+            self.load_snapshot(&mut tx, project).await?
+        } else {
+            let settings = sqlx::query_scalar::<_, Value>(
+                "SELECT body FROM settings WHERE name='site-settings'",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+            // The engine reuses execution limits from Project. The public authority is
+            // carried separately, and this transient policy has no project identity.
+            let policy=serde_json::from_value(json!({"name":"Public site administration","model_endpoint_id":settings["model_endpoint_id"],"search_pools":[],"reader_pools":[],"rewrite_count":0})).map_err(|_|Error::internal())?;
+            self.snapshot_for_policy(&mut tx, policy, execution).await?
+        };
+        snapshot.site_execution = execution;
+        tx.commit().await.map_err(db)?;
+        Ok(snapshot)
+    }
+    async fn snapshot_for_policy(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        project: Project,
+        site_execution: oas_domain::SiteExecution,
+    ) -> Result<Snapshot> {
         let mut ids = project
             .search_pools
             .iter()
@@ -737,6 +788,7 @@ impl Repository {
         if let Some(model) = &project.model_endpoint_id {
             ids.insert(Uuid::parse_str(model).map_err(|_| Error::internal())?);
         }
+        ids.insert(Uuid::parse_str(BROWSER_READER).unwrap());
         let mut pools = Vec::new();
         if let Some(pool) = &project.browser_proxy_pool_id {
             let pool = sqlx::query_scalar::<_, Value>(
@@ -759,7 +811,7 @@ impl Repository {
             "SELECT id,kind,body,secret FROM resources WHERE (id=ANY($1) OR ($2 AND kind='proxies' AND body->>'enabled'='true')) AND NOT archived",
         )
         .bind(ids.into_iter().collect::<Vec<_>>())
-        .bind(project.browser_proxy_pool_id.is_none())
+        .bind(project.browser_proxy_pool_id.is_none() && !matches!(site_execution,oas_domain::SiteExecution::Administration{project_id:None}))
         .fetch_all(&mut *connection)
         .await
         .map_err(db)?;
@@ -815,6 +867,7 @@ impl Repository {
                 .map(|row| (row.get("egress_id"), row.get("body")))
                 .collect();
         Ok(Snapshot {
+            site_execution,
             project,
             endpoints,
             proxies,

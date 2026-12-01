@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 mod doctor;
+mod geodata;
 mod initial;
 
 #[derive(Parser)]
@@ -36,6 +37,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    Geodata {
+        #[command(subcommand)]
+        action: geodata::Action,
+    },
     Install(initial::InitialAdmin),
     Upgrade,
     Status,
@@ -92,6 +97,7 @@ fn main() -> Result<()> {
         }
         Action::Status => status(&cli)?,
         Action::Doctor => doctor::run(&cli)?,
+        Action::Geodata { ref action } => geodata::execute(&cli, action)?,
     }
     Ok(())
 }

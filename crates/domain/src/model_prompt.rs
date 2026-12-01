@@ -115,6 +115,9 @@ fn sources(output: &mut String, values: &Value) {
 }
 
 pub fn messages(task: &str, input: &Value) -> Result<Value> {
+    if task.starts_with("site_") {
+        return crate::site_prompt::messages(task, input);
+    }
     let whole = task == "synthesis" && input["mode"] == "whole_sources";
     let batch = task == "segments" && input["passages"].is_array();
     let (title, rules, format) = match task {

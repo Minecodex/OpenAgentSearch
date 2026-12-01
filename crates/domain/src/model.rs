@@ -6,7 +6,9 @@ pub const SEGMENT_VERSION: &str = "3";
 pub const CORRECTION: &str = "请只返回指定的 JSON，补齐每个必填项，逐字保留本次允许的引用标识。";
 pub fn fits_with_correction(endpoint: &Endpoint, task: &str, input: &Value) -> Result<bool> {
     let mut value = input.clone();
-    value["_correction"] = json!(CORRECTION);
+    if value.get("_correction").is_none() {
+        value["_correction"] = json!(CORRECTION);
+    }
     fits(endpoint, task, &value)
 }
 
@@ -202,6 +204,18 @@ mod tests {
         assert!(fits(&e, "synthesis", &input).unwrap());
         e.options["context_window_tokens"] = json!(tokens + 99);
         assert!(!fits(&e, "synthesis", &input).unwrap());
+    }
+    #[test]
+    fn preflight_budgets_the_actual_detailed_correction() {
+        let mut e = endpoint();
+        let input = json!({"parameters":{"city":"Beijing"},"observation":{"results":[]},
+            "_correction":{"message":"Use the current result references. ".repeat(150)}});
+        let (_, tokens) = request(&e, "site_step", &input).unwrap();
+        e.options["max_input_tokens"] = json!(tokens - 1);
+        assert!(!fits_with_correction(&e, "site_step", &input).unwrap());
+        e.options["max_input_tokens"] = json!(tokens);
+        assert!(fits_with_correction(&e, "site_step", &input).unwrap());
+        assert!(checked(&e, "site_step", &input).is_ok());
     }
     #[test]
     fn a07_complete_prompt_token_boundary_and_literal_special_tokens() {

@@ -15,6 +15,10 @@ mod process;
 mod proof;
 mod registry;
 mod search;
+#[cfg(unix)]
+mod site_profile;
+#[cfg(unix)]
+mod site_worker;
 mod timing;
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -47,6 +51,8 @@ use tokio::{
 
 #[derive(Clone)]
 struct App {
+    #[cfg(unix)]
+    site_jobs: Arc<site_worker::Jobs>,
     jobs: Arc<Mutex<HashMap<String, Arc<Mutex<Job>>>>>,
     slots: Arc<Semaphore>,
     pages: Arc<pool::Pages>,
@@ -105,6 +111,8 @@ async fn serve() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(oas_domain::worker::DEFAULT_BROWSER_SLOTS);
     let app = App {
+        #[cfg(unix)]
+        site_jobs: Arc::new(site_worker::Jobs::default()),
         jobs: Arc::new(Mutex::new(HashMap::new())),
         slots: Arc::new(Semaphore::new(slots)),
         pages: Arc::new(pool::Pages::new(slots)),
@@ -140,6 +148,7 @@ async fn serve() -> Result<()> {
         .route("/internal/jobs", post(jobs))
         .route("/internal/probe", post(probe::handle))
         .route("/internal/search-pages", post(pool::configure))
+        .merge(site_routes())
         .with_state(app);
     let addr = std::env::var("OAS_WORKER_BIND").unwrap_or_else(|_| "0.0.0.0:8090".into());
     axum::serve(tokio::net::TcpListener::bind(addr).await?, router)
@@ -158,13 +167,35 @@ async fn serve() -> Result<()> {
             for id in ids {
                 let _ = close(&shutdown, &id).await;
             }
+            #[cfg(unix)]
+            {
+                let ids = shutdown
+                    .site_jobs
+                    .jobs
+                    .lock()
+                    .await
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for id in ids {
+                    site_worker::close_id(&shutdown, &id).await;
+                }
+            }
         })
         .await?;
     Ok(())
 }
+#[cfg(unix)]
+fn site_routes() -> Router<App> {
+    site_worker::router()
+}
+#[cfg(not(unix))]
+fn site_routes() -> Router<App> {
+    Router::new()
+}
 async fn ready(State(app): State<App>) -> Json<Value> {
     Json(
-        json!({"status":"ready","pod_uid":app.uid,"boot_id":app.boot,"free_slots":app.slots.available_permits(),"warm_slots":app.pages.warm_count(),"refreshes":app.pages.refresh_count()}),
+        json!({"status":"ready","pod_uid":app.uid,"boot_id":app.boot,"free_slots":app.slots.available_permits(),"warm_slots":app.pages.warm_count(),"site_warm_slots":app.pages.site_warm_count(),"refreshes":app.pages.refresh_count()}),
     )
 }
 fn authorized(headers: &HeaderMap, key: &str) -> bool {
@@ -491,6 +522,8 @@ async fn lookup(app: &App, id: &str) -> Option<Arc<Mutex<Job>>> {
     jobs.get(id).cloned()
 }
 async fn close(app: &App, id: &str) -> Result<()> {
+    #[cfg(unix)]
+    site_worker::close_id(app, id).await;
     app.registry.mark_closed(id).await;
     let removed = { app.jobs.lock().await.remove(id) };
     if let Some(job) = removed {

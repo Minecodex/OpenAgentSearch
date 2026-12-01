@@ -14,8 +14,8 @@ function allowedNetworkURL(value) {
   }
   return true;
 }
-function startCapture(tab,archive=false) {
-  const state={archive,resources:{},headers:new Map(),requests:new Set(),mainRequest:null,pending:new Set(),bytes:0,buffered:0,count:0,missing:0,status:null,url:null};
+function startCapture(tab,archive=false,site=false) {
+  const state={archive,site,resources:{},headers:new Map(),requests:new Set(),mainRequest:null,pending:new Set(),bytes:0,buffered:0,count:0,missing:0,status:null,url:null};
   pageCaptures.set(tab,state);return state;
 }
 browser.webRequest.onHeadersReceived.addListener(details=>{
@@ -35,30 +35,37 @@ browser.webRequest.onErrorOccurred.addListener(details=>{
   if(state && details.type==='main_frame' && details.requestId===state.mainRequest)state.error=true;
 },{urls:['<all_urls>']});
 browser.webRequest.onBeforeRequest.addListener(details=>{
-  const state=pageCaptures.get(details.tabId);
+  let state=pageCaptures.get(details.tabId);
+  // Late filters finish into the detached previous document, never into its successor.
+  if(state?.site && details.type==='main_frame' && details.requestId!==state.mainRequest)
+    state=startCapture(details.tabId,true,true);
   if(state){
     if(state.requests.size<1024)state.requests.add(details.requestId);
     if(details.type==='main_frame'){state.mainRequest=details.requestId;state.error=false;state.status=null;state.url=null;}
   }
   if(!allowedNetworkURL(details.url)){if(state){if(details.type==='main_frame')state.policy=true;else state.missing++;}return {cancel:true};}
-  if(!state?.archive || !['image','stylesheet','font'].includes(details.type))return;
+  if(!state?.archive || state.site && details.frameId!==0 || !['image','stylesheet','font'].includes(details.type))return;
   if(state.count++>=128){state.missing++;return;}
   let filter;
   try{filter=browser.webRequest.filterResponseData(details.requestId);}catch{state.missing++;return;}
   const key=details.requestId;state.pending.add(key);
+  const budget=(state.site?2:8)*1024*1024;
   let chunks=[],size=0,captured=0,overflow=false;
   const finish=()=>{if(state.pending.delete(key)){state.buffered-=captured;captured=0;chunks=[];}};
   filter.ondata=event=>{
-    const bytes=new Uint8Array(event.data).slice();size+=bytes.byteLength;
-    filter.write(event.data);
-    if(!overflow && (size>2*1024*1024 || state.bytes+(state.buffered+bytes.byteLength)*4/3>8*1024*1024)){
+    const length=event.data.byteLength;size+=length;
+    if(!overflow && (size>2*1024*1024 || state.bytes+(state.buffered+length)*4/3>budget)){
       overflow=true;state.buffered-=captured;captured=0;chunks=[];
-    }else if(!overflow){chunks.push(bytes);captured+=bytes.byteLength;state.buffered+=bytes.byteLength;}
+    }else if(!overflow){chunks.push(new Uint8Array(event.data).slice());captured+=length;state.buffered+=length;}
+    filter.write(event.data);
   };
   filter.onstop=()=>{
     try{
       const meta=state.headers.get(key),mime=meta?.mime || (details.type==='stylesheet'?'text/css':details.type==='font'?'font/woff2':'image/png');
-      if(overflow || state.bytes+size*4/3>8*1024*1024 || (meta?.status>=400)){state.missing++;return;}
+      if(overflow || state.bytes+size*4/3>budget || (meta?.status>=400) ||
+        state.site && (!meta || !/^(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)|font\/[\w-]+|application\/(?:font-woff|vnd\.ms-fontobject)|text\/css)$/i.test(meta.mime))){
+        state.missing++;return;
+      }
       const bytes=new Uint8Array(size);let offset=0;
       for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
       let binary='';for(let index=0;index<bytes.length;index+=16384)binary+=String.fromCharCode(...bytes.subarray(index,index+16384));

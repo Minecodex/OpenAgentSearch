@@ -20,10 +20,16 @@ const baiduSearch = (() => {
   const unitSelector = '.c-container,[tpl][srcid]';
   const uiSelector = 'script,style,noscript,template,button,[role="button"],textarea,nav,[role="navigation"],' +
     '[role="toolbar"],[role="status"],.c-tools,.c-icon,[data-module="source"],.cosd-markdown-intent,' +
-    '.cosd-citation,[class*="fold-switch"],[class*="interact-container_"],[class*="footer-container_"],' +
+    '.cosd-citation,.cosd-citation-tooltip,[class*="fold-switch"],[class*="interact-container_"],[class*="footer-container_"],' +
     '[class*="footer-contact_"],[class*="footer-text-two_"],[class*="footer-right_"],.cosd-video-scroll-card,' +
     '[class*="calc-oprate_"],[class*="calc-show-btn_"],[tpl="recommend_list"],[tpl="right_toplist1"]';
-  let observed = [], observers = [], dirty = true, cached = null, cacheKey = '', refs = null;
+  let observed = [], observers = [], dirty = true, cached = null, cacheKey = '', refs = null, floatingUncertain = false;
+  function invalidateReferences() {
+    // A late global tooltip has no owner identifier. Once an unfinished old
+    // click crosses answer generations, a new click cannot disambiguate it.
+    if (refs?.pending || refs?.unresolved) floatingUncertain = true;
+    refs = null;
+  }
 
   function outbound(href) {
     if (!href || href === 'null') return null;
@@ -97,27 +103,28 @@ const baiduSearch = (() => {
     }
     return values;
   }
-  const tooltipSignature = tooltip => JSON.stringify(tooltipSources(tooltip));
   function collectReferences() {
     if (!refs) return;
     const pending = refs.pending;
     if (!refs.root.isConnected || (pending && (!pending.trigger.isConnected || !refs.root.contains(pending.trigger)))) {
-      refs = null; dirty = true; return;
+      invalidateReferences(); dirty = true; return;
+    }
+    if (pending && Date.now() - pending.started >= 300) {
+      refs.pending = null; refs.unresolved = true; dirty = true; return;
     }
     for (const tooltip of pending ? document.querySelectorAll('.cosd-citation-tooltip') : []) {
-      if (pending.before.get(tooltip) === tooltipSignature(tooltip)) continue;
+      if (pending.before.has(tooltip) || refs.panels.has(tooltip)) continue;
       const sources = tooltipSources(tooltip);
       if (!sources.length) continue;
       refs.panels.add(tooltip);
+      for (const source of sources) if (refs.sources.length < 10 && !refs.sources.some(prior => prior.url === source.url))
+        refs.sources.push(source);
       refs.pending = null;
+      dirty = true;
       break;
     }
-    const sources = [];
-    for (const panel of refs.panels) if (panel.isConnected) for (const source of tooltipSources(panel)) {
-      if (sources.length < 10 && !sources.some(prior => prior.url === source.url)) sources.push(source);
-    }
-    if (JSON.stringify(sources) !== JSON.stringify(refs.sources)) { refs.sources = sources; dirty = true; }
-    if (pending && Date.now() - pending.started >= 300) { refs.pending = null; dirty = true; }
+    // Freeze accepted URLs; reusing a floating node later must not rewrite
+    // references that were already associated with this answer generation.
   }
   function answerBody(root) {
     return root.getAttribute('tpl') === 'wenda_generate' ? root.querySelector('.cosd-markdown-content') :
@@ -136,11 +143,13 @@ const baiduSearch = (() => {
     const busy = searchMaterial.pending(root, excluded);
     const bodySignature = JSON.stringify([content, !!done]);
     if (!refs || refs.root !== root || refs.signature !== bodySignature) {
-      refs = {root, signature:bodySignature, sources:[], panels:new Set(), attempted:new Set(), pending:null};
+      invalidateReferences();
+      refs = {root, signature:bodySignature, sources:[], panels:new Set(), attempted:new Set(), pending:null,
+        unresolved:false, blocked:floatingUncertain};
     }
     const sources = [], seen = new Set();
     for (const anchor of root.querySelectorAll('.cosd-citation a[href],a.cosd-citation-title[href]')) {
-      if (inside(anchor, excluded)) continue;
+      if (inside(anchor, excluded) || anchor.closest('.cosd-citation-tooltip')) continue;
       const url = outbound(anchor.href);
       if (!url || seen.has(url)) continue;
       seen.add(url); sources.push({url, title:clipped(normalize(anchor.textContent || anchor.title), 200)});
@@ -150,8 +159,8 @@ const baiduSearch = (() => {
       seen.add(source.url); sources.push(source);
     }
     const eligible = known && !!content && !truncated && !!done && !busy;
-    const needsSources = eligible && sources.length < 10 && (!!refs.pending ||
-      Array.from(root.querySelectorAll('span.cosd-citation')).some(node => visible(node) && !refs.attempted.has(node)));
+    const needsSources = eligible && !refs.blocked && sources.length < 10 && (!!refs.pending ||
+      Array.from(root.querySelectorAll('span.cosd-citation')).some(node => visible(node) && !node.closest('.cosd-citation-tooltip') && !refs.attempted.has(node)));
     const ready = eligible && sources.length > 0;
     return {answerState:ready ? 'ready' : 'pending', answerSignature:JSON.stringify([content, sources, !!done]),
       answerProgress:searchMaterial.meaningful(content), answerNeedsSources:needsSources,
@@ -160,19 +169,18 @@ const baiduSearch = (() => {
   function references(signature) {
     if (!refs || signature !== cached?.ai.answerSignature || !refs.root.isConnected) return false;
     collectReferences();
-    if (!refs || refs.pending || refs.sources.length >= 10 || refs.attempted.size >= 10) return false;
-    const trigger = Array.from(refs.root.querySelectorAll('span.cosd-citation')).find(node => visible(node) && !refs.attempted.has(node));
+    if (!refs || refs.blocked || refs.pending || refs.sources.length >= 10 || refs.attempted.size >= 10) return false;
+    const trigger = Array.from(refs.root.querySelectorAll('span.cosd-citation')).find(node => visible(node) && !node.closest('.cosd-citation-tooltip') && !refs.attempted.has(node));
     if (!trigger) return false;
     refs.attempted.add(trigger);
-    refs.pending = {trigger, started:Date.now(), before:new Map(Array.from(document.querySelectorAll('.cosd-citation-tooltip'))
-      .map(node => [node, tooltipSignature(node)]))};
+    refs.pending = {trigger, started:Date.now(), before:new Set(document.querySelectorAll('.cosd-citation-tooltip'))};
     trigger.click(); dirty = true;
     return true;
   }
   function snapshot(limit, allowAnswer) {
     const left = document.querySelector('#content_left'), right = document.querySelector('#content_right');
     if (observed[0] !== left || observed[1] !== right) {
-      observers.forEach(observer => observer.disconnect()); observed = [left, right]; dirty = true; cached = null; refs = null;
+      observers.forEach(observer => observer.disconnect()); observed = [left, right]; dirty = true; cached = null; invalidateReferences();
       observers = observed.filter(Boolean).map(root => {
         const observer = new MutationObserver(() => {dirty = true;});
         observer.observe(root, {subtree:true, childList:true, characterData:true, attributes:true,

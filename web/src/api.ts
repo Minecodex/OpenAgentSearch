@@ -61,7 +61,7 @@ export async function api<T = any>(
 export async function collect(kind: string): Promise<Entity[]> {
   return collectPath('/admin/v1/'+kind);
 }
-export async function collectPath(path:string):Promise<Entity[]>{
+export async function collectPath(path:string, observePage?: (items: readonly Entity[]) => void):Promise<Entity[]>{
   const items: Entity[] = [];
   let cursor: string | null = null;
   const seen=new Set<string>();
@@ -69,6 +69,7 @@ export async function collectPath(path:string):Promise<Entity[]>{
     const url=new URL(path,location.origin);url.searchParams.set("limit","100");
     if(cursor)url.searchParams.set("cursor",cursor);
     const result:{items:Entity[];next_cursor:string|null}=await api(url.pathname+url.search);
+    observePage?.(result.items);
     items.push(...result.items);
     cursor = result.next_cursor;
     if(cursor){if(seen.has(cursor))throw new ApiError(502,"PAGINATION_INVALID","Invalid page cursor");seen.add(cursor);}

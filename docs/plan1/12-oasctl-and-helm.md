@@ -1,6 +1,6 @@
 # 12 在已有 Kubernetes 集群上安装与升级
 
-`oasctl` 是 OpenAgentSearch 的运维命令行。运维人员指定已有集群的 kubeconfig 上下文、命名空间和 Helm release。首版提供安装、升级、状态和诊断四个命令。Helm Chart 定义前端、Rust API、PostgreSQL 和 Firefox 执行器的期望状态；`searxng.enabled` 与 `crawl4ai.enabled` 各自默认关闭。
+`oasctl` 是 OpenAgentSearch 的运维命令行。运维人员指定已有集群的 kubeconfig 上下文、命名空间和 Helm release，执行安装、升级、状态、诊断和地名数据维护。Helm Chart 定义前端、Rust API、PostgreSQL 和 Firefox 执行器的期望状态；`searxng.enabled` 与 `crawl4ai.enabled` 各自默认关闭。
 
 | 命令 | 输入、动作和成功条件 |
 | --- | --- |
@@ -86,6 +86,12 @@ crawl4ai:
 ```
 
 该选项默认为关闭。启用时 Crawl4AI Pod 通过本地回环地址解析域名，集群域名与反向查询转至 `clusterServer`，公网查询通过验证证书的 TLS 连接送达 `upstream`。目标 URL 继续经过 Crawl4AI 的地址检查。SearXNG 与 Firefox 各自使用自己的 DNS 配置。
+
+## 地名数据
+
+`geodata.enabled` 默认启用安装初始化 Job。已有活动版本时不重复导入；初次从 GeoNames、中国行政区划和 CLDR 准备数据，完整校验后事务发布。可用 `geodata.extraEnv` 指定 `OAS_GEODATA_VERSION`，或通过 `OAS_GEO_SOURCES` 五项 URL 数组指定经审阅的数据来源。导入失败保留此前的活动版本。
+
+使用 `oasctl geodata update --version <版本>` 更新公开数据，或 `oasctl geodata import --file <JSONL或TSV> --version <版本> --source <来源> --sha256 <摘要>` 导入本地数据。命令通过当前 API Pod 的标准输入导入，不新增公开维护接口。[数据格式和来源](../plan3/02-query-routing.md#country-routing)
 
 ## 服务时区与浏览器容量
 

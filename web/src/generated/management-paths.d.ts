@@ -3,6 +3,775 @@ import type { components } from "./management-components";
 import type { $defs } from "./management-$defs";
 import type { operations } from "./management-operations";
 export interface paths {
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取登录辅助进度 */
+        get: operations["getSiteLoginAssist"];
+        put?: never;
+        /** 执行一个登录辅助步骤 */
+        post: operations["stepSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接管登录窗口 */
+        post: operations["pauseSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认当前登录任务的凭据接收来源 */
+        post: operations["approveSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/assist/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 输入本次收到的验证码 */
+        post: operations["codeSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取公共站点配置和登录状态。 */
+        get: operations["getPublicSiteCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取分类。 */
+        get: operations["listPublicSiteCategorys"];
+        put?: never;
+        /** 创建分类。 */
+        post: operations["createPublicSiteCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-categories/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取分类。 */
+        get: operations["getPublicSiteCategory"];
+        /** 更新分类并校验版本。 */
+        put: operations["updatePublicSiteCategory"];
+        post?: never;
+        /** 归档分类，被引用时拒绝删除。 */
+        delete: operations["archivePublicSiteCategory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取网页。 */
+        get: operations["listPublicSitePages"];
+        put?: never;
+        /** 创建网页。 */
+        post: operations["createPublicSitePage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-pages/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取网页。 */
+        get: operations["getPublicSitePage"];
+        /** 更新网页并校验版本。 */
+        put: operations["updatePublicSitePage"];
+        post?: never;
+        /** 归档网页，被引用时拒绝删除。 */
+        delete: operations["archivePublicSitePage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取网站账号。 */
+        get: operations["listPublicSiteAccounts"];
+        put?: never;
+        /** 创建网站账号。 */
+        post: operations["createPublicSiteAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-accounts/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取网站账号。 */
+        get: operations["getPublicSiteAccount"];
+        /** 更新网站账号并校验版本。 */
+        put: operations["updatePublicSiteAccount"];
+        post?: never;
+        /** 归档网站账号，被引用时拒绝删除。 */
+        delete: operations["archivePublicSiteAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动网页分析任务。 */
+        post: operations["startPublicSiteAnalysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动网页登录任务。 */
+        post: operations["startPublicSiteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 启动网页试查任务。
+         * @description 失败任务的 error.details 保留逐参数组的 parameters、constraints 和条件核验诊断，可通过同一任务标识查看请求记录。日期核验可使用同一结果区域声明并与可见内容匹配的 date_context，事实与正文保留其来源时间。
+         */
+        post: operations["startPublicSiteTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取本人创建的站点任务。 */
+        get: operations["getPublicSiteTask"];
+        put?: never;
+        post?: never;
+        /**
+         * 取消站点任务并回收浏览器。
+         * @description 登录任务由创建它的有效管理会话取消。撤销网站账号授权后仍可取消；登录取消回执仅返回任务元数据，input 为空对象，result、error、confirmed 为空。
+         */
+        delete: operations["cancelPublicSiteTask"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 原子确认分析草稿及其分类归属。重复确认返回原回执。 */
+        post: operations["confirmPublicSiteAnalysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向当前网页登录会话发送操作或凭据引用。 */
+        post: operations["controlPublicSiteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/frame": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前网页登录画面，画面不归档。 */
+        get: operations["getPublicSiteLoginFrame"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/observe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前登录页的无秘密控件引用。 */
+        get: operations["observePublicSiteLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 核验账号及受保护资源后保存加密 profile。 */
+        post: operations["finishPublicSiteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/method": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 保存当前网页版本已验证的查询方法。 */
+        post: operations["acceptPublicSiteTrialMethod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取登录辅助进度 */
+        get: operations["getPublicSiteLoginAssist"];
+        put?: never;
+        /** 执行一个登录辅助步骤 */
+        post: operations["stepPublicSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/assist/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接管登录窗口 */
+        post: operations["pausePublicSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/assist/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认当前登录任务的凭据接收来源 */
+        post: operations["approvePublicSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-tasks/{task}/assist/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 输入本次收到的验证码 */
+        post: operations["codePublicSiteLoginAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取公共站点管理模型。 */
+        get: operations["getPublicSiteSettings"];
+        /**
+         * 按版本配置或清除站点分析模型。
+         * @description 模型列表中的设定、切换和取消共用此接口。未配置时，当前版本测试通过的首个可用生成模型自动选用；已有选择不会被后续测试覆盖。
+         */
+        put: operations["updatePublicSiteSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取项目站点配置和登录状态。 */
+        get: operations["getSiteCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取分类。 */
+        get: operations["listSiteCategorys"];
+        put?: never;
+        /** 创建分类。 */
+        post: operations["createSiteCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-categories/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取分类。 */
+        get: operations["getSiteCategory"];
+        /** 更新分类并校验版本。 */
+        put: operations["updateSiteCategory"];
+        post?: never;
+        /** 归档分类，被引用时拒绝删除。 */
+        delete: operations["archiveSiteCategory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取网页。 */
+        get: operations["listSitePages"];
+        put?: never;
+        /** 创建网页。 */
+        post: operations["createSitePage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-pages/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取网页。 */
+        get: operations["getSitePage"];
+        /** 更新网页并校验版本。 */
+        put: operations["updateSitePage"];
+        post?: never;
+        /** 归档网页，被引用时拒绝删除。 */
+        delete: operations["archiveSitePage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页读取网站账号。 */
+        get: operations["listSiteAccounts"];
+        put?: never;
+        /** 创建网站账号。 */
+        post: operations["createSiteAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-accounts/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取网站账号。 */
+        get: operations["getSiteAccount"];
+        /** 更新网站账号并校验版本。 */
+        put: operations["updateSiteAccount"];
+        post?: never;
+        /** 归档网站账号，被引用时拒绝删除。 */
+        delete: operations["archiveSiteAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动网页分析任务。 */
+        post: operations["startSiteAnalysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启动网页登录任务。 */
+        post: operations["startSiteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 启动网页试查任务。
+         * @description 失败任务的 error.details 保留逐参数组的 parameters、constraints 和条件核验诊断，可通过同一任务标识查看请求记录。日期核验可使用同一结果区域声明并与可见内容匹配的 date_context，事实与正文保留其来源时间。
+         */
+        post: operations["startSiteTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取本人创建的站点任务。 */
+        get: operations["getSiteTask"];
+        put?: never;
+        post?: never;
+        /**
+         * 取消站点任务并回收浏览器。
+         * @description 登录任务由创建它的有效管理会话取消。撤销网站账号授权后仍可取消；登录取消回执仅返回任务元数据，input 为空对象，result、error、confirmed 为空。
+         */
+        delete: operations["cancelSiteTask"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 原子确认分析草稿及其分类归属。重复确认返回原回执。 */
+        post: operations["confirmSiteAnalysis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向当前网页登录会话发送操作或凭据引用。 */
+        post: operations["controlSiteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/frame": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前网页登录画面，画面不归档。 */
+        get: operations["getSiteLoginFrame"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/observe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取当前登录页的无秘密控件引用。 */
+        get: operations["observeSiteLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 核验账号及受保护资源后保存加密 profile。 */
+        post: operations["finishSiteLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-tasks/{task}/method": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 保存当前网页版本已验证的查询方法。 */
+        post: operations["acceptSiteTrialMethod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/diagnostics": {
         parameters: {
             query?: never;
@@ -151,7 +920,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 测试已保存的接入点 */
+        /**
+         * 测试已保存的接入点
+         * @description 保存当前版本测试回执；站点分析模型未配置时，首个通过测试的可用生成模型自动选用。已有选择不被覆盖，过期版本、已归档或被较新回执取代的测试不触发绑定。
+         */
         post: operations["testEndpoint"];
         delete?: never;
         options?: never;

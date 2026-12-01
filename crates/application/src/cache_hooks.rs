@@ -122,6 +122,13 @@ impl Run<'_> {
         mut input: Value,
         command: &Command,
     ) -> Result<CallOutput> {
+        if kind == "reader"
+            && stage == "extract"
+            && let Some(url) = input["url"].as_str()
+            && let Some(page) = self.site_content(url).await?
+        {
+            return Ok(page);
+        }
         if !self.cache_safe_text(
             input["query"]
                 .as_str()

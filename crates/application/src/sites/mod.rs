@@ -1,0 +1,626 @@
+mod agent;
+#[cfg(test)]
+mod analysis_tests;
+mod login_model;
+mod routing;
+use crate::{
+    SiteInvocation,
+    engine::{Engine, Execution, ExecutionContext, Run},
+};
+use futures::{StreamExt, stream};
+use oas_domain::{Error, Result, Snapshot, id, sites, success};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+struct BrowserGuard {
+    transport: Arc<dyn crate::Transport>,
+    scheduler: oas_runtime::Scheduler,
+    snapshot: Snapshot,
+    handle: Option<Value>,
+}
+impl BrowserGuard {
+    fn new(run: &Run<'_>, handle: Value) -> Self {
+        Self {
+            transport: run.engine.transport.clone(),
+            scheduler: run.engine.scheduler.clone(),
+            snapshot: run.snapshot.clone(),
+            handle: Some(handle),
+        }
+    }
+    fn cleanup(&mut self, save: Option<bool>) {
+        if let Some(handle) = self.handle.take() {
+            let transport = self.transport.clone();
+            let scheduler = self.scheduler.clone();
+            let snapshot = self.snapshot.clone();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    let mut input = json!({"handle":handle,"input":{"save":save.unwrap_or(false)}});
+                    let cancel = CancellationToken::new();
+                    let outcome = transport
+                        .site(SiteInvocation {
+                            action: if save.is_some() { "close" } else { "cancel" },
+                            input: &input,
+                            snapshot: &snapshot,
+                            scheduler: &scheduler,
+                            request: "cleanup",
+                            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+                            cancel: &cancel,
+                        })
+                        .await;
+                    if outcome.is_err() && save.is_some() {
+                        input["input"] = json!({});
+                        let _ = transport
+                            .site(SiteInvocation {
+                                action: "cancel",
+                                input: &input,
+                                snapshot: &snapshot,
+                                scheduler: &scheduler,
+                                request: "cleanup",
+                                deadline: tokio::time::Instant::now() + Duration::from_secs(3),
+                                cancel: &cancel,
+                            })
+                            .await;
+                    }
+                });
+            }
+        }
+    }
+}
+impl Drop for BrowserGuard {
+    fn drop(&mut self) {
+        self.cleanup(None);
+    }
+}
+impl Run<'_> {
+    pub(crate) async fn site_validate_access(&self, require_caller: bool) -> Result<()> {
+        let access = self.site_access.lock().unwrap().clone();
+        if access.is_empty() && !require_caller {
+            return Ok(());
+        }
+        self.site_io("authorize", &json!({"access":access})).await?;
+        Ok(())
+    }
+    fn site_register_access(&self, handle: &Value) {
+        let access = json!({"caller_project_id":handle["project_id"],"page_id":handle["page_id"],"page_project_id":handle["page_project_id"],"account_project_id":handle["account_project_id"],"page_version":handle["page_version"],"account_id":handle["account_id"],"credential_version":handle["credential_version"],"url":handle["url"]});
+        let mut entries = self.site_access.lock().unwrap();
+        if !entries.contains(&access) {
+            entries.push(access);
+        }
+        self.journal.lock().unwrap().evidence["site_access"] = json!(*entries);
+    }
+    async fn site_io(&self, action: &str, input: &Value) -> Result<Value> {
+        self.bounded(self.engine.transport.site(SiteInvocation {
+            action,
+            input,
+            snapshot: self.snapshot,
+            scheduler: &self.engine.scheduler,
+            request: self.request,
+            deadline: self.deadline,
+            cancel: &self.cancel,
+        }))
+        .await
+    }
+    async fn site_command(&self, handle: &Value, action: &str, input: Value) -> Result<Value> {
+        self.site_io(action, &json!({"handle":handle,"input":input}))
+            .await
+    }
+    async fn site_json(
+        &self,
+        stage: &str,
+        mut input: Value,
+        valid: impl Fn(&Value) -> bool,
+    ) -> Result<Value> {
+        for attempt in 0..2 {
+            while !self
+                .request_fits(self.model_endpoint()?, stage, &input)
+                .await?
+            {
+                if !reduce_observation(&mut input) {
+                    return Err(sites::failed("MODEL_CONTEXT_EXCEEDED"));
+                }
+            }
+            let rejected = match self.model(stage, &input).await {
+                Ok(output)
+                    if valid(&output.value)
+                        && (stage != "site_plan"
+                            || routing::preserves_groups(
+                                &output.value,
+                                &input["_correction"]["retain_groups"],
+                            )) =>
+                {
+                    let mut value = output.value;
+                    if let Some(object) = value.as_object_mut() {
+                        for key in ["_usage", "_model_input", "_model_output"] {
+                            object.remove(key);
+                        }
+                    }
+                    return Ok(value);
+                }
+                Ok(output) => output.value,
+                Err(e) if e.code == "MODEL_FORMAT_INVALID" && attempt == 0 => Value::Null,
+                Err(e) => return Err(e),
+            };
+            if attempt == 0 {
+                input["_correction"] = correction(stage, &input, &rejected);
+            }
+        }
+        Err(sites::failed("SITE_MODEL_INVALID"))
+    }
+    async fn site_check_identity(&self, handle: &Value) -> Result<()> {
+        let identity = &handle["identity"];
+        if handle["account_id"].is_string() && identity["selector"].is_string() {
+            let result = self
+                .site_command(handle, "identity", identity.clone())
+                .await;
+            if let Err(error) = &result
+                && !sites::authentication_failure(&error.code)
+            {
+                return Err(error.clone());
+            }
+            let matches = result
+                .as_ref()
+                .ok()
+                .and_then(|v| v["url"].as_str())
+                .and_then(|s| url::Url::parse(s).ok())
+                .zip(handle["url"].as_str().and_then(|s| url::Url::parse(s).ok()))
+                .is_some_and(|(actual, expected)| actual.origin() == expected.origin());
+            if !matches {
+                let _ = self
+                    .site_command(handle, "close", json!({"save":false,"expired":true}))
+                    .await;
+                return Err(sites::authentication());
+            }
+        }
+        Ok(())
+    }
+    async fn site_management(&mut self, kind: &str, input: &Value) -> Result<Value> {
+        match kind {
+            "analysis" => {
+                let opened=self.site_io("open",&json!({"url":input["url"],"account_id":input["account_id"],"manual":false})).await?;
+                let handle = opened["handle"].clone();
+                let _guard = BrowserGuard::new(self, handle.clone());
+                self.site_register_access(&handle);
+                self.site_check_identity(&handle).await?;
+                let observation = opened["observation"].clone();
+                if observation["auth_wall"] == true {
+                    return Err(sites::authentication());
+                }
+                let controls = observation["controls"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let result = self
+                    .site_json(
+                        "site_analyze",
+                        json!({"url":input["url"],"page":observation}),
+                        |v| analysis_schema(v, input, &controls),
+                    )
+                    .await?;
+                if result["auth_needed"] == true {
+                    return Err(sites::authentication());
+                }
+                let mut page = json!({"name":result["title"],"url":input["url"],"country":result["country"].as_str().unwrap_or(""),
+                    "fields":[],"protected":result["auth_needed"]==true||input["account_id"].is_string(),"enabled":true,"account_id":input["account_id"],"allowed_origins":[]});
+                let mut evidence = Vec::new();
+                for mut field in result["fields"].as_array().cloned().unwrap_or_default() {
+                    evidence.push(json!({"field":field["key"],"ref":field["ref"],"observed":controls.iter().find(|c|c["ref"]==field["ref"])}));
+                    field.as_object_mut().unwrap().remove("ref");
+                    page["fields"].as_array_mut().unwrap().push(field);
+                }
+                sites::validate("pages", &page)?;
+                self.site_command(
+                    &handle,
+                    "close",
+                    json!({"save":handle["account_id"].is_string()}),
+                )
+                .await?;
+                Ok(
+                    json!({"page":page,"category":result["category"],"evidence":evidence,"result_fields":result["result_fields"],"verification":"trial_required"}),
+                )
+            }
+            "login_open" => {
+                let opened=self.site_io("open",&json!({"page_id":input["page_id"],"url":input["url"],"account_id":input["account_id"],"manual":true})).await?;
+                self.site_register_access(&opened["handle"]);
+                Ok(opened)
+            }
+            "login_finish" => {
+                let handle = &input["handle"];
+                self.site_register_access(handle);
+                self.site_command(
+                    handle,
+                    "act",
+                    json!({"action":{"action":"navigate","url":handle["url"]}}),
+                )
+                .await?;
+                let observation = self
+                    .site_command(handle, "observe", json!({"auth":true}))
+                    .await?;
+                if observation["auth_wall"] == true
+                    || observation["source_status"]
+                        .as_u64()
+                        .is_some_and(|s| s >= 400)
+                {
+                    return Err(sites::authentication());
+                }
+                let target = url::Url::parse(handle["url"].as_str().unwrap_or(""))
+                    .map_err(|_| sites::authentication())?;
+                let actual = url::Url::parse(observation["url"].as_str().unwrap_or(""))
+                    .map_err(|_| sites::authentication())?;
+                if actual.origin() != target.origin()
+                    || !(actual.path() == target.path()
+                        || actual
+                            .path()
+                            .starts_with(&format!("{}/", target.path().trim_end_matches('/'))))
+                {
+                    return Err(sites::authentication());
+                }
+                let mut identity=self.site_command(handle,"identity",json!({"ref":input["ref"],"selector":input["selector"],"expected":input["expected_identity"]})).await?;
+                let mut identity_url = url::Url::parse(identity["url"].as_str().unwrap_or(""))
+                    .map_err(|_| sites::authentication())?;
+                if identity_url != actual {
+                    return Err(sites::authentication());
+                }
+                identity_url.set_query(None);
+                identity_url.set_fragment(None);
+                identity["url"] = json!(identity_url.as_str());
+                let article = self.site_command(handle, "article", json!({})).await?;
+                if article["body"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                    return Err(sites::authentication());
+                }
+                self.site_command(handle, "close", json!({"save":true,"identity":identity}))
+                    .await?;
+                Ok(
+                    json!({"authenticated":true,"identity":identity,"verified_at":chrono::Utc::now()}),
+                )
+            }
+            "trial" => {
+                let catalog = self.site_io("catalog", &json!({})).await?;
+                let page = catalog["pages"]
+                    .as_array()
+                    .and_then(|pages| pages.iter().find(|p| p["id"] == input["page_id"]))
+                    .cloned()
+                    .ok_or_else(|| Error::invalid("page_id"))?;
+                let planned = if input["parameters"].is_object() {
+                    let parameters = json!(sites::parameters(&page, &input["parameters"])?);
+                    let constraints = input
+                        .get("constraints")
+                        .cloned()
+                        .unwrap_or_else(|| parameters.clone());
+                    let mut source = page.clone();
+                    source["query_mode"] = json!("query");
+                    vec![(source, parameters, constraints)]
+                } else {
+                    self.site_plan(
+                        std::slice::from_ref(&page),
+                        input["query"].as_str().unwrap_or(""),
+                        &json!({}),
+                    )
+                    .await?
+                };
+                if planned.is_empty() {
+                    return Err(sites::failed("SITE_QUERY_UNSUPPORTED"));
+                }
+                let query = input["query"].as_str().unwrap_or("");
+                let jobs =
+                    planned
+                        .into_iter()
+                        .enumerate()
+                        .map(|(order, (page, params, constraints))| {
+                            let child = self.fork();
+                            async move {
+                                let outcome = child
+                                    .site_run_page(&page, &params, &constraints, query, true)
+                                    .await;
+                                (order, page, params, constraints, outcome)
+                            }
+                        });
+                let mut finished = stream::iter(jobs)
+                    .buffer_unordered(4)
+                    .collect::<Vec<_>>()
+                    .await;
+                finished.sort_by_key(|(order, _, _, _, _)| *order);
+                let mut results = Vec::new();
+                let mut last = None;
+                for (_, page, params, constraints, outcome) in finished {
+                    match outcome {
+                        Ok(result) => results.push(result),
+                        Err(error) => {
+                            let failure = error.envelope(self.request, self.lang)["error"].clone();
+                            results.push(json!({"page_id":page["id"],"parameters":params,"constraints":constraints,"verified":false,"error":failure}));
+                            last = Some(error);
+                        }
+                    }
+                }
+                self.site_note(json!({"trial_queries":results}));
+                let Some(mut result) = results.iter().find(|r| r["verified"] == true).cloned()
+                else {
+                    let mut error = last.unwrap_or_else(|| sites::failed("SITE_QUERY_UNSUPPORTED"));
+                    error.details = Box::new(json!({"queries":results,"cause":error.details}));
+                    return Err(error);
+                };
+                result["partial"] = json!(last.is_some());
+                result["verified"] = json!(last.is_none());
+                result["queries"] = json!(results);
+                Ok(result)
+            }
+            _ => Err(Error::invalid("kind")),
+        }
+    }
+}
+fn reduce_observation(input: &mut Value) -> bool {
+    let view = if input["observation"].is_object() {
+        "observation"
+    } else {
+        "page"
+    };
+    let mut preview = input[view].clone();
+    sites::compact_observation(&mut preview);
+    let key = ["controls", "results"]
+        .into_iter()
+        .filter(|key| {
+            input[view][*key]
+                .as_array()
+                .is_some_and(|rows| rows.len() > 8)
+        })
+        .max_by_key(|key| preview[*key].to_string().len());
+    let Some(key) = key else {
+        return false;
+    };
+    let rows = input[view][key].as_array_mut().unwrap();
+    rows.truncate(rows.len().div_ceil(2));
+    input[view]["truncated"] = json!(true);
+    true
+}
+fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
+    if stage == "site_step" {
+        if input["mode"] == "query"
+            && input["submission_id"].is_null()
+            && rejected["action"]["action"] == "finish"
+        {
+            let controls = input["observation"]["controls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| {
+                    c["disabled"] != true
+                        && (matches!(
+                            c["tag"].as_str(),
+                            Some("input" | "select" | "textarea" | "button")
+                        ) || c["navigation_href"].is_string()
+                            || c["candidate_for"].is_string()
+                            || c["label"] == "Search")
+                })
+                .take(12)
+                .map(|c| json!({"ref":c["ref"],"label":c["label"],"tag":c["tag"],"name":c["name"]}))
+                .collect::<Vec<_>>();
+            return json!({"message":"本轮是 query 模式，尚未提交。当前唯一问题是提前 finish；只返回下一项真实表单动作或打开可见结果链接。优先向匹配输入框 fill 计划值，必要时选候选，再点击查询或在搜索框 submit。即使已看见合适的结果，也必须获取本轮回执。确实无操作可做时返回 error，不得重复 finish。","parameters":input["parameters"],"current_controls":controls});
+        }
+        let results = input["observation"]["results"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let current = |reference: &Value| {
+            reference.is_string() && results.iter().any(|r| r["ref"] == *reference)
+        };
+        let invalid_facts = rejected["facts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|fact| !current(&fact["ref"]))
+            .map(|fact| json!({"field":fact["field"],"ref":fact["ref"]}))
+            .take(64)
+            .collect::<Vec<_>>();
+        let invalid_content = rejected["content_refs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|reference| !current(reference))
+            .take(64)
+            .cloned()
+            .collect::<Vec<_>>();
+        let examples = results.iter().take(8).map(|r| json!({"ref":r["ref"],"text":oas_domain::truncate(r["text"].as_str().unwrap_or(""),100)})).collect::<Vec<_>>();
+        let pending = input["observation"]["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["candidate_for"].is_string())
+            .map(|c| json!({"ref":c["ref"],"label":c["label"],"candidate_for":c["candidate_for"]}))
+            .take(8)
+            .collect::<Vec<_>>();
+        json!({"message":"纠正上次 JSON。mode=query 且尚无 submission_id 时必须先提交查询或访问已展示的结果链接，不能直接 finish。存在 pending_candidates 时先点击准确候选，或对原输入框 submit 回车确认，不能跳过候选填写下一项或直接点查询。finish.facts 按 required_facts 原样覆盖条件，每项都必须有当前 results 的 ref。content_refs 和 empty_ref 也只能引用当前结果，不能引用 controls 或旧文档。不要臆造 ref 或答案；缺内容先展开或滚动。点击 purpose 只能是 choose/submit/expand/next；read 可省略 ref。","required_facts":input["constraints"],"invalid_fact_refs":invalid_facts,"invalid_content_refs":invalid_content,"current_result_examples":examples,"pending_candidates":pending})
+    } else if stage == "site_understand" {
+        let required = [
+            "question",
+            "location",
+            "location_kind",
+            "country",
+            "country_explicit",
+            "constraints",
+        ];
+        let missing=rejected["targets"].as_array().into_iter().flatten().enumerate().map(|(index,target)|{
+            json!({"index":index,"missing":required.iter().filter(|key|target.get(**key).is_none()).collect::<Vec<_>>()})
+        }).collect::<Vec<_>>();
+        json!({"message":"targets 每项必须包含全部 required_target_fields。question 是针对该目标保留原条件的查询字符串，不能省略或用 requested_outputs 替代。仅一个目标且不需要改写时可复制 original_query。只返回完整 schema。","required_target_fields":required,"missing_target_fields":missing,"original_query":input["query"]})
+    } else if stage == "site_plan" {
+        let pages = input["pages"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let error = routing::validate_plan(pages, rejected).err();
+        json!({"message":"按每个网页自己的字段重新提交完整 pages。纠正错误组的参数名称、必填项、类型或选项。保留 retain_groups 中每组的网页、参数、约束和输出项。某网页没有合法组且用户未提供必填值时，可标为 applicable=false、queries=[] 并给出非空 reason 说明。","invalid":error.map(|e|e.details),"retain_groups":routing::valid_groups(pages,rejected)})
+    } else if stage == "site_analyze" {
+        let invalid = rejected["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|field| {
+                !["text", "date", "number", "enum"].contains(&field["type"].as_str().unwrap_or(""))
+            })
+            .map(|field| json!({"key":field["key"],"type":field["type"]}))
+            .take(64)
+            .collect::<Vec<_>>();
+        let controls = input["page"]["controls"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let invalid_refs = rejected["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|field| {
+                let observed = controls.iter().find(|c| c["ref"] == field["ref"]);
+                if observed.is_some_and(analysis_input_control) {
+                    return None;
+                }
+                Some(json!({"key":field["key"],"ref":field["ref"],"observed_tag":observed.map(|c|&c["tag"]),
+                    "reason":if observed.is_some() {"unsupported_control_tag"} else {"unknown_control_ref"}}))
+            })
+            .take(64)
+            .collect::<Vec<_>>();
+        json!({"message":"纠正上次分析 JSON。字段类型仅允许 text/date/number/enum，checkbox/radio/boolean 都不是字段类型；原生输入中的此类选择用 enum 和可见语义 choices 表达。字段 ref 只允许当前观察中 tag 为 input/select/textarea 的业务输入控件。div、button、a 等自定义选择器不能作为字段 ref，也不能改用不对应的输入框冒充。已有默认值的未支持可选控件可省略，用户明确指定的人数、舱位等条件仍由后续查询规划和结果核验保留；若必需参数只有未支持控件则返回 error，不得省略后声称可查询。已有默认值的原生筛选项设为可选。分类必须包含 name、description。只返回规定 schema。","allowed_field_types":["text","date","number","enum"],"allowed_field_tags":["input","select","textarea"],"invalid_field_types":invalid,"invalid_field_refs":invalid_refs})
+    } else {
+        json!(
+            "上次输出不符合本阶段的 JSON schema，请检查字段类型、ID、国家代码、查询条件和必填项。只返回本阶段规定的 JSON。"
+        )
+    }
+}
+impl Engine {
+    pub async fn site_task(
+        &self,
+        kind: &str,
+        input: Value,
+        snapshot: Snapshot,
+        context: ExecutionContext,
+    ) -> Execution {
+        let mut run = Run::new(self, &snapshot, &context);
+        run.cache_blocked
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        run.query_context = json!({"region":input["region"],"current_time":input["current_time"],"local_time":chrono::Local::now().to_rfc3339()});
+        let outcome = tokio::time::timeout_at(context.deadline, async {
+            let value = run.site_management(kind, &input).await;
+            run.site_validate_access(true).await?;
+            value
+        })
+        .await;
+        let response = match outcome {
+            Ok(Ok(mut value)) => {
+                value["_access"] = json!(*run.site_access.lock().unwrap());
+                success(&context.request_id, value)
+            }
+            Ok(Err(error)) => error.envelope(&context.request_id, &context.ui_language),
+            Err(_) => {
+                context.cancel.cancel();
+                Error::timeout().envelope(&context.request_id, &context.ui_language)
+            }
+        };
+        run.finish(response).await
+    }
+}
+fn key(value: &Value) -> String {
+    value
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn facts_cover(value: &Value, _parameters: &Value, constraints: &Value) -> bool {
+    let facts = value["facts"].as_array().cloned().unwrap_or_default();
+    constraints
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.iter())
+        .all(|(field, expected)| {
+            if expected.is_number() {
+                return facts.iter().any(|fact| {
+                    fact["field"] == *field
+                        && fact["value"].is_number()
+                        && if let (Some(a), Some(b)) = (expected.as_i64(), fact["value"].as_i64()) {
+                            a == b
+                        } else if let (Some(a), Some(b)) =
+                            (expected.as_u64(), fact["value"].as_u64())
+                        {
+                            a == b
+                        } else {
+                            expected.as_f64() == fact["value"].as_f64()
+                        }
+                });
+            }
+            let expected = if expected.is_string() {
+                key(expected)
+            } else {
+                expected.to_string()
+            };
+            facts.iter().any(|fact| {
+                fact["field"] == *field
+                    && (if fact["value"].is_string() {
+                        key(&fact["value"])
+                    } else {
+                        fact["value"].to_string()
+                    }) == expected
+            })
+        })
+}
+fn analysis_input_control(control: &Value) -> bool {
+    ["input", "select", "textarea"].contains(&control["tag"].as_str().unwrap_or(""))
+}
+fn analysis_schema(value: &Value, input: &Value, controls: &[Value]) -> bool {
+    if !value["auth_needed"].is_boolean()
+        || !value["result_fields"].as_array().is_some_and(|r| {
+            r.len() <= 64
+                && r.iter().all(|v| {
+                    v.as_str()
+                        .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 250)
+                })
+        })
+    {
+        return false;
+    }
+    let Some(fields) = value["fields"].as_array() else {
+        return false;
+    };
+    let mut normalized = Vec::new();
+    for field in fields {
+        if !controls
+            .iter()
+            .any(|c| c["ref"] == field["ref"] && analysis_input_control(c))
+        {
+            return false;
+        }
+        let mut field = field.clone();
+        let Some(map) = field.as_object_mut() else {
+            return false;
+        };
+        map.remove("ref");
+        normalized.push(field);
+    }
+    sites::validate("pages",&json!({"name":value["title"],"url":input["url"],"country":value["country"].as_str().unwrap_or(""),"fields":normalized,
+        "protected":input["account_id"].is_string(),"account_id":input["account_id"]})).is_ok()
+        && sites::validate("categories",&value["category"]).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn context_reduction_does_not_discard_answers_before_large_control_lists() {
+        let controls = (0..160)
+            .map(|i| json!({"ref":i.to_string(),"label":"menu item ".repeat(30)}))
+            .collect::<Vec<_>>();
+        let results = (0..32)
+            .map(|i| json!({"ref":format!("result:{i}"),"text":"address ".repeat(12)}))
+            .collect::<Vec<_>>();
+        let mut input = json!({"observation":{"controls":controls,"results":results}});
+        assert!(reduce_observation(&mut input));
+        assert_eq!(
+            input["observation"]["results"].as_array().unwrap().len(),
+            32
+        );
+        assert_eq!(
+            input["observation"]["controls"].as_array().unwrap().len(),
+            80
+        );
+    }
+}

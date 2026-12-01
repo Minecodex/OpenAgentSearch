@@ -532,6 +532,8 @@ pub async fn execute(
                 "" => 200,
                 "INTERNAL_ERROR" => 500,
                 "CANCELLED" => 499,
+                "UNAUTHORIZED" => 401,
+                "SITE_ACCESS_REVOKED" => 403,
                 "INVALID_ARGUMENT"
                 | "CONTENT_LIMIT_TOO_SMALL"
                 | "LIMIT_EXCEEDED"

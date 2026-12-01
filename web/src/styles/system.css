@@ -636,3 +636,8 @@
   color: var(--bad);
   max-width: 9em;
 }
+
+.oas-toggle .switch__content {
+  min-height: 36px;
+  column-gap: 8px;
+}

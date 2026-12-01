@@ -16,6 +16,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 pub fn router() -> Router<App> {
     Router::new()
+        .merge(crate::site_api::router())
         .merge(crate::cache_api::router())
         .route("/diagnostics", get(crate::health::admin))
         .route("/settings/retention", get(get_retention).put(put_retention))
@@ -94,7 +95,7 @@ async fn views(app: &App, kind: &str) -> Result<Vec<Value>> {
     }
     Ok(rows)
 }
-fn page(mut rows: Vec<Value>, q: &HashMap<String, String>) -> Result<Value> {
+pub(crate) fn page(mut rows: Vec<Value>, q: &HashMap<String, String>) -> Result<Value> {
     if let Some(text) = q.get("q").filter(|s| !s.is_empty()) {
         let needle = text.to_lowercase();
         rows.retain(|r| r.to_string().to_lowercase().contains(&needle));

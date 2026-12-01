@@ -129,7 +129,16 @@ impl Run<'_> {
             value["final_url"].as_str(),
             self.snapshot.project.body_limit,
         );
-        self.material(&call, &hit.url, &value, Some(&article), Some(source));
+        self.material(
+            &call,
+            &hit.url,
+            &value,
+            Some(&article),
+            Some(crate::calls::MaterialOrigin::Source {
+                id: source,
+                data: &data,
+            }),
+        );
         if !self.snapshot.project.summary_snippets_only {
             self.cache_selected(std::slice::from_ref(&hit.url)).await;
         }
