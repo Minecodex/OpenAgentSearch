@@ -129,7 +129,7 @@ impl Transport for DocumentSource {
         if self.delayed_delivery {
             if call.action == "open" && call.input["page_id"] == "private-page" {
                 tokio::time::sleep_until(call.deadline).await;
-                return Err(oas_domain::sites::failed("SITE_BROWSER_UNAVAILABLE"));
+                return Err(Error::timeout());
             }
             if call.action == "authorize"
                 && call.input["access"]
@@ -582,6 +582,46 @@ async fn same_url_from_distinct_accounts_keeps_both_business_list_items() {
                     && s["diagnostics"]["call_id"] == material["call_id"])
         );
     }
+}
+
+#[tokio::test]
+async fn worker_deadlines_keep_local_scope_and_caller_cancellation_remains_terminal() {
+    let engine = Engine {
+        transport: Arc::new(DocumentSource::default()),
+        scheduler: Scheduler::default(),
+        cache: None,
+        background: false,
+    };
+    let snap = snapshot();
+    let context = ExecutionContext {
+        request_id: "deadline-scope".into(),
+        ui_language: "en".into(),
+        cancel: CancellationToken::new(),
+        deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+    };
+    let run = Run::new(&engine, &snap, &context);
+    assert_eq!(
+        run.bounded(async { Err::<(), _>(Error::timeout()) })
+            .await
+            .unwrap_err()
+            .code,
+        "DEADLINE_EXCEEDED"
+    );
+    let mut child = run.fork();
+    child.deadline -= Duration::from_secs(1);
+    assert_eq!(
+        child
+            .bounded(async { Err::<(), _>(Error::timeout()) })
+            .await
+            .unwrap_err()
+            .code,
+        "STAGE_BUDGET_EXCEEDED"
+    );
+    child.cancel.cancel();
+    assert_eq!(
+        child.bounded(async { Ok(()) }).await.unwrap_err().code,
+        "CANCELLED"
+    );
 }
 
 #[tokio::test]
