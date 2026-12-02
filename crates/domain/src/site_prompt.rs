@@ -143,6 +143,7 @@ pub fn messages(task: &str, input: &Value) -> Result<Value> {
             "提交时按函数 Schema 提供 parameter_refs，value 必须是当前输入控件 ref，不能填入参数值；导航到已观察的结果链接时可省略。实际表单值由执行器记录。",
             "若 form_changed_since_submit=true 且尚无响应，应检查候选选择并重新提交。连续两次 read 都无响应、页面不变时，检查字段或返回 error，不空等。",
             "当前、最新或指定日期的事实须保留该结果自身的数据日期和时间；date_context 会由执行器并入正文，其他模块日期、网站时钟和调用方时间不能替代。无 date_context 时保留页面可见的 Updated、观测日期等完整标签行，禁止补造。",
+            "date_context.date 是结果记录日期，source_date/source_time 若存在则是单独的发布时间，可早于预报日期；不要把发布时间移到预报日期，也不必再引用上一日夜间记录。",
             "verification_feedback 表示一次拒绝，按原因纠正。反馈 candidates 是当前可核验节点，检查后使用其 ref，不把日期与席别都指向只有车次的行。",
             "表格同时引用表头与符合约束的具体行，保留列名。城市优先用主标题的精确地名，不能用更具体的机场或车站替代。",
             "结果 URL 变化但尚无本轮响应时，可 navigate 已观察的结果链接取得新回执，再取新 ref；不使用旧预取直接 finish。"

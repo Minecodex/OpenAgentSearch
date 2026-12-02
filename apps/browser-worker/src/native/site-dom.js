@@ -437,6 +437,26 @@ const oasSiteRowSelector='tr,[role=row]';
 const oasSiteTableSelector='table,[role=table],[role=grid]';
 const oasSiteCellSelector='td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]';
 const oasSiteCells=row=>[...row.children].filter(cell=>cell.matches(oasSiteCellSelector));
+function oasSiteNextForecastDate(record,scope,context){
+  // A night forecast followed by the next day's daylight forecast is one
+  // bounded period pair. Its publication timestamp still belongs to the night.
+  if(!record||!scope.contains(record)||/observed?/i.test(context.source_field))return undefined;
+  const group=record.parentElement,previous=record.previousElementSibling;
+  if(!group||group.children.length>4||!previous||oasSiteRecord(previous)!==previous)return undefined;
+  const period=node=>[...oasSiteText(node).matchAll(/(?:^|\s)(\d{1,2})日(白天|夜间|夜晚)(?=\s|$)/g)];
+  const before=period(previous),after=period(record);
+  if(before.length!==1||after.length!==1||before[0][2]==='白天'||after[0][2]!=='白天'||
+    Number(before[0][1])!==Number(context.date.slice(8)))return undefined;
+  const next=new Date(context.date+'T00:00:00Z');next.setUTCDate(next.getUTCDate()+1);
+  const date=next.toISOString().slice(0,10);
+  if(Number(after[0][1])!==next.getUTCDate())return undefined;
+  const texts=[oasSiteText(previous),oasSiteText(record)];
+  // Explicit dates and year/month captions are not replaced by an inferred day.
+  for(const child of scope.children)if(child!==group&&!child.contains(group)&&child.matches('h1,h2,h3,caption,time'))texts.push(oasSiteText(child));
+  if(texts.some(text=>/\d{4}[-/年]\d{1,2}[-/月]\d{1,2}|\d{1,2}月\d{1,2}日/.test(text)||
+    [...text.matchAll(/\b((?:19|20)\d{2})年?\s*(?:(\d{1,2})月)?/g)].some(m=>m[1]!==date.slice(0,4)||m[2]&&Number(m[2])!==next.getUTCMonth()+1)))return undefined;
+  return {date,source_date:context.date,source_time:context.time,source_field:context.source_field};
+}
 function oasSiteDateContext(node){
   if(!oasSiteDisplayed(node)||node.closest('form,[role=form]'))return undefined;
   for(let scope=node.parentElement;scope&&!scope.matches('body,html');scope=scope.parentElement){
@@ -467,7 +487,8 @@ function oasSiteDateContext(node){
       if(days.length)return days.every(day=>Number(day[1])===Number(value.date.slice(8)));
       return value.time&&text.includes(value.time)&&/更新|发布|观测|\b(updated?|issued?|published|observed|report)\b/i.test(text);
     }));
-    return context?{...context,scope_ref:oasSiteRef(scope)}:undefined;
+    const derived=context||dates.map(value=>oasSiteNextForecastDate(record,scope,value)).find(Boolean);
+    return derived?{...derived,scope_ref:oasSiteRef(scope)}:undefined;
   }
   return undefined;
 }
@@ -681,7 +702,10 @@ function oasSiteEvidenceRows(args) {
     if(!oasSiteVisible(node)||!oasSiteEmptyText(oasSiteText(node)))throw Error('SITE_RESULT_UNVERIFIED');
     if(!content.some(selected=>selected===node||selected.contains(node)))content.push(node);
   }
-  const dates=[...new Set(proved.filter(fact=>fact.date_context).map(fact=>[fact.date_context.date,fact.date_context.time].filter(Boolean).join(' ')))];
+  const dates=[...new Set(proved.filter(fact=>fact.date_context).map(fact=>{
+    const context=fact.date_context,date=[context.date,context.time].filter(Boolean).join(' ');
+    return context.source_date?date+'\nSource timestamp: '+[context.source_date,context.source_time].filter(Boolean).join(' '):date;
+  }))];
   return {document_id:oasDocument,revision:oasSiteRevision,url:location.href,title:document.title,
     facts:proved,mismatches,empty:!!args.empty,body:[...dates,...content.map(n=>oasSiteText(n).trim())].join('\n\n').slice(0,100000),media_type:'text/plain'};
 }

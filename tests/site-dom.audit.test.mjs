@@ -265,6 +265,24 @@ test('structured dates stay with their result area and ignore authentication and
   const view=await page.evaluate(()=>oasSiteObserve({}));
   for(const text of ['40°C','41°C','42°C'])assert.ok(view.results.filter(r=>r.text.includes(text)).every(r=>!r.date_context));
 });
+
+test('adjacent night and daylight records cross calendar boundaries without moving the publication time',async t=>{
+  for(const [source,date] of [['2026-12-02','2026-12-03'],['2026-11-30','2026-12-01'],['2026-12-31','2027-01-01']]){
+    const page=await fixture(t,`<main><div id="area"><input type="hidden" name="forecast_update_time" value="${source} 18:00">
+      <ul><li id="night">${Number(source.slice(8))}日夜间 17°C</li><li id="day"><h1>${Number(date.slice(8))}日白天</h1><p>晴 29°C</p></li></ul></div>
+      <aside><p id="other">${Number(date.slice(8))}日白天 10°C</p></aside></main>`);
+    const context=()=>page.evaluate(()=>oasSiteDateContext(document.querySelector('#day')));
+    const value=await context();assert.equal(value.date,date);assert.equal(value.source_date,source);assert.equal(value.source_time,'18:00');assert.equal(value.time,undefined);
+    assert.equal(await evidence(page,[['date',date,'day']],['day']),true);
+    assert.equal(await evidence(page,[['date',date,'day']],['night']),false);
+    assert.equal(await evidence(page,[['date',date,'day']],['other']),false);
+    await page.locator('#day p').evaluate(n=>n.textContent='2025年11月1日 晴 29°C');
+    assert.equal(await context(),undefined,'a conflicting explicit date is not inferred from a partial child heading');
+    await page.locator('#day p').evaluate(n=>n.textContent='晴 29°C');
+    await page.locator('input').evaluate(n=>n.name='observed_at');
+    assert.equal(await context(),undefined,'an observed timestamp does not prove a future forecast');
+  }
+});
 test('ASCII route separators retain exact origin, destination, date and selected row',async t=>{
   const page=await fixture(t,`<main><p id="summary">上海虹桥 --&gt; 杭州东（12月1日 周二）共计344个车次</p>
     <table><thead><tr><th>出发站</th><th>到达站</th><th id="seat">二等座</th></tr></thead><tbody>

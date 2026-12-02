@@ -19,6 +19,22 @@ pub fn focus(view: &mut Value, constraints: &Value, expanded: bool) {
         view["observation_window"] = json!("full");
         return;
     }
+    if let Some(controls) = view["controls"].as_array_mut() {
+        let before = controls.len();
+        controls.retain(|control| {
+            control["allowed_actions"]
+                .as_array()
+                .is_none_or(|actions| !actions.is_empty())
+                || control["navigation_href"].is_string()
+                || control["validation"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty() && text != "false")
+        });
+        let omitted = before - controls.len();
+        if omitted > 0 {
+            view["omitted_control_count"] = json!(omitted);
+        }
+    }
     let dates = constraints
         .as_object()
         .into_iter()
@@ -220,5 +236,24 @@ mod tests {
             raw["results"][0]["text"].as_str().unwrap().chars().count(),
             2000
         );
+    }
+
+    #[test]
+    fn focused_actions_omit_inert_navigation_but_keep_candidates_validation_and_expansion() {
+        let raw = json!({"controls":[
+            {"ref":"field","allowed_actions":["fill","submit"]},
+            {"ref":"choice","allowed_actions":["click:choose"],"candidate_for":"field"},
+            {"ref":"link","allowed_actions":[],"navigation_href":"https://example.org/result"},
+            {"ref":"invalid","allowed_actions":[],"validation":"Choose a station"},
+            {"ref":"inert","allowed_actions":[],"validation":"false"},
+            {"ref":"book","allowed_actions":[],"label":"Book now"}],"results":[]});
+        let mut view = raw.clone();
+        focus(&mut view, &json!({}), false);
+        assert_eq!(view["controls"].as_array().unwrap().len(), 4);
+        assert_eq!(view["omitted_control_count"], 2);
+        let mut expanded = raw.clone();
+        focus(&mut expanded, &json!({}), true);
+        assert_eq!(expanded["controls"], raw["controls"]);
+        assert_eq!(raw["controls"].as_array().unwrap().len(), 6);
     }
 }

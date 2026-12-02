@@ -48,6 +48,7 @@ fn browser_bindings_use_current_input_refs_and_exact_planned_scalars() {
         {"ref":"doc:2","tag":"input","type":"date","allowed_actions":["fill"],"locator":{"path":"input:nth-of-type(2)","tag":"input"}},
         {"ref":"doc:button","tag":"button","type":"submit","allowed_actions":["click:submit"]},
         {"ref":"doc:command","tag":"input","type":"submit","locator":{"path":"input[type=submit]","tag":"input"}},
+        {"ref":"doc:inert","tag":"input","type":"text","allowed_actions":[],"locator":{"path":"input#inert","tag":"input"}},
         {"ref":"doc:missing","tag":"input","type":"text"}]}});
     let req = request("site_step", input);
     let valid = json!({"action":{"action":"fill","ref":"doc:1","value":"gdp"},"parameter_refs":[{"key":"search_term","value":"doc:1"}]});
@@ -57,7 +58,14 @@ fn browser_bindings_use_current_input_refs_and_exact_planned_scalars() {
         invalid["action"][field] = value;
         assert!(decode(&req, &reply("site_step", invalid), "site_step").is_err());
     }
-    for reference in ["gdp", "old:1", "doc:button", "doc:command", "doc:missing"] {
+    for reference in [
+        "gdp",
+        "old:1",
+        "doc:button",
+        "doc:command",
+        "doc:missing",
+        "doc:inert",
+    ] {
         let mut invalid = valid.clone();
         invalid["parameter_refs"][0]["value"] = json!(reference);
         assert!(decode(&req, &reply("site_step", invalid), "site_step").is_err());

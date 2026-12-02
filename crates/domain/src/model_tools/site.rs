@@ -15,6 +15,11 @@ fn action(input: &Value) -> Value {
         .into_iter()
         .flatten()
         .filter(|c| crate::site_view::is_parameter_control(c))
+        .filter(|c| {
+            c["allowed_actions"]
+                .as_array()
+                .is_none_or(|actions| !actions.is_empty())
+        })
         .filter(|c| crate::site_flow::locator(&input["observation"], &c["ref"]).is_ok())
         .collect::<Vec<_>>();
     let refs = controls
