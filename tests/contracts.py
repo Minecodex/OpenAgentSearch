@@ -2,8 +2,9 @@
 import json
 import os
 import time
+import http.client
 from datetime import datetime,timedelta,timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -73,9 +74,25 @@ def run():
     with authenticated_response(login) as response:
         cookie = response.headers['Set-Cookie'].split(';')[0]
         check('Session', json.load(response)['data'], 'session')
+    target = urlsplit(BASE)
+    transport = http.client.HTTPSConnection if target.scheme == 'https' else http.client.HTTPConnection
+    connection = transport(target.hostname, target.port, timeout=15)
     def get(path):
-        with urlopen(Request(BASE + '/admin/v1/' + path, headers={'Cookie': cookie}), timeout=15) as response:
-            return json.load(response)['data']
+        # Contract enumeration can visit hundreds of objects. Reuse one HTTP
+        # connection instead of exhausting Windows ephemeral sockets.
+        for attempt in range(2):
+            try:
+                connection.request('GET', target.path.rstrip('/') + '/admin/v1/' + path,
+                                   headers={'Cookie': cookie})
+                response = connection.getresponse()
+                body = response.read()
+                if response.status != 200:
+                    raise AssertionError(f'{path}: HTTP {response.status}')
+                return json.loads(body)['data']
+            except (http.client.HTTPException, OSError):
+                connection.close()
+                if attempt:
+                    raise
     count = 1
     since=os.environ.get('OAS_TEST_SINCE',(datetime.now(timezone.utc)-timedelta(minutes=30)).isoformat())
     for endpoint, schema in [('projects', 'ProjectView'), ('endpoints', 'EndpointView'), ('proxies', 'ProxyView'), ('proxy-pools', 'PoolView'), ('requests', 'RequestRecord'), ('endpoint-calls', 'Call')]:
@@ -114,6 +131,7 @@ def run():
         for span in detail['spans']:
             check('SpanDetail', get('requests/' + rid + '/spans/' + span['span_id']), 'span')
         count += 3 + len(detail['spans'])
+    connection.close()
     if ERRORS:
         raise AssertionError('\n'.join(dict.fromkeys(ERRORS)))
     print(f'OpenAPI and {count} live objects valid')
