@@ -68,6 +68,8 @@ async fn profile_commit_rechecks_rotated_business_key_and_ended_creator_session(
         let cancel = CancellationToken::new();
         let input = json!({"handle":handle,"input":{"save":true,"identity":{"selector":"#member","expected":"member"}}});
         let operation = providers.site(SiteInvocation {
+            background: false,
+            dispatched: None,
             action: "close",
             input: &input,
             snapshot: &snapshot,

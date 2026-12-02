@@ -1,6 +1,8 @@
 mod agent;
 #[cfg(test)]
 mod analysis_tests;
+mod automatic_login;
+mod flows;
 mod login_model;
 mod routing;
 use crate::{
@@ -13,7 +15,16 @@ use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Clone, Copy)]
+struct PageExecution<'a> {
+    wait_close: bool,
+    recipe: Option<&'a Value>,
+    learning_feedback: &'a Value,
+    dispatched: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
 struct BrowserGuard {
+    background: bool,
     transport: Arc<dyn crate::Transport>,
     scheduler: oas_runtime::Scheduler,
     snapshot: Snapshot,
@@ -22,6 +33,7 @@ struct BrowserGuard {
 impl BrowserGuard {
     fn new(run: &Run<'_>, handle: Value) -> Self {
         Self {
+            background: run.engine.background,
             transport: run.engine.transport.clone(),
             scheduler: run.engine.scheduler.clone(),
             snapshot: run.snapshot.clone(),
@@ -33,12 +45,15 @@ impl BrowserGuard {
             let transport = self.transport.clone();
             let scheduler = self.scheduler.clone();
             let snapshot = self.snapshot.clone();
+            let background = self.background;
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(async move {
                     let mut input = json!({"handle":handle,"input":{"save":save.unwrap_or(false)}});
                     let cancel = CancellationToken::new();
                     let outcome = transport
                         .site(SiteInvocation {
+                            background,
+                            dispatched: None,
                             action: if save.is_some() { "close" } else { "cancel" },
                             input: &input,
                             snapshot: &snapshot,
@@ -52,6 +67,8 @@ impl BrowserGuard {
                         input["input"] = json!({});
                         let _ = transport
                             .site(SiteInvocation {
+                                background,
+                                dispatched: None,
                                 action: "cancel",
                                 input: &input,
                                 snapshot: &snapshot,
@@ -82,7 +99,7 @@ impl Run<'_> {
         Ok(())
     }
     fn site_register_access(&self, handle: &Value) {
-        let access = json!({"caller_project_id":handle["project_id"],"page_id":handle["page_id"],"page_project_id":handle["page_project_id"],"account_project_id":handle["account_project_id"],"page_version":handle["page_version"],"account_id":handle["account_id"],"credential_version":handle["credential_version"],"url":handle["url"]});
+        let access = json!({"caller_project_id":handle["project_id"],"administration":handle["administration"],"page_id":handle["page_id"],"page_project_id":handle["page_project_id"],"account_project_id":handle["account_project_id"],"page_version":handle["page_version"],"account_id":handle["account_id"],"credential_version":handle["credential_version"],"url":handle["url"]});
         let mut entries = self.site_access.lock().unwrap();
         if !entries.contains(&access) {
             entries.push(access);
@@ -91,6 +108,8 @@ impl Run<'_> {
     }
     async fn site_io(&self, action: &str, input: &Value) -> Result<Value> {
         self.bounded(self.engine.transport.site(SiteInvocation {
+            background: self.engine.background,
+            dispatched: None,
             action,
             input,
             snapshot: self.snapshot,
@@ -315,19 +334,32 @@ impl Run<'_> {
             }
             "trial" => {
                 let catalog = self.site_io("catalog", &json!({})).await?;
-                let page = catalog["pages"]
+                let mut page = catalog["pages"]
                     .as_array()
                     .and_then(|pages| pages.iter().find(|p| p["id"] == input["page_id"]))
                     .cloned()
                     .ok_or_else(|| Error::invalid("page_id"))?;
+                page["_flow_force"] = json!(input["relearn"] == true);
                 let planned = if input["parameters"].is_object() {
-                    let parameters = json!(sites::parameters(&page, &input["parameters"])?);
+                    let parameters = if input["mode"] == "read" {
+                        if input["parameters"]
+                            .as_object()
+                            .is_none_or(|p| !p.is_empty())
+                        {
+                            return Err(Error::invalid("parameters"));
+                        }
+                        json!({})
+                    } else {
+                        json!(sites::parameters(&page, &input["parameters"])?)
+                    };
                     let constraints = input
                         .get("constraints")
                         .cloned()
                         .unwrap_or_else(|| parameters.clone());
                     let mut source = page.clone();
-                    source["query_mode"] = json!("query");
+                    source["query_mode"] = json!(input["mode"].as_str().unwrap_or("query"));
+                    source["requested_outputs"] =
+                        input.get("requested_outputs").cloned().unwrap_or(json!([]));
                     vec![(source, parameters, constraints)]
                 } else {
                     self.site_plan(
@@ -341,16 +373,25 @@ impl Run<'_> {
                     return Err(sites::failed("SITE_QUERY_UNSUPPORTED"));
                 }
                 let query = input["query"].as_str().unwrap_or("");
+                let group_cancel = self.cancel.child_token();
                 let jobs =
                     planned
                         .into_iter()
                         .enumerate()
                         .map(|(order, (page, params, constraints))| {
-                            let child = self.fork();
+                            let mut child = self.fork();
+                            child.cancel = group_cancel.clone();
+                            let group_cancel = group_cancel.clone();
                             async move {
                                 let outcome = child
                                     .site_run_page(&page, &params, &constraints, query, true)
                                     .await;
+                                if outcome
+                                    .as_ref()
+                                    .is_err_and(|error| error.code == "SITE_LOGIN_REQUIRES_USER")
+                                {
+                                    group_cancel.cancel();
+                                }
                                 (order, page, params, constraints, outcome)
                             }
                         });
@@ -367,11 +408,36 @@ impl Run<'_> {
                         Err(error) => {
                             let failure = error.envelope(self.request, self.lang)["error"].clone();
                             results.push(json!({"page_id":page["id"],"parameters":params,"constraints":constraints,"verified":false,"error":failure}));
-                            last = Some(error);
+                            if last.as_ref().is_none_or(|previous: &Error| {
+                                previous.code != "SITE_LOGIN_REQUIRES_USER"
+                            }) {
+                                last = Some(error);
+                            }
                         }
                     }
                 }
                 self.site_note(json!({"trial_queries":results}));
+                let mut publication = Value::Null;
+                if last.is_none()
+                    && results
+                        .iter()
+                        .all(|r| r["flow_replay"] == true && r["_flow_recipe"].is_object())
+                {
+                    let mut recipes = Vec::new();
+                    for result in &results {
+                        if !recipes.contains(&result["_flow_recipe"]) {
+                            recipes.push(result["_flow_recipe"].clone());
+                        }
+                    }
+                    self.site_validate_access(true).await?;
+                    publication = json!({"recipes":recipes,"sample":input,
+                        "attempts":results.iter().filter_map(|r|r["flow"]["attempts"].as_u64()).max().unwrap_or(1)});
+                }
+                for result in &mut results {
+                    if let Some(object) = result.as_object_mut() {
+                        object.remove("_flow_recipe");
+                    }
+                }
                 let Some(mut result) = results.iter().find(|r| r["verified"] == true).cloned()
                 else {
                     let mut error = last.unwrap_or_else(|| sites::failed("SITE_QUERY_UNSUPPORTED"));
@@ -381,6 +447,7 @@ impl Run<'_> {
                 result["partial"] = json!(last.is_some());
                 result["verified"] = json!(last.is_none());
                 result["queries"] = json!(results);
+                result["_workflow"] = publication;
                 Ok(result)
             }
             _ => Err(Error::invalid("kind")),

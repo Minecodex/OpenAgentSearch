@@ -98,6 +98,22 @@ const oasSiteRef=node=>{
   if(!oasSiteRefs.has(node)){const ref=oasDocument+':'+(++oasSiteNext);oasSiteRefs.set(node,ref);oasSiteNodes.set(ref,node);}
   return oasSiteRefs.get(node);
 };
+// Private workflow locators are learned from real nodes, never accepted as an
+// AI action. References are rebound from each fresh observation on replay.
+function oasSiteLocator(node){
+  const parts=[];
+  for(let current=node;current&&current!==document.documentElement;current=current.parentElement){
+    const tag=current.localName;
+    if(!tag||parts.length>=32)return null;
+    const id=current.id;
+    if(id&&/^[a-z_][a-z0-9_-]{0,63}$/i.test(id)&&!/[0-9]{4}|react|radix|headlessui/i.test(id)&&document.querySelectorAll('[id="'+id+'"]').length===1){
+      parts.unshift(tag+'#'+id);break;
+    }
+    const peers=current.parentElement?[...current.parentElement.children].filter(n=>n.localName===tag):[current];
+    parts.unshift(tag+(peers.length>1?':nth-of-type('+(peers.indexOf(current)+1)+')':''));
+  }
+  return {path:parts.join('>'),tag:node.localName};
+}
 const oasSiteNormalize=value=>String(value??'').normalize('NFKC').replace(/[\s年月日/]/g,'').replaceAll('-','').toLowerCase();
 const oasSiteFactMatches=(node,value,dateBindings=[])=>{
   const text=oasSiteText(node),expected=oasSiteNormalize(value);
@@ -297,7 +313,7 @@ function oasSiteObserveRows(args) {
   const controlNodes=[...new Set([...explicit,...custom])].filter(visible).map(node=>({node,rank:priority(node)})).sort((a,b)=>a.rank-b.rank);
   const controls=controlNodes.slice(0,160).map(({node})=>{
       const rect=node.getBoundingClientRect();
-      return {ref:oasSiteRef(node),tag:node.tagName.toLowerCase(),role:node.getAttribute('role'),type:node.type||null,
+      return {ref:oasSiteRef(node),locator:args.auth?undefined:oasSiteLocator(node),tag:node.tagName.toLowerCase(),role:node.getAttribute('role'),type:node.type||null,
         label:oasSiteName(node,labelText)||(!args.auth&&node.matches('input,img')&&oasSiteSearchWidget(node)?'Search':''),name:node.name||node.id||'',required:!!node.required,disabled:!!node.disabled,readonly:!!node.readOnly,
         form:node.form?oasSiteRef(node.form):null,form_label:node.form?labelText(node.form).trim().slice(0,250):undefined,href:node.tagName==='A'?node.href:undefined,
         navigation_href:!args.auth&&node.tagName==='A'&&!suggestions.has(node)&&!node.closest('form,[role=listbox],[role=option]')&&oasSiteReadLink(node)?node.href:undefined,
@@ -332,9 +348,13 @@ function oasSiteObserveRows(args) {
     if(text&&text.length<=2500)rows.push({node,text,rank:rank(node,text)});
   }
   rows.sort((a,b)=>a.rank-b.rank);
-  const results=rows.slice(0,100).map(({node,text})=>({ref:oasSiteRef(node),text:text.slice(0,1800),full_chars:text.length,epoch:oasSiteDisplay(node).epoch,
+  const results=rows.slice(0,100).map(({node,text})=>({ref:oasSiteRef(node),locator:args.auth?undefined:oasSiteLocator(node),text:text.slice(0,1800),full_chars:text.length,epoch:oasSiteDisplay(node).epoch,
+    empty_candidate:!args.auth&&oasSiteEmptyText(text)&&!oasSiteAggregate(node)&&(!node.matches(oasSiteRowSelector)||oasSiteCells(node).length===1)||undefined,
+    structure_hint:!args.auth&&(node.matches('caption,th:not([scope=row]),[role=columnheader]')||node.matches(oasSiteRowSelector)&&oasSiteHeaderRow(node))||undefined,
     date_context:args.auth?undefined:oasSiteDateContext(node)}));
+  const challenge=!args.auth&&typeof oasAuthObserve==='function'?oasAuthObserve().challenge?.kind:null;
   return {document_id:oasDocument,revision:oasSiteRevision,submission:oasSiteSubmission,last_submission:args.auth?null:oasSiteLastSubmit,
+    human_challenge:['qr','sms','captcha'].includes(challenge)?challenge:undefined,
     url:location.href,title:document.title,ready:document.readyState,controls,results,
     truncated:customNodes.length>2048||resultNodes.length>4096||controlNodes.length>160||rows.length>100||results.some(row=>row.text.length<row.full_chars),
     viewport:{width:innerWidth,height:innerHeight,screen_x:Math.round(window.mozInnerScreenX||0),screen_y:Math.round(window.mozInnerScreenY||0)},auth_wall:oasSiteAuthWall()};

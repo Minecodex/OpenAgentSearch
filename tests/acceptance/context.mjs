@@ -43,6 +43,20 @@ export async function business(made,op,input,expected=200,headers={}){
  assert.equal(response.status,expected,JSON.stringify(value));return value;
 }
 export const recorded=id=>settled(base,id,{Cookie:cookie});
+export async function learnWorkflow(owner,page,input={query:'Beijing weather'}){
+ const root=(owner?'projects/'+owner+'/':'')+'site-';
+ const started=await admin(root+'trials',{page_id:page.id,...input},'POST',202),until=Date.now()+130000;
+ while(Date.now()<until){
+  const task=await admin(root+'tasks/'+started.id);
+  if(['complete','error','cancelled','expired'].includes(task.state)){
+   if(task.state!=='complete'||task.result?.verified!==true){try{await recorded(task.id);await writeFile('artifacts/failed-workflow-setup-'+task.id+'.json',JSON.stringify(await admin('requests/'+task.id+'/export'),null,2));}catch{}}
+   assert.equal(task.state,'complete',JSON.stringify(task.error));assert.equal(task.result.verified,true);
+   const ready=await admin(root+'pages/'+page.id);assert.equal(ready.flow.state,'ready');assert.equal(ready.enabled,true);return ready;
+  }
+  await sleep(120);
+ }
+ assert.fail('Workflow setup exceeded its total deadline');
+}
 export const q=scope=>new URLSearchParams(scope).toString();
 export function sql(statement){
  const container=process.env.OAS_TEST_DB;assert.match(container||'',/^oas-local-[a-f0-9]{8}-db$/,'SQL acceptance requires its owned disposable database');

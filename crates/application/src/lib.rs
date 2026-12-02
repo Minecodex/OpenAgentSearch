@@ -77,6 +77,8 @@ pub struct BrowserOpen<'a> {
     pub cancel: &'a CancellationToken,
 }
 pub struct SiteInvocation<'a> {
+    pub background: bool,
+    pub dispatched: Option<&'a std::sync::atomic::AtomicBool>,
     pub action: &'a str,
     pub input: &'a Value,
     pub snapshot: &'a Snapshot,

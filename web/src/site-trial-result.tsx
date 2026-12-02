@@ -29,6 +29,8 @@ export function SiteTrialResult({ value, page, id, submittedQuery }: { value: an
         <Status value={run.verified ? run.result?.empty ? "empty" : "success" : "error"} />
       </header>}
       <h4>{t("查询条件", "Query conditions")}</h4>
+      {run.flow && <p className="field-help">{run.flow.cache_hit ? t("已复用查询流程", "Reused saved workflow") : t("已学习并通过独立重放验证", "Learned and independently replayed")}
+        {run.flow.replay_verified && !value.partial ? t(" · 网页已自动启用", " · Webpage activated") : ""}</p>}
       {Object.keys(run.parameters || {}).length ? <Facts items={Object.entries(run.parameters).map(([key, value]) => [label(key), display(value)])} />
         : <p className="field-help">{t("本次查询没有额外表单参数。", "This query has no additional form parameters.")}</p>}
       <h4>{t("获取内容", "Retrieved content")}</h4>

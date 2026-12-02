@@ -12,6 +12,7 @@ export function operationName(value: string, t: Translate) {
         summary: t("综合总结", "Synthesis"),
         site_analysis:t("网页分析","Webpage analysis"),
         site_trial:t("网页试查","Webpage trial"),
+        site_repair:t("网页流程修复","Workflow repair"),
       } as Record<string, string>
     )[value] || value
   );
@@ -89,7 +90,7 @@ export function resultPreview(record: Entity, t: Translate, response?: Entity) {
         t,
       )
     : record.response_preview ||
-        (record.operation === "site_trial" && savedTrialPreview(response)) ||
+        (["site_trial", "site_repair"].includes(record.operation) && savedTrialPreview(response)) ||
         (record.status === "empty"
           ? t("没有匹配结果", "No matching results")
           : t("未记录摘要", "No preview recorded"));

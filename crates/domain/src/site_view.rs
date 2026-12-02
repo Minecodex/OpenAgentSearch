@@ -18,6 +18,9 @@ pub fn compact(view: &mut Value) {
     }
     if let Some(rows) = view["results"].as_array_mut() {
         for row in rows {
+            if let Some(object) = row.as_object_mut() {
+                object.remove("locator");
+            }
             if let Some(text) = row["text"].as_str()
                 && text.chars().count() > 640
             {
@@ -36,6 +39,7 @@ pub fn compact(view: &mut Value) {
             }
             if let Some(object) = control.as_object_mut() {
                 object.remove("bounds");
+                object.remove("locator");
                 object.remove("form_label");
                 object.retain(|key, value| {
                     !value.is_null()

@@ -26,7 +26,7 @@ fn write_error(error: sqlx::Error) -> Error {
         db(error)
     }
 }
-async fn project(connection: &mut PgConnection, owner: Option<Uuid>) -> Result<()> {
+pub(crate) async fn project(connection: &mut PgConnection, owner: Option<Uuid>) -> Result<()> {
     let Some(key) = owner else {
         return Ok(());
     };
@@ -87,6 +87,7 @@ async fn page_view(
     page["verified_at"] = row
         .map(|r| json!(r.get::<Option<DateTime<Utc>>, _>("verified_at")))
         .unwrap_or(Value::Null);
+    crate::site_flows::view(&mut page);
     Ok(page)
 }
 fn revoked() -> Error {
@@ -98,7 +99,7 @@ fn revoked() -> Error {
     )
 }
 
-async fn check_grants(
+pub(crate) async fn check_grants(
     tx: &mut PgConnection,
     caller: Option<Uuid>,
     access: &Value,
@@ -129,6 +130,7 @@ async fn check_grants(
             };
             if stale
                 || current["enabled"] != true
+                    && !(kind == "pages" && item["administration"] == true)
                 || item
                     .get(owner_field)
                     .is_some_and(|owner| owner != &current["project_id"])
@@ -243,6 +245,7 @@ impl Repository {
             page["verified_at"] = session
                 .map(|s| json!(s.get::<Option<DateTime<Utc>>, _>("verified_at")))
                 .unwrap_or(Value::Null);
+            crate::site_flows::view(page);
         }
         tx.commit().await.map_err(db)?;
         Ok(catalog)
@@ -406,6 +409,28 @@ impl Repository {
                     body["method"] = Value::Null;
                 }
             }
+            body["_flow"] = old
+                .as_ref()
+                .map(|v| v["_flow"].clone())
+                .filter(Value::is_object)
+                .unwrap_or(json!({"state":"unverified","generation":0,"recipes":[]}));
+            let changed = old.as_ref().is_some_and(|v| {
+                oas_domain::site_flow::definition(v) != oas_domain::site_flow::definition(&body)
+            });
+            if changed {
+                body["_flow"] = json!({"state":"unverified","generation":body["_flow"]["generation"].as_u64().unwrap_or(0)+1,"recipes":[]});
+            }
+            if changed {
+                body["enabled"] = json!(false);
+            }
+            if old.is_some() && body["enabled"] == true && body["_flow"]["state"] != "ready" {
+                return Err(oas_domain::site_flow::needs_trial());
+            }
+            // Any explicit edit fences an in-flight learning/repair publisher.
+            body["_flow"]["task"] = Value::Null;
+            if ["learning", "repairing"].contains(&body["_flow"]["state"].as_str().unwrap_or("")) {
+                body["_flow"]["state"] = json!("unverified");
+            }
         }
         for field in ["secret", "secret_action", "expected_version"] {
             body.as_object_mut().unwrap().remove(field);
@@ -517,7 +542,7 @@ impl Repository {
         key: &str,
         session: &str,
     ) -> Result<Value> {
-        let user=sqlx::query_scalar::<_,String>("SELECT s.username FROM site_tasks t JOIN sessions s ON s.username=t.administrator AND s.token_hash=$3 AND s.expires_at>now() WHERE t.project_id IS NOT DISTINCT FROM $1 AND t.id=$2 AND (t.kind<>'login' OR t.creator_session_hash=s.token_hash)")
+        let user=sqlx::query_scalar::<_,String>("SELECT t.administrator FROM site_tasks t JOIN sessions s ON (s.username=t.administrator OR (t.kind='repair' AND t.administrator='system:site-repair')) AND s.token_hash=$3 AND s.expires_at>now() WHERE t.project_id IS NOT DISTINCT FROM $1 AND t.id=$2 AND (t.kind<>'login' OR t.creator_session_hash=s.token_hash)")
             .bind(project).bind(uuid(key)?).bind(crate::crypto::hash(session)).fetch_optional(&self.pool).await.map_err(db)?.ok_or_else(missing)?;
         self.site_task(project, key, &user).await
     }
@@ -771,7 +796,7 @@ impl Repository {
             {
                 let page = visible(&mut tx, pid, "pages", uuid(page_id)?).await;
                 if page.as_ref().map_or(true, |p| {
-                    p["enabled"] != true
+                    p["enabled"] != true && session["administration"] != true
                         || p["version"] != session["page_version"]
                         || p["account_id"] != session["account_id"]
                 }) {
@@ -810,7 +835,9 @@ impl Repository {
     pub async fn site_recover(&self) -> Result<()> {
         sqlx::query("UPDATE browser_jobs SET body=jsonb_set(body,'{expires_at}','0') WHERE body->>'site'='true'")
             .execute(&self.pool).await.map_err(db)?;
-        sqlx::query("UPDATE site_tasks SET state='expired',updated_at=now() WHERE state IN ('pending','running','waiting_user')")
+        sqlx::query("UPDATE site_tasks SET state='expired',updated_at=now() WHERE state IN ('pending','running','waiting_user') AND NOT (kind='repair' AND state='pending')")
+            .execute(&self.pool).await.map_err(db)?;
+        sqlx::query("UPDATE site_resources p SET body=jsonb_set(jsonb_set(p.body,'{_flow,state}','\"blocked\"'),'{_flow,error}','{\"code\":\"SITE_WORKER_RESTARTED\",\"message\":\"执行服务重启，请重新试查 / Executor restarted; run another trial.\"}'),updated_at=now() WHERE p.kind='pages' AND p.body#>>'{_flow,state}' IN ('learning','repairing') AND EXISTS(SELECT 1 FROM site_tasks t WHERE t.id::text=p.body#>>'{_flow,task}' AND t.state='expired')")
             .execute(&self.pool).await.map_err(db)?;
         sqlx::query("UPDATE site_sessions SET lease_id=NULL,lease_until=NULL,lease_project_id=NULL,generation=generation+1 WHERE lease_id IS NOT NULL")
             .execute(&self.pool).await.map_err(db)?;

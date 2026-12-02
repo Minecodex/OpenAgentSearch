@@ -1,0 +1,125 @@
+import {test,before,after} from 'node:test';
+import {writeFile} from 'node:fs/promises';
+import {assert} from './proof.mjs';
+import {siteFlowVariants,siteFlowModes,siteFlowEmptyTexts,siteAuthEvents,secureSiteFixture} from '../site-fixture.mjs';
+import {setup,close,admin,endpoint,project,business,recorded,upstream,server,sleep,sql} from './context.mjs';
+let made,category,tls;
+const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
+const fields=[{key:'city',label:'City',type:'text',required:true},{key:'date',label:'Date',type:'date',required:true}];
+const conditions={city:'Beijing',date:'2026-11-29'};
+const edit=(p,extra)=>Object.assign(Object.fromEntries(['name','url','country','category_id','account_id','fields','protected','enabled','allowed_origins','login_origins'].filter(k=>p[k]!==undefined).map(k=>[k,p[k]])),{expected_version:p.version},extra);
+async function webpage(name,key,extra={}){
+ return admin(path('pages'),{name,url:upstream+'/site/weather?flow='+key,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[],...extra},'POST',201);
+}
+async function terminal(id){
+ for(let n=0;n<1000;n++){const task=await admin(path('tasks/'+id));if(['complete','error','cancelled','expired'].includes(task.state))return task;await sleep(130);}
+ assert.fail('Workflow task did not finish within its total budget');
+}
+async function trial(page,query='Beijing weather',params=conditions,extra={}){
+ const task=await admin(path('trials'),{page_id:page.id,query,parameters:params,...extra},'POST',202),done=await terminal(task.id);
+ if(done.state!=='complete'){
+  try{await recorded(task.id);await writeFile('artifacts/failed-flow-'+task.id+'.json',JSON.stringify(await admin('requests/'+task.id+'/export'),null,2));}catch{}
+ }
+ assert.equal(done.state,'complete',JSON.stringify(done.error));return done;
+}
+async function trace(id){await recorded(id);return admin('requests/'+id+'/export');}
+before(async()=>{
+ await setup();tls=await secureSiteFixture();made=await project({name:'Executable workflow acceptance'});
+ for(let n=0;n<150;n++){if((await admin('diagnostics')).scheduler.ready_workers>=1)break;await sleep(100);}
+ category=await admin(path('categories'),{name:'Weather',description:'Weather for a place and date'},'POST',201);
+});
+after(()=>{tls?.closeAllConnections();tls?.close();close();});
+
+test('a webpage is unavailable until learned actions independently replay, and new values need no browser model',async()=>{
+ const page=await webpage('Reusable weather','reuse');assert.equal(page.enabled,false);assert.equal(page.flow.state,'unverified');
+ await admin(path('pages/'+page.id),edit(page,{enabled:true}),'PUT',409);
+ const learned=await trial(page);assert.equal(learned.result.queries[0].flow.replay_verified,true);
+ const enabled=await admin(path('pages/'+page.id));assert.equal(enabled.enabled,true);assert.equal(enabled.flow.state,'ready');
+ await admin(path('tasks/'+learned.id),undefined,'DELETE');assert.equal((await admin(path('pages/'+page.id))).enabled,true,'a late cancellation cannot switch off a completed successful trial');
+ const first=await trace(learned.id);assert.ok(first.calls.some(c=>c.stage==='site_step'));
+ const next=await trial(enabled,'Shanghai weather',{city:'Shanghai',date:'2026-11-30'});
+ assert.equal(next.result.verified,true);assert.match(next.result.result.body,/Shanghai/);assert.match(next.result.result.body,/2026-11-30/);
+ const warm=await trace(next.id);assert.equal(warm.calls.filter(c=>c.kind==='model').length,0);
+ assert.equal(next.result.queries[0].flow.cache_hit,true);
+ const result=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});
+ const businessTrace=await trace(result.request_id);assert.equal(businessTrace.calls.filter(c=>c.stage==='site_step').length,0);
+});
+
+test('warm zero-result variants share the native verifier and a proven empty trial can activate a workflow',async()=>{
+ const page=await webpage('Zero weather','zero');await trial(page);
+ for(const text of ['Sold out','No records','无票']){
+  siteFlowEmptyTexts.set('zero',text);
+  const result=await trial(page,'Empty weather',{city:'Empty',date:'2026-11-30'});
+  assert.equal(result.result.result.empty,true);assert.equal((await trace(result.id)).calls.filter(c=>c.kind==='model').length,0);
+  assert.equal((await admin(path('pages/'+page.id))).enabled,true);
+ }
+ const cold=await webpage('Initially empty weather','empty-cold');const result=await trial(cold,'Empty weather',{city:'Empty',date:'2026-11-29'});
+ assert.equal(result.result.result.empty,true);assert.equal((await admin(path('pages/'+cold.id))).enabled,true);
+});
+
+test('a timed-out dispatched browser schedules repair after the request deadline without holding the caller open',async()=>{
+ const page=await webpage('Timeout weather','timeout');const learned=await trial(page);siteFlowModes.set('timeout','slow');
+ const reply=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},200);
+ const history=await trace(reply.request_id);assert.equal(history.calls.filter(c=>c.stage==='site_step').length,0);
+ let source;for(let n=0;n<150;n++){source=await admin(path('pages/'+page.id));if(source.flow.task_id&&source.flow.task_id!==learned.id)break;await sleep(100);}
+ assert.notEqual(source.flow.task_id,learned.id,'timeout registration outlives the original stage budget');
+ siteFlowModes.delete('timeout');const repaired=await terminal(source.flow.task_id);assert.equal(repaired.kind,'repair');assert.equal(repaired.state,'complete',JSON.stringify(repaired.error));
+ assert.equal((await admin(path('pages/'+page.id))).enabled,true);
+});
+
+test('a changed page queues one repair, re-learns and activates the new workflow',async()=>{
+ const page=await webpage('Repairable weather','repair');await trial(page);const before=await admin(path('pages/'+page.id));
+ siteFlowVariants.set('repair',2);
+ await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},200);
+ let ready;for(let n=0;n<500;n++){ready=await admin(path('pages/'+page.id));if(ready.flow.state==='ready'&&ready.flow.version>before.flow.version)break;await sleep(150);}
+ assert.equal(ready.enabled,true);assert.ok(ready.flow.version>before.flow.version);assert.ok(ready.flow.task_id);
+ const repaired=await terminal(ready.flow.task_id);assert.equal(repaired.kind,'repair');assert.equal(repaired.state,'complete',JSON.stringify(repaired.error));
+ const exported=await trace(repaired.id);assert.ok(exported.calls.some(c=>c.stage==='site_step'));
+ const warm=await trial(ready);assert.equal((await trace(warm.id)).calls.filter(c=>c.kind==='model').length,0);
+ assert.equal(Number(sql(`SELECT count(*) FROM site_tasks WHERE kind='repair' AND body->>'page_id'='${page.id}'`)),1);
+});
+
+test('transient learning errors retry, and three unsuccessful repairs switch the webpage off',async()=>{
+ const retry=await webpage('Retry weather','retry');const retried=await trial(retry,'Beijing weather flow-retry-once');
+ assert.ok(retried.result.queries[0].flow.attempts>=2);
+ const page=await webpage('Unrepairable weather','broken');await trial(page);siteFlowVariants.set('broken',3);
+ await business(made,'list',{query:'Beijing weather flow-fail-always',current_time:'2026-11-29T10:00:00+08:00'},200);
+ let state;for(let n=0;n<500;n++){state=await admin(path('pages/'+page.id));if(state.flow.state==='blocked')break;await sleep(100);}
+ assert.equal(state.enabled,false);assert.equal(state.flow.state,'blocked');
+ const task=await terminal(state.flow.task_id);assert.equal(task.state,'error');
+ const exported=await trace(task.id);assert.equal(exported.calls.filter(c=>c.stage==='site_step').length,2,'the first repair attempt replays its cached workflow without a model');
+ assert.deepEqual(exported.evidence.sites.filter(n=>n.page_id===page.id&&n.workflow_attempt).map(n=>n.workflow_attempt),[1,2,3]);
+});
+
+test('an explicit administrator edit fences a late learner and never re-enables the webpage',async()=>{
+ const page=await webpage('Race weather','race');await trial(page);const current=await admin(path('pages/'+page.id));
+ const task=await admin(path('trials'),{page_id:page.id,query:'Beijing weather flow-edit-race',parameters:conditions,relearn:true},'POST',202);
+ for(let n=0;n<100;n++){if(server.requests.some(r=>r.input?.messages?.some(m=>m.role==='user'&&m.content.includes('flow-edit-race'))))break;await sleep(30);}
+ const disabled=await admin(path('pages/'+page.id),edit(current,{enabled:false}),'PUT');assert.equal(disabled.enabled,false);
+ await terminal(task.id);const latest=await admin(path('pages/'+page.id));assert.equal(latest.enabled,false);assert.equal(latest.version,disabled.version);
+});
+
+test('password login is automatic and private; SMS and QR immediately disable the workflow without sending a code',async()=>{
+ const account=await admin(path('accounts'),{name:'Workflow member',username:'workflow-member',expected_identity:'workflow-member',enabled:true,secret_action:'replace',secret:{password:'site-test-password'}},'POST',201);
+ const page=await webpage('Member weather','member',{url:'https://host.docker.internal:18884/site/member?header=1',protected:true,account_id:account.id});
+ const signed=await trial(page);assert.equal(signed.result.verified,true);const exported=await trace(signed.id);
+ assert.ok(!JSON.stringify(exported).includes('site-test-password'));assert.equal((await admin(path('pages/'+page.id))).login_state,'authenticated');
+ for(const [key,url] of [['sms','/site/assist?sms=1'],['qr','/site/qr-only']]){
+  const other=await admin(path('accounts'),{name:'Human '+key,username:'human-'+key,expected_identity:'human-'+key,enabled:true,secret_action:'replace',secret:{password:'site-test-password'}},'POST',201);
+  const source=await webpage('Human weather '+key,key,{url:'https://host.docker.internal:18884'+url,protected:true,account_id:other.id});
+  const start=await admin(path('trials'),{page_id:source.id,...(key==='sms'?{query:'Beijing weather two dates'}:{query:'Beijing weather',parameters:conditions})},'POST',202);
+  const done=await terminal(start.id);assert.equal(done.state,'error');assert.equal(done.error.code,'SITE_LOGIN_REQUIRES_USER');
+  if(key==='sms'){assert.equal(done.error.details.queries.length,2);assert.ok(done.error.details.queries.some(q=>q.error?.code==='CANCELLED'));}
+  const blocked=await admin(path('pages/'+source.id));assert.equal(blocked.enabled,false);assert.equal(blocked.flow.state,'needs_login');
+ }
+ assert.equal(siteAuthEvents.filter(e=>e.path==='/site/send-code').length,0);
+ assert.equal(siteAuthEvents.filter(e=>e.path==='login-entry').length,0,'an already visible password form takes precedence over a persistent sign-in link');
+});
+
+test('a public website human challenge stops before the first model decision',async()=>{
+ const page=await webpage('Public human verification','public',{url:upstream+'/site/public-challenge',fields:[]});
+ const start=await admin(path('trials'),{page_id:page.id,query:'Read the public report',parameters:{}},'POST',202);
+ const done=await terminal(start.id);assert.equal(done.error.code,'SITE_LOGIN_REQUIRES_USER');
+ assert.equal((await trace(done.id)).calls.filter(c=>c.kind==='model').length,0);
+ assert.equal((await admin(path('pages/'+page.id))).flow.state,'needs_login');
+});

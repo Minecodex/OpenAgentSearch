@@ -36,7 +36,7 @@ export function SiteEditor({
           category_id: category,
           account_id: "",
           protected: false,
-          enabled: true,
+          enabled: kind !== "pages",
           username: "",
           expected_identity: "",
         },

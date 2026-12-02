@@ -1,0 +1,243 @@
+use super::*;
+use oas_domain::{SiteExecution, site_flow};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct FailureRegistration {
+    transport: Arc<dyn crate::Transport>,
+    scheduler: oas_runtime::Scheduler,
+    snapshot: Snapshot,
+    input: Value,
+    request: String,
+    deadline: tokio::time::Instant,
+    cancel: CancellationToken,
+    started: AtomicBool,
+    done: bool,
+    force: bool,
+}
+impl FailureRegistration {
+    fn new(run: &Run<'_>, page: &Value, flow_version: &Value, sample: Value) -> Self {
+        Self {
+            transport: run.engine.transport.clone(),
+            scheduler: run.engine.scheduler.clone(),
+            snapshot: run.snapshot.clone(),
+            input: json!({"page_id":page["id"],"page_version":page["version"],"flow_version":flow_version,"sample":sample,"code":"REQUEST_TIMEOUT"}),
+            request: run.request.into(),
+            deadline: run.deadline,
+            cancel: run.cancel.clone(),
+            started: AtomicBool::new(false),
+            done: false,
+            force: false,
+        }
+    }
+    fn fail(&mut self, error: &Error) {
+        if ["UNAUTHORIZED", "SITE_ACCESS_REVOKED", "CAPACITY_EXHAUSTED"]
+            .contains(&error.code.as_str())
+            || error.code == "CANCELLED" && tokio::time::Instant::now() < self.deadline
+        {
+            self.done = true;
+            return;
+        }
+        self.force = if [
+            "REQUEST_TIMEOUT",
+            "STAGE_BUDGET_EXCEEDED",
+            "UPSTREAM_TIMEOUT",
+            "CANCELLED",
+        ]
+        .contains(&error.code.as_str())
+        {
+            self.started.load(Ordering::Acquire)
+        } else {
+            true
+        };
+        self.input["code"] = json!(error.code);
+    }
+}
+impl Drop for FailureRegistration {
+    fn drop(&mut self) {
+        let expired = tokio::time::Instant::now() >= self.deadline;
+        if self.done
+            || !self.force && !(expired && self.started.load(Ordering::Acquire))
+            || self.cancel.is_cancelled() && !expired
+        {
+            return;
+        }
+        let (transport, scheduler, snapshot, input, request) = (
+            self.transport.clone(),
+            self.scheduler.clone(),
+            self.snapshot.clone(),
+            self.input.clone(),
+            self.request.clone(),
+        );
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move{
+            let cancel=CancellationToken::new();let budget=Duration::from_secs(3);
+            let outcome=tokio::time::timeout(budget,transport.site(SiteInvocation{background:true,dispatched:None,action:"flow_failure",input:&input,
+                snapshot:&snapshot,scheduler:&scheduler,request:&request,deadline:tokio::time::Instant::now()+budget,cancel:&cancel})).await;
+            match outcome {Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(request_id=%request,code=%error.code,"Workflow repair registration failed"),Err(_)=>tracing::warn!(request_id=%request,"Workflow repair registration timed out")};
+        });
+        }
+    }
+}
+
+impl Run<'_> {
+    pub(super) async fn site_run_page(
+        &self,
+        page: &Value,
+        parameters: &Value,
+        constraints: &Value,
+        question: &str,
+        wait_close: bool,
+    ) -> Result<Value> {
+        let administration = matches!(
+            self.snapshot.site_execution,
+            SiteExecution::Administration { .. }
+        );
+        if page["target_url"].is_string()
+            && page["query_mode"] == "read"
+            && constraints.as_object().is_some_and(|c| c.is_empty())
+        {
+            let mut result = self
+                .site_page_attempt(
+                    page,
+                    parameters,
+                    constraints,
+                    question,
+                    PageExecution {
+                        wait_close,
+                        recipe: None,
+                        learning_feedback: &Value::Null,
+                        dispatched: None,
+                    },
+                )
+                .await?;
+            result["flow"] = json!({"mode":"direct_read","cache_hit":false,"attempts":0});
+            return Ok(result);
+        }
+        let loaded = self
+            .site_io("flow_load", &json!({"page_id":page["id"],"page":page,"parameters":parameters,"constraints":constraints}))
+            .await?;
+        let saved = loaded["recipes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| {
+                page["_flow_force"] != true
+                    && site_flow::applicable(r, page, parameters, constraints)
+            });
+        let sample = json!({"query":question,"parameters":parameters,"constraints":constraints,"mode":page["query_mode"],"requested_outputs":page["requested_outputs"],"region":self.query_context["region"],"current_time":self.query_context["current_time"]});
+        if !administration {
+            let mut registration = FailureRegistration::new(self, page, &loaded["version"], sample);
+            let mut result = Err(site_flow::failed());
+            for recipe in loaded["recipes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| site_flow::applicable(r, page, parameters, constraints))
+            {
+                result = self
+                    .site_page_attempt(
+                        page,
+                        parameters,
+                        constraints,
+                        question,
+                        PageExecution {
+                            wait_close,
+                            recipe: Some(recipe),
+                            learning_feedback: &Value::Null,
+                            dispatched: Some(&registration.started),
+                        },
+                    )
+                    .await;
+                if result.is_ok() || result.as_ref().is_err_and(site_flow::terminal) {
+                    break;
+                }
+            }
+            return match result {
+                Ok(mut result) => {
+                    registration.done = true;
+                    result["flow"] =
+                        json!({"cache_hit":true,"version":loaded["version"],"attempts":0});
+                    Ok(result)
+                }
+                Err(error) => {
+                    registration.fail(&error);
+                    self.site_note(json!({"workflow_repair_scheduled":!registration.done,"page_id":page["id"]}));
+                    Err(error)
+                }
+            };
+        }
+        let mut last = site_flow::failed();
+        let mut feedback = Value::Null;
+        for attempt in 1..=site_flow::ATTEMPTS {
+            self.site_note(json!({"workflow_attempt":attempt,"page_id":page["id"]}));
+            let cached = if attempt == 1 { saved } else { None };
+            let learned = self
+                .site_page_attempt(
+                    page,
+                    parameters,
+                    constraints,
+                    question,
+                    PageExecution {
+                        wait_close: true,
+                        recipe: cached,
+                        learning_feedback: &feedback,
+                        dispatched: None,
+                    },
+                )
+                .await;
+            let result = match learned {
+                Ok(mut result) if cached.is_some() => {
+                    result["_flow_recipe"] = cached.cloned().unwrap();
+                    Ok(result)
+                }
+                Ok(result) => {
+                    let recipe = &result["_flow_recipe"];
+                    if recipe.is_null() {
+                        Err(site_flow::failed())
+                    } else {
+                        match self
+                            .site_page_attempt(
+                                page,
+                                parameters,
+                                constraints,
+                                question,
+                                PageExecution {
+                                    wait_close: true,
+                                    recipe: Some(recipe),
+                                    learning_feedback: &Value::Null,
+                                    dispatched: None,
+                                },
+                            )
+                            .await
+                        {
+                            Ok(mut replay) => {
+                                replay["_flow_recipe"] = recipe.clone();
+                                Ok(replay)
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(mut result) => {
+                    result["flow"] = json!({"cache_hit":cached.is_some(),"version":loaded["version"],"attempts":attempt,"replay_verified":true});
+                    return Ok(result);
+                }
+                Err(error) => {
+                    if oas_domain::sites::authentication_failure(&error.code)
+                        && page["account_id"].is_string()
+                    {
+                        self.site_automatic_login(page).await?;
+                    } else if site_flow::terminal(&error) {
+                        return Err(error);
+                    }
+                    feedback = error.envelope(self.request, self.lang)["error"].clone();
+                    last = error;
+                }
+            }
+        }
+        Err(last)
+    }
+}

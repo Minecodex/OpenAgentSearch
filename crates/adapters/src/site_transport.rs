@@ -88,7 +88,9 @@ async fn authorize_handle(providers: &Providers, pid: Option<Uuid>, handle: &Val
             .repo
             .visible_site_resource(pid, "pages", page_id)
             .await?;
-        if page["version"] != handle["page_version"] || page["enabled"] != true {
+        if page["version"] != handle["page_version"]
+            || page["enabled"] != true && handle["administration"] != true
+        {
             return Err(sites::conflict());
         }
     }
@@ -116,7 +118,15 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
     } else {
         let opening =
             (call.action == "open" && call.input["manual"] == true).then_some(call.request);
-        let auth = SiteAuthority::for_invocation(call.snapshot, &call.input["handle"], opening)?;
+        let auth = SiteAuthority::for_invocation(
+            call.snapshot,
+            if opening.is_some() {
+                call.input
+            } else {
+                &call.input["handle"]
+            },
+            opening,
+        )?;
         verify_caller(providers, pid, &auth).await?;
         auth
     };
@@ -139,6 +149,33 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
             .site_check_access(pid, &call.input["access"], true)
             .await?;
         return Ok(json!({"allowed":true}));
+    }
+    if call.action == "flow_load" {
+        return providers
+            .repo
+            .site_flow_load(
+                pid,
+                call.input["page_id"]
+                    .as_str()
+                    .ok_or_else(|| Error::invalid("page_id"))?,
+                administration,
+            )
+            .await;
+    }
+    if call.action == "flow_failure" && !administration {
+        return providers
+            .repo
+            .site_flow_queue(
+                pid,
+                call.input["page_id"]
+                    .as_str()
+                    .ok_or_else(|| Error::invalid("page_id"))?,
+                &call.input["page_version"],
+                &call.input["flow_version"],
+                &call.input["sample"],
+                call.input["code"].as_str().unwrap_or("SITE_FLOW_INVALID"),
+            )
+            .await;
     }
     if call.action == "geo" {
         return providers
@@ -354,7 +391,12 @@ async fn open(
                 providers.repo.site_resource(pid, "pages", key).await?
             }
         };
-        if page["enabled"] != true {
+        if page["enabled"] != true
+            && !matches!(
+                call.snapshot.site_execution,
+                oas_domain::SiteExecution::Administration { .. }
+            )
+        {
             return Err(Error::unavailable());
         }
         page
@@ -400,7 +442,7 @@ async fn open(
                 Ok(binding) => break binding,
                 Err(error)
                     if error.code == "SITE_SESSION_BUSY"
-                        && !manual
+                        && (!manual || call.input["automatic_login"] == true)
                         && tokio::time::Instant::now() < call.deadline =>
                 {
                     tokio::select! {_=call.cancel.cancelled()=>return Err(Error::cancelled()),_=tokio::time::sleep(Duration::from_millis(25))=>{}}
@@ -413,7 +455,7 @@ async fn open(
     } else {
         Value::Null
     };
-    let safe_binding = json!({"id":binding["id"],"lease_id":binding["lease_id"],"generation":binding["generation"],"page_id":page["id"],"page_project_id":page["project_id"],"account_project_id":binding["account_project_id"],"page_version":page["version"],"account_id":page["account_id"]});
+    let safe_binding = json!({"id":binding["id"],"lease_id":binding["lease_id"],"generation":binding["generation"],"administration":matches!(call.snapshot.site_execution,oas_domain::SiteExecution::Administration{..}),"page_id":page["id"],"page_project_id":page["project_id"],"account_project_id":binding["account_project_id"],"page_version":page["version"],"account_id":page["account_id"]});
     let mut opening = Opening {
         providers: providers.clone(),
         scheduler: call.scheduler.clone(),
@@ -435,7 +477,7 @@ async fn open(
                 call.snapshot,
                 false,
                 &Default::default(),
-                false,
+                call.background,
             ) {
                 Ok(value) => return Ok(value),
                 Err(e) if e.code == "CAPACITY_EXHAUSTED" => {
@@ -475,6 +517,10 @@ async fn open(
         "job_id":job,"pod_name":node.name,"pod_uid":node.uid,"egress_mode":if proxy.is_some(){"proxy"}else{"default_network"},
         "reused_context":binding["profile"].is_string(),"phases":[]
     }});
+    if manual && call.input["automatic_login"] == true {
+        handle["automatic_login"] = json!(true);
+        handle["_task"] = json!(call.request);
+    }
     if let Some(proxy) = &proxy {
         for (from, to) in [
             ("id", "proxy_id"),
@@ -512,6 +558,9 @@ async fn open(
         return Err(Error::cancelled());
     }
     opening.dispatched = true;
+    if let Some(flag) = call.dispatched {
+        flag.store(true, std::sync::atomic::Ordering::Release);
+    }
     let result = worker(
         providers,
         &handle,
@@ -580,7 +629,7 @@ impl Providers {
                 OR ((b.body#>>'{site_binding,page_id}') IS NOT NULL AND NOT EXISTS(
                     SELECT 1 FROM site_resources p WHERE p.id::text=(b.body#>>'{site_binding,page_id}')
                     AND (p.project_id IS NULL OR p.project_id::text=b.body->>'site_project') AND p.kind='pages' AND NOT p.archived
-                    AND p.body->>'enabled'='true' AND p.body->>'version'=(b.body#>>'{site_binding,page_version}')
+                    AND (p.body->>'enabled'='true' OR b.body#>>'{site_binding,administration}'='true') AND p.body->>'version'=(b.body#>>'{site_binding,page_version}')
                     AND (p.body->>'account_id') IS NOT DISTINCT FROM (b.body#>>'{site_binding,account_id}')))
                 OR ((b.body#>>'{site_binding,id}') IS NOT NULL AND NOT EXISTS(
                     SELECT 1 FROM site_sessions s JOIN site_resources a ON a.id=s.account_id

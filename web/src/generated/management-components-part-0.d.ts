@@ -104,7 +104,10 @@ export interface Part0 {
             fields?: components["schemas"]["SiteField"][];
             /** @default false */
             protected: boolean;
-            /** @default true */
+            /**
+             * @description 网页仅在已验证流程可用且管理员允许时启用。初次接入、修复和需要人工登录时不可选入业务查询。
+             * @default false
+             */
             enabled: boolean;
             allowed_origins?: string[];
             expected_version?: number;
@@ -164,7 +167,10 @@ export interface Part0 {
             fields: components["schemas"]["SiteField"][];
             /** @default false */
             protected: boolean;
-            /** @default true */
+            /**
+             * @description 网页仅在已验证流程可用且管理员允许时启用。初次接入、修复和需要人工登录时不可选入业务查询。
+             * @default false
+             */
             enabled: boolean;
             allowed_origins?: string[];
             method?: {
@@ -190,12 +196,13 @@ export interface Part0 {
             login_origins?: string[];
             /** @enum {string} */
             scope: "public" | "project";
+            flow: components["schemas"]["SiteWorkflow"];
         };
         SiteTask: {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "analysis" | "login" | "trial";
+            kind: "analysis" | "login" | "trial" | "repair";
             /** @enum {string} */
             state: "pending" | "running" | "waiting_user" | "complete" | "error" | "expired" | "cancelled";
             input: {
@@ -260,6 +267,17 @@ export interface Part0 {
             region?: string;
             /** Format: date-time */
             current_time?: string;
+            /**
+             * @description 显式参数的执行模式。
+             * @enum {string}
+             */
+            mode?: "read" | "query";
+            requested_outputs?: string[];
+            /**
+             * @description 忽略已有流程，重新学习并独立重放核验。
+             * @default false
+             */
+            relearn: boolean;
         } & unknown;
         SiteControl: {
             /** @enum {string} */
@@ -734,6 +752,7 @@ export interface Part0 {
                 administrator: string;
                 /** Format: uuid */
                 model_endpoint_id: string | null;
+                background?: boolean;
             };
             routes_version: number;
             endpoints: {
@@ -1055,6 +1074,20 @@ export interface Part0 {
                 recent_hot: number;
                 as_of: number;
             };
+        };
+        SiteWorkflow: {
+            /** @enum {string} */
+            state: "unverified" | "learning" | "ready" | "repairing" | "needs_login" | "blocked";
+            version: number;
+            /** Format: uuid */
+            task_id: string | null;
+            error: {
+                code: string | null;
+                message?: string | null;
+            } | null;
+            /** Format: date-time */
+            verified_at: string | null;
+            attempts: number;
         };
         /** RuntimeDiagnosticsResponse */
         "runtime-diagnostics.schema": {
@@ -1447,6 +1480,7 @@ export interface Part0 {
                 summary?: number;
                 site_analysis?: number;
                 site_trial?: number;
+                site_repair?: number;
             };
             series?: {
                 /** Format: date-time */
@@ -1456,6 +1490,7 @@ export interface Part0 {
                 summary: number;
                 site_analysis?: number;
                 site_trial?: number;
+                site_repair?: number;
             }[];
             /** Format: date-time */
             from: string;

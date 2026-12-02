@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import {assert} from './proof.mjs';
-import {setup,close,admin,project,upstream,sleep} from './context.mjs';
+import {setup,close,admin,project,upstream,sleep,recorded} from './context.mjs';
 
 let made,category;
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
@@ -32,7 +32,8 @@ test('Firefox verifies scoped dates, recovers from an unrelated time note and re
    assert.ok(!task.result.result.body.includes('周边地区'));
    assert.equal(task.result.result.facts.find(f=>f.field==='date').date_context.date,'2026-12-01');
    if(scenario.detached){
-    assert.equal(task.result.verification_retries,1,'the first unrelated note must be rejected before correction');
+    await recorded(task.id);const exported=await admin('requests/'+task.id+'/export');
+    assert.ok(exported.payloads.some(p=>p.span.stage==='site_step'&&p.input.verification_feedback),'the learning phase rejects the unrelated note before a fresh independent replay');
     assert.ok(!task.result.result.body.includes('数据来源'),'the unqualified note is removed while its scoped timestamp remains');
    }
   }

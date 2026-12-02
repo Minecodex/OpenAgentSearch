@@ -146,7 +146,7 @@ function siteMaterialPages(spans: Entity[], calls: Entity[], details: Entity[], 
   const siteSpans = spans.filter(span => span.stage === "site_query");
   if (!siteSpans.length) return [];
   const notes = rows(history.evidence?.sites);
-  const queries = history.operation === "site_trial" ? savedTrialQueries(history.response, history.evidence) :
+  const queries = ["site_trial", "site_repair"].includes(history.operation || "") ? savedTrialQueries(history.response, history.evidence) :
     notes.filter(row => row.page_id && (row.status === "complete" || row.status === "error")).map(row => ({
       ...row, ...(object(row.result) ? row.result : {verified: false}),
     }));

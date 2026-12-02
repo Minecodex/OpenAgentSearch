@@ -190,7 +190,8 @@ impl Run<'_> {
                     }
                     let mut source = page.clone();
                     source["query_mode"] = json!(query_mode(query));
-                    source["requested_outputs"] = query["requested_outputs"].clone();
+                    source["requested_outputs"] =
+                        json!(oas_domain::site_flow::outputs(&query["requested_outputs"]));
                     tasks.push((source, parameters, constraints));
                 }
             }

@@ -1,3 +1,5 @@
+mod completion;
+mod repair;
 mod tasks;
 use crate::{
     App,

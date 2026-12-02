@@ -13,7 +13,7 @@ export function RequestParameters({
   project?: Entity | null;
 }) {
   const { t } = useApp();
-  if (op === "site_analysis" || op === "site_trial") {
+  if (op === "site_analysis" || op === "site_trial" || op === "site_repair") {
     const rows: [string, string][] = [];
     if (input.url) rows.push([t("网页地址", "Webpage URL"), input.url]);
     if (input.query) rows.push([t("样例问题", "Sample question"), input.query]);

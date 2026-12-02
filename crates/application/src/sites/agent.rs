@@ -3,13 +3,13 @@ use oas_domain::sites::safe_action;
 use std::collections::HashSet;
 
 impl Run<'_> {
-    pub(super) async fn site_run_page(
+    pub(super) async fn site_page_attempt(
         &self,
         page: &Value,
         parameters: &Value,
         constraints: &Value,
         question: &str,
-        wait_close: bool,
+        execution: PageExecution<'_>,
     ) -> Result<Value> {
         let (span, started) = self.begin(
             "site_query",
@@ -18,6 +18,14 @@ impl Run<'_> {
         let call = id();
         if let Some(detail) = self.journal.lock().unwrap().span(&span) {
             detail["diagnostics"]["call_id"] = json!(call);
+            detail["diagnostics"]["workflow_execution"] =
+                json!(if page["target_url"].is_string() {
+                    "direct_read"
+                } else if execution.recipe.is_some() {
+                    "replay"
+                } else {
+                    "learning"
+                });
         }
         if let Some(endpoint) = self
             .snapshot
@@ -39,7 +47,7 @@ impl Run<'_> {
             self.journal.lock().unwrap().add_call(record);
         }
         let mut result = self
-            .site_run_page_inner(page, parameters, constraints, question, &call, wait_close)
+            .site_run_page_inner(page, parameters, constraints, question, &call, execution)
             .await;
         let mut output =
             json!({"page_id":page["id"],"error":result.as_ref().err().map(|e|&e.code)});
@@ -79,13 +87,18 @@ impl Run<'_> {
         constraints: &Value,
         question: &str,
         call: &str,
-        wait_close: bool,
+        execution: PageExecution<'_>,
     ) -> Result<Value> {
+        let PageExecution {
+            wait_close,
+            recipe,
+            learning_feedback,
+            dispatched,
+        } = execution;
         let opened = self
-            .site_io(
-                "open",
-                &json!({"page_id":page["id"],"target_url":page["target_url"],"manual":false}),
-            )
+            .bounded(self.engine.transport.site(SiteInvocation{background:self.engine.background,dispatched,
+                action:"open",input:&json!({"page_id":page["id"],"target_url":page["target_url"],"manual":false}),snapshot:self.snapshot,
+                scheduler:&self.engine.scheduler,request:self.request,deadline:self.deadline,cancel:&self.cancel}))
             .await?;
         if let Some(record) = self.journal.lock().unwrap().call(call) {
             record["sent"] = json!(true);
@@ -102,9 +115,17 @@ impl Run<'_> {
         let mut verification_feedback = Value::Null;
         let mut verification_retries = 0;
         let read = page["query_mode"] == "read";
+        let direct = read
+            && page["target_url"].is_string()
+            && constraints.as_object().is_some_and(|c| c.is_empty());
+        let mut learner = Some(oas_domain::site_flow::Learner::default());
+        let mut cursor = 0;
         'turns: for _ in 0..32 {
             if self.cancel.is_cancelled() {
                 return Err(Error::cancelled());
+            }
+            if observation["human_challenge"].is_string() {
+                return Err(oas_domain::site_flow::human_required());
             }
             if observation["auth_wall"] == true {
                 let _ = self
@@ -126,10 +147,26 @@ impl Run<'_> {
             {
                 return Err(sites::failed("SITE_ACTION_FORBIDDEN"));
             }
-            let step=self.site_json("site_step",json!({"query":question,"page_title":page["name"],"parameters":parameters,
-                "constraints":constraints,"mode":if read {"read"}else{"query"},"requested_outputs":page["requested_outputs"],"observation":observation,"submission_id":submission,"history":actions,"verification_feedback":verification_feedback,"verified_example":page["method"]}),
+            let step = if direct {
+                let node = observation["results"]
+                    .as_array()
+                    .and_then(|r| r.first())
+                    .ok_or_else(|| sites::failed("SITE_RESULT_UNVERIFIED"))?;
+                json!({"action":{"action":"finish"},"facts":[],"content_refs":[node["ref"]],"empty":false,"empty_ref":null})
+            } else if let Some(recipe) = recipe {
+                oas_domain::site_flow::decision(
+                    recipe,
+                    &mut cursor,
+                    &observation,
+                    parameters,
+                    constraints,
+                )?
+            } else {
+                self.site_json("site_step",json!({"query":question,"page_title":page["name"],"parameters":parameters,
+                "constraints":constraints,"mode":if read {"read"}else{"query"},"requested_outputs":page["requested_outputs"],"observation":observation,"submission_id":submission,"history":actions,"verification_feedback":verification_feedback,"learning_feedback":learning_feedback,"verified_example":page["method"]}),
                 |value| step_valid(value, parameters, constraints, &observation)&&
-                    (value["action"]["action"]!="finish"||read||submission.is_some())).await?;
+                    (value["action"]["action"]!="finish"||read||submission.is_some())).await?
+            };
             if step["error"].is_string() {
                 return Err(sites::failed("SITE_QUERY_UNSUPPORTED"));
             }
@@ -219,10 +256,22 @@ impl Run<'_> {
                     } else {
                         guard.cleanup(Some(handle["account_id"].is_string()));
                     }
-                    self.site_material(call, page, &value, archive.unwrap_or(Value::Null));
+                    let candidate = if recipe.is_none() && !direct {
+                        Some(
+                            learner
+                                .take()
+                                .ok_or_else(oas_domain::site_flow::failed)?
+                                .finish(&step, &observation, page, parameters, constraints)?,
+                        )
+                    } else {
+                        None
+                    };
+                    if recipe.is_some() || direct {
+                        self.site_material(call, page, &value, archive.unwrap_or(Value::Null));
+                    }
                     return Ok(
                         json!({"page_id":page["id"],"page_version":page["version"],"parameters":parameters,"constraints":constraints,
-                    "result":value,"actions":actions,"verification_retries":verification_retries,"verified":true,"browser_job":handle["diagnostics"]}),
+                    "result":value,"actions":actions,"verification_retries":verification_retries,"verified":true,"browser_job":handle["diagnostics"],"_flow_recipe":candidate,"flow_replay":recipe.is_some()}),
                     );
                 }
                 let values = observation["controls"]
@@ -285,6 +334,12 @@ impl Run<'_> {
                         break;
                     }
                     return Err(error);
+                }
+                if recipe.is_none() {
+                    learner
+                        .as_mut()
+                        .ok_or_else(oas_domain::site_flow::failed)?
+                        .record(action, &step, &observation, parameters)?;
                 }
                 let mut recorded = action.clone();
                 if navigation.is_some() {

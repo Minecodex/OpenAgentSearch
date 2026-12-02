@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[path = "site_cases/dispatch.rs"]
 mod dispatch;
+#[path = "site_cases/flows.rs"]
+mod flows;
 #[path = "site_cases/history.rs"]
 mod history;
 #[path = "site_cases/migration.rs"]
@@ -100,7 +102,7 @@ async fn fixture() -> (Repository, String) {
 }
 
 #[tokio::test]
-async fn management_task_expiry_and_account_lease_cover_five_minutes() {
+async fn management_task_expiry_and_account_lease_cover_two_minutes() {
     let (repo, project_id) = fixture().await;
     let project = Some(uuid::Uuid::parse_str(&project_id).unwrap());
     for kind in ["analysis", "trial"] {
@@ -112,7 +114,7 @@ async fn management_task_expiry_and_account_lease_cover_five_minutes() {
             chrono::DateTime::parse_from_rfc3339(task["created_at"].as_str().unwrap()).unwrap();
         let expires =
             chrono::DateTime::parse_from_rfc3339(task["expires_at"].as_str().unwrap()).unwrap();
-        assert!((expires - created).num_seconds() >= 359);
+        assert!((expires - created).num_seconds() >= 179);
     }
     let account = repo
         .site_save(
@@ -144,13 +146,13 @@ async fn management_task_expiry_and_account_lease_cover_five_minutes() {
             aid,
             false,
             &id(),
-            305000,
+            125000,
         )
         .await
         .unwrap();
     let seconds:f64=sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM lease_until-now())::double precision FROM site_sessions WHERE account_id=$1")
         .bind(uuid::Uuid::parse_str(aid).unwrap()).fetch_one(&repo.pool).await.unwrap();
-    assert!(seconds > 300.0, "lease was truncated: {seconds}");
+    assert!(seconds > 120.0, "lease was truncated: {seconds}");
     repo.site_release(project, &binding, None, None, false)
         .await
         .unwrap();

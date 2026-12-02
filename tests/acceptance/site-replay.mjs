@@ -2,7 +2,7 @@ import {test,before,after} from 'node:test';
 import {writeFile} from 'node:fs/promises';
 import {assert} from './proof.mjs';
 import {secureSiteFixture,siteReplayAssetRequests} from '../site-fixture.mjs';
-import {setup,close,admin,project,business,recorded,upstream,sleep,server} from './context.mjs';
+import {setup,close,admin,project,business,recorded,upstream,sleep,server,learnWorkflow} from './context.mjs';
 
 let made,category,page,tls,account,member;
 const fields=[{key:'city',label:'City',type:'text',required:true},{key:'date',label:'Date',type:'date',required:true},{key:'metric',label:'Metric',type:'enum',choices:['Temperature','Rain']}];
@@ -54,7 +54,7 @@ test('schema-invalid tool plans preserve valid query groups across one correctio
  assert.equal(attempts[1].input._correction.retain_groups.length,1);
  assert.deepEqual(attempts[1].input._correction.retain_groups[0].parameters,attempts[1].output.pages[0].queries[0].parameters);
  assert.deepEqual(attempts[1].output.pages[0].queries[0].requested_outputs,['Weather','Temperature']);
- assert.equal(value.calls.filter(c=>c.stage==='site_query').length,1);
+ assert.equal(value.calls.filter(c=>c.stage==='site_query').length,2,'a cold learned query is independently replayed before activation');
  const started=await admin(path('trials'),{page_id:page.id,query:'Beijing weather tool-schema-drop-valid'},'POST',202);
  const failed=await task(started.id,'error');assert.equal(failed.error.code,'SITE_MODEL_INVALID');
  assert.equal(failed.error.details.reason,'retained_query_changed');
@@ -83,8 +83,8 @@ test('verified trial archives same-submission HTML and MD with passive resources
   assert.match(view.srcdoc,/data:image\/png/);assert.match(view.srcdoc,/32,\s*64,\s*96/);
  }
  assert.equal(calls.size,2);assert.deepEqual([...dates].sort(),['2026-11-29','2026-11-30']);
- assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='style'&&r.case==='trial').length,2,'one style response per navigation; archiving never refetches');
- assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='image'&&r.case==='trial').length,2);
+ assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='style'&&r.case==='trial').length,4,'two groups each navigate once for learning and once for independent replay; archiving never refetches');
+ assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='image'&&r.case==='trial').length,4);
  const wire=JSON.stringify(result.result);assert.ok(!wire.includes('srcdoc')&&!wire.includes('archive_body')&&!wire.includes('<!DOCTYPE'),'private archival transport is not returned in the task result');
 });
 
@@ -103,7 +103,8 @@ test('a truncated snippet source keeps its exact final projection beside the can
  const brief=await project({name:'Site snippet projection',summary_snippets_only:true,body_limit:37});
  const prefix='projects/'+brief.project.id+'/site-';
  const group=await admin(prefix+'categories',{name:'Weather',description:'Weather forecast'},'POST',201);
- await admin(prefix+'pages',{...input('Projected weather',upstream+'/site/weather?replay=projection'),category_id:group.id},'POST',201);
+ const projectedPage=await admin(prefix+'pages',{...input('Projected weather',upstream+'/site/weather?replay=projection'),category_id:group.id},'POST',201);
+ await learnWorkflow(brief.project.id,projectedPage);
  const result=await business(brief,'summary',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});
  assert.equal(result.data.sources.length,1);const source=result.data.sources[0];assert.equal(source.kind,'snippet');
  const {value:exported,entries}=await replay(result.request_id),original=entries.find(row=>row.material.material_role==='site_result')?.material;
@@ -152,17 +153,19 @@ test('ordinary trial text, model observation and webpage replay exclude hidden d
 });
 
 test('protected direct reads archive only business content and revoke both text and layout access',async()=>{
- account=await admin(path('accounts'),{name:'Replay member',username:'replay-member',expected_identity:'replay-member',enabled:true,secret_action:'replace',secret:{password:'site-test-password'}},'POST',201);
+ account=await admin(path('accounts'),{name:'Replay member',username:'replay-member',expected_identity:'replay-member',enabled:true,secret_action:'keep'},'POST',201);
  member=await admin(path('pages'),input('Private replay','https://host.docker.internal:18884/site/member',{protected:true,account_id:account.id}),'POST',201);
  const denied=await admin(path('trials'),{page_id:member.id,query:'Beijing weather'},'POST',202);
  let stopped;for(let n=0;n<150;n++){stopped=await admin(path('tasks/'+denied.id));if(stopped.state==='error')break;await sleep(100);}assert.equal(stopped.state,'error');
  assert.equal((await replay(denied.id)).entries.length,0,'an authentication wall is never archived as business content');
+ account=await admin(path('accounts/'+account.id),{name:account.name,username:account.username,expected_identity:account.expected_identity,enabled:true,expected_version:account.version,secret_action:'replace',secret:{password:'site-test-password'}},'PUT');
  const started=await admin(path('login'),{page_id:member.id},'POST',202);await task(started.id,'waiting_user');
  const observed=await admin(path('tasks/'+started.id+'/observe'));
  for(const name of ['username','password']){const field=observed.controls.find(control=>control.name===name);assert.ok(field);await admin(path('tasks/'+started.id+'/control'),{document_id:observed.document_id,ref:field.ref,credential_ref:name});}
  await admin(path('tasks/'+started.id+'/control'),{document_id:observed.document_id,kind:'key',key:'Return'});
  let signed;for(let n=0;n<150;n++){signed=await admin(path('tasks/'+started.id+'/observe'));if(!signed.auth_wall&&signed.results.some(r=>r.text.includes('Member forecast')))break;await sleep(100);}
  await admin(path('tasks/'+started.id+'/finish'),{expected_identity:'replay-member'});
+ await learnWorkflow(made.project.id,member,{query:'Read member forecast',mode:'read',parameters:{},constraints:{document:'Member forecast'}});
  const result=await business(made,'content',{url:member.url+'?long=1&replay=private'});
  const {entries}=await replay(result.request_id);assert.equal(entries.length,1);
  const material=entries[0].material;assert.match(material.text,/Protected paragraph 120/);assert.match(material.body,/Member forecast/);

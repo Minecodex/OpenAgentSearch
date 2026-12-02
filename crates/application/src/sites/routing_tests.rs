@@ -32,6 +32,8 @@ impl Transport for Planner {
                 Ok(catalog)
             }
             "geo" | "authorize" => Ok(json!({})),
+            "flow_load" => Ok(test_workflow(call.input)),
+            "flow_failure" => Ok(json!({"queued":false})),
             "open" => {
                 self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Err(oas_domain::sites::failed("SITE_BROWSER_UNAVAILABLE"))
@@ -80,6 +82,13 @@ fn plan(queries: Vec<Value>) -> Value {
 fn group(params: Value, constraints: Value) -> Value {
     json!({"parameters":params,"constraints":constraints})
 }
+fn test_workflow(input: &Value) -> Value {
+    let page = &input["page"];
+    json!({"version":1,"recipes":[{"version":1,"definition":oas_domain::site_flow::definition(page),"mode":page["query_mode"],
+        "parameter_keys":input["parameters"].as_object().map(|m|m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+        "constraint_keys":input["constraints"].as_object().map(|m|m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],
+        "steps":[],"facts":input["constraints"].as_object().into_iter().flatten().map(|(field,_)|json!({"field":field,"target":{"path":"main","tag":"main"}})).collect::<Vec<_>>(),"content":[{"path":"main","tag":"main"}]}]})
+}
 struct DocumentSource {
     twin: bool,
 }
@@ -116,12 +125,15 @@ impl Transport for DocumentSource {
     async fn site(&self, call: SiteInvocation<'_>) -> Result<Value> {
         let url = "https://example.org/weather";
         Ok(match call.action {
+            "flow_load" => test_workflow(call.input),
+            "flow_failure" | "flow_block" => json!({"queued":false}),
+            "flow_publish" => json!({"state":"ready","version":1}),
             "catalog" if self.twin => {
                 json!({"categories":[{"id":"public","name":"Report"},{"id":"private","name":"Report"}],
                 "pages":(["public","private"].map(|scope|json!({"id":format!("{scope}-page"),"category_id":scope,"name":scope,"enabled":true,"url":url,"account_id":scope,"protected":true,"version":1,"fields":[]})))})
             }
             "open" if self.twin => {
-                json!({"handle":{"page_id":call.input["page_id"],"page_version":1,"url":url},"observation":{"document_id":"doc","url":url,"controls":[],"results":[{"ref":"doc:1","text":"York"}]}})
+                json!({"handle":{"page_id":call.input["page_id"],"page_version":1,"url":url},"observation":{"document_id":"doc","url":url,"controls":[],"results":[{"ref":"doc:1","text":"York","locator":{"path":"main","tag":"main"}}]}})
             }
             "verify" if self.twin => {
                 let body = format!(
@@ -136,7 +148,7 @@ impl Transport for DocumentSource {
                 json!({"pages":[{"id":"forecast","name":"Weather","enabled":true,"url":url,"protected":true,"version":1,"fields":[{"key":"city","label":"City","type":"text","required":false}]}]})
             }
             "open" => {
-                json!({"handle":{"page_id":"forecast","page_version":1,"url":url},"observation":{"document_id":"doc","url":url,"controls":[],"results":[{"ref":"doc:1","text":"Selected result"}]}})
+                json!({"handle":{"page_id":"forecast","page_version":1,"url":url},"observation":{"document_id":"doc","url":url,"controls":[],"results":[{"ref":"doc:1","text":"Selected result","locator":{"path":"main","tag":"main"}}]}})
             }
             "verify" => {
                 let full = call.input["input"]["full_read"] == true;
@@ -233,7 +245,12 @@ async fn explicit_empty_trial_still_requires_submission_and_content_reads_the_fu
         .site_task(
             "trial",
             json!({"page_id":"forecast","parameters":{},"query":"Forecast"}),
-            snap.clone(),
+            {
+                let mut admin = snap.clone();
+                admin.site_execution =
+                    oas_domain::SiteExecution::Administration { project_id: None };
+                admin
+            },
             context(),
         )
         .await;
@@ -466,7 +483,12 @@ async fn same_url_from_distinct_accounts_keeps_both_business_list_items() {
         .site_task(
             "trial",
             json!({"page_id":"public-page","query":"Reports from York"}),
-            snap.clone(),
+            {
+                let mut admin = snap.clone();
+                admin.site_execution =
+                    oas_domain::SiteExecution::Administration { project_id: None };
+                admin
+            },
             ExecutionContext {
                 request_id: "trial-replay".into(),
                 ui_language: "en".into(),
