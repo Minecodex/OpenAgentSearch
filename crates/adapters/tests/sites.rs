@@ -98,6 +98,64 @@ async fn fixture() -> (Repository, String) {
     let made=repo.save("projects",None,json!({"name":"Site storage test","search_pools":[[BROWSER_SEARCH]],"reader_pools":[[BROWSER_READER]],"rewrite_count":0})).await.unwrap();
     (repo, made["project"]["id"].as_str().unwrap().into())
 }
+
+#[tokio::test]
+async fn management_task_expiry_and_account_lease_cover_five_minutes() {
+    let (repo, project_id) = fixture().await;
+    let project = Some(uuid::Uuid::parse_str(&project_id).unwrap());
+    for kind in ["analysis", "trial"] {
+        let task = repo
+            .site_task_create(project, kind, "site-storage", json!({"query":"weather"}))
+            .await
+            .unwrap();
+        let created =
+            chrono::DateTime::parse_from_rfc3339(task["created_at"].as_str().unwrap()).unwrap();
+        let expires =
+            chrono::DateTime::parse_from_rfc3339(task["expires_at"].as_str().unwrap()).unwrap();
+        assert!((expires - created).num_seconds() >= 359);
+    }
+    let account = repo
+        .site_save(
+            project,
+            "accounts",
+            None,
+            json!({"name":"Long model wait","username":"member","enabled":true}),
+        )
+        .await
+        .unwrap();
+    let aid = account["id"].as_str().unwrap();
+    let initial = repo
+        .site_checkout(project, "https://weather.example", aid, true, &id(), 50000)
+        .await
+        .unwrap();
+    repo.site_release(
+        project,
+        &initial,
+        Some(json!("profile")),
+        Some(json!({"selector":"#identity","expected":"member"})),
+        false,
+    )
+    .await
+    .unwrap();
+    let binding = repo
+        .site_checkout(
+            project,
+            "https://weather.example",
+            aid,
+            false,
+            &id(),
+            305000,
+        )
+        .await
+        .unwrap();
+    let seconds:f64=sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM lease_until-now())::double precision FROM site_sessions WHERE account_id=$1")
+        .bind(uuid::Uuid::parse_str(aid).unwrap()).fetch_one(&repo.pool).await.unwrap();
+    assert!(seconds > 300.0, "lease was truncated: {seconds}");
+    repo.site_release(project, &binding, None, None, false)
+        .await
+        .unwrap();
+    repo.close().await;
+}
 #[tokio::test]
 async fn private_login_is_bound_to_its_creating_session_even_for_the_same_admin() {
     let (repo, project_id) = fixture().await;

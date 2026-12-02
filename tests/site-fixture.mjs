@@ -90,7 +90,16 @@ export async function siteHandler(req,res,url,input,raw){
   res.writeHead(200,{'Content-Type':'image/png'});res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2l8AAAAASUVORK5CYII=','base64'));return true;
  }
  if(url.pathname==='/v1/chat/completions'){
-  const value=model(input);if(value){json(res,toolReply(input,value,{prompt_tokens:400,completion_tokens:100}));return true;}
+  const value=model(input);if(value){
+   const user=input.messages?.find(m=>m.role==='user')?.content||'';
+   let task;try{task=JSON.parse(user);}catch{}
+   const name=input.tool_choice?.function?.name;
+   if(name==='oas_site_step'&&task?.query?.includes('long-model-wait')&&!task.history?.length||name==='oas_site_plan'&&task?.query?.includes('cancel-long-model')){
+    await new Promise(resolve=>{const timer=setTimeout(resolve,130000);res.once('close',()=>{clearTimeout(timer);resolve();});});
+    if(res.destroyed)return true;
+   }
+   json(res,toolReply(input,value,{prompt_tokens:400,completion_tokens:100}));return true;
+  }
  }
  if(!url.pathname.startsWith('/site/'))return false;
  if(url.pathname==='/site/flight-controls'){

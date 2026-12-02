@@ -209,7 +209,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 启动网页分析任务。 */
+        /**
+         * 启动网页分析任务。
+         * @description 总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。
+         */
         post: operations["startPublicSiteAnalysis"];
         delete?: never;
         options?: never;
@@ -245,7 +248,7 @@ export interface paths {
         put?: never;
         /**
          * 启动网页试查任务。
-         * @description 失败任务的 error.details 保留逐参数组的 parameters、constraints 和条件核验诊断，可通过同一任务标识查看请求记录。日期核验可使用同一结果区域声明并与可见内容匹配的 date_context，事实与正文保留其来源时间。
+         * @description 总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。
          */
         post: operations["startPublicSiteTrial"];
         delete?: never;
@@ -604,7 +607,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 启动网页分析任务。 */
+        /**
+         * 启动网页分析任务。
+         * @description 总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。
+         */
         post: operations["startSiteAnalysis"];
         delete?: never;
         options?: never;
@@ -640,7 +646,7 @@ export interface paths {
         put?: never;
         /**
          * 启动网页试查任务。
-         * @description 失败任务的 error.details 保留逐参数组的 parameters、constraints 和条件核验诊断，可通过同一任务标识查看请求记录。日期核验可使用同一结果区域声明并与可见内容匹配的 date_context，事实与正文保留其来源时间。
+         * @description 总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。
          */
         post: operations["startSiteTrial"];
         delete?: never;

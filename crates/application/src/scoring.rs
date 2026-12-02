@@ -8,7 +8,12 @@ use std::{collections::HashSet, time::Instant};
 impl Run<'_> {
     pub async fn model(&self, task: &str, input: &Value) -> Result<CallOutput> {
         self.site_validate_access(task.starts_with("site_")).await?;
-        let endpoint = self.model_endpoint()?.clone();
+        let mut endpoint = self.model_endpoint()?.clone();
+        endpoint.timeout_ms = oas_domain::sites::model_timeout_ms(
+            self.snapshot.site_execution,
+            task,
+            endpoint.timeout_ms,
+        );
         let mut payload = self.model_input(input);
         let mut invalid = Value::Null;
         for attempt in 0..if task == "score" || task.starts_with("site_") {
