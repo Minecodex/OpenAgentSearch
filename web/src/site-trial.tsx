@@ -71,7 +71,7 @@ export function SiteTrial({ project, page, close }: {
         {t("查看请求记录", "View request record")}
       </Link>}
       <Field label={t("样例问题", "Sample question")} value={query} change={setQuery} multiline disabled={busy || loading}
-        hint={t("已有流程会直接重放；首次学习会独立重放核验，成功后自动启用。总预算 120 秒，最多尝试 3 轮。", "Saved workflows replay directly. A newly learned workflow must pass an independent replay before activation. Total budget: 120 seconds, up to 3 attempts.")} />
+        hint={t("已有流程会直接重放；首次学习会独立重放核验，成功后自动启用。总预算 5 分钟，最多尝试 3 轮。", "Saved workflows replay directly. A newly learned workflow must pass an independent replay before activation. Total budget: 5 minutes, up to 3 attempts.")} />
       <Field label={t("调用方地区", "Caller region")} value={region} change={setRegion} disabled={busy || loading}
         hint={t("可选，用于补充问题中未明确的地点，例如中国广东广州。", "Optional context for locations not specified in the question, such as Guangzhou, Guangdong, China.")} />
       {(loading || busy || task.data?.state === "cancelled") && <div className="site-trial-state" role="status">

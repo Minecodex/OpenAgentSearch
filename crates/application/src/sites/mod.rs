@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod action_tests;
 mod agent;
 #[cfg(test)]
 mod analysis_tests;

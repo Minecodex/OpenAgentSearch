@@ -23,7 +23,7 @@
 - [已验证查询流程与自动修复](06-query-workflows.md)
 - [站点管理契约](../plan1/contracts/site.openapi.yaml)、[管理 OpenAPI](../plan1/contracts/management.openapi.yaml)、[业务 OpenAPI](../plan1/contracts/business.openapi.yaml)
 
-列表仍为 15 秒、综合为 45 秒、正文为 15 秒。分析和试查是独立的可取消任务，执行预算为 120 秒。人工登录最多 15 分钟，不延长业务请求。
+列表仍为 15 秒、综合为 45 秒、正文为 15 秒。分析和试查是独立的可取消任务，执行预算为 300 秒。人工登录最多 15 分钟，不延长业务请求。
 
 ## 离线 Demo
 

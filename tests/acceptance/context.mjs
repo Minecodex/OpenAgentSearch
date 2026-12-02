@@ -45,7 +45,7 @@ export async function business(made,op,input,expected=200,headers={}){
 export const recorded=id=>settled(base,id,{Cookie:cookie});
 export async function learnWorkflow(owner,page,input={query:'Beijing weather'}){
  const root=(owner?'projects/'+owner+'/':'')+'site-';
- const started=await admin(root+'trials',{page_id:page.id,...input},'POST',202),until=Date.now()+130000;
+ const started=await admin(root+'trials',{page_id:page.id,...input},'POST',202),until=Date.now()+310000;
  while(Date.now()<until){
   const task=await admin(root+'tasks/'+started.id);
   if(['complete','error','cancelled','expired'].includes(task.state)){

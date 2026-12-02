@@ -422,9 +422,9 @@ test('failed proof suggests only visible result nodes that actually match the re
  assert.equal(evidence.mismatches[0].candidates.length,1);
 });
 
-function observationFixture(custom=[],rows=[],focused=null){
+function observationFixture(custom=[],rows=[],focused=null,owned={}){
  const context=vm.createContext({oasDocument:'doc',innerWidth:1440,innerHeight:1000,location:{href:'https://weather.example/'},window:{},
-  document:{readyState:'complete',title:'Weather',activeElement:focused,addEventListener(){},querySelectorAll:selector=>selector==='div,span,li'?custom:selector.startsWith('h1,h2,h3,p,')?rows.filter(node=>node.matches(selector.split(',').map(s=>s.trim().split(/[ >]+/).at(-1)).join(','))):selector.startsWith('input:not')&&focused?[focused]:[]},
+  document:{readyState:'complete',title:'Weather',activeElement:focused,addEventListener(){},getElementById:id=>owned[id]||null,querySelectorAll:selector=>selector==='div,span,li'?custom:selector.startsWith('h1,h2,h3,p,')?rows.filter(node=>node.matches(selector.split(',').map(s=>s.trim().split(/[ >]+/).at(-1)).join(','))):selector.startsWith('input:not')&&focused?[focused]:[]},
   MutationObserver:class{observe(){}},getComputedStyle:()=>({visibility:'visible',display:'block',cursor:'pointer'})});
  vm.runInContext(readFileSync(new URL('../apps/browser-worker/src/native/site-dom.js',import.meta.url),'utf8'),context);
  return {context,observe:()=>vm.runInContext('oasSiteObserve',context)({})};
@@ -461,7 +461,9 @@ test('semantic address text is observable and exact autocomplete candidates stay
  assert.ok(observe().results.some(r=>r.text.includes('SE1 8SW')),'semantic address text must be available as result evidence');
  const field=observationNode('INPUT','');field.type='text';field.value='上海虹桥';
  const candidate=observationNode('DIV','上海虹桥\nshanghaihongqiao');
- const observed=observationFixture([...Array.from({length:220},(_,i)=>observationNode('DIV','Menu '+i)),candidate],[],field).observe();
+ const popup=observationNode('UL','');popup.contains=node=>node===candidate;popup.matches=selector=>selector==='[role=listbox]';
+ field.getAttribute=name=>name==='aria-controls'?'choices':name==='placeholder'?'Search city':null;
+ const observed=observationFixture([...Array.from({length:220},(_,i)=>observationNode('DIV','Menu '+i)),candidate],[],field,{choices:popup}).observe();
  const suggestion=observed.controls.find(c=>c.label.startsWith('上海虹桥'));
  assert.ok(suggestion,'an open matching candidate cannot disappear behind the control cap');
  assert.equal(suggestion.candidate_for,observed.controls.find(c=>c.tag==='input').ref);

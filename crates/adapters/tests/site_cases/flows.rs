@@ -312,6 +312,17 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
     );
     let repair = repo.site_flow_claim().await.unwrap().unwrap();
     let rid = repair["id"].as_str().unwrap();
+    let seconds: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM expires_at-now())::double precision FROM site_tasks WHERE id=$1",
+    )
+    .bind(uuid::Uuid::parse_str(rid).unwrap())
+    .fetch_one(&repo.pool)
+    .await
+    .unwrap();
+    assert!(
+        seconds > 350.0 && seconds <= 360.0,
+        "repair execution expiry was truncated: {seconds}"
+    );
     repo.site_flow_begin(owner, rid).await.unwrap();
     let mut disabled = definition;
     disabled["expected_version"] = active["version"].clone();

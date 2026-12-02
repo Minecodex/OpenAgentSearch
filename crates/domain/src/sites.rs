@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const PROFILE_LIMIT: usize = 64 * 1024 * 1024;
 pub const LOGIN_TTL_SECONDS: i64 = 900;
-pub const TASK_BUDGET_SECONDS: u64 = 120;
+pub const TASK_BUDGET_SECONDS: u64 = 300;
 pub const TASK_TTL_SECONDS: i64 = TASK_BUDGET_SECONDS as i64 + 60;
 pub const TASK_JOB_TTL_MS: u64 = TASK_BUDGET_SECONDS * 1000 + 5000;
 
@@ -369,7 +369,7 @@ mod tests {
             },
         ] {
             for task in ["site_analyze", "site_plan", "site_step"] {
-                assert_eq!(model_timeout_ms(execution, task, 24000), 120000);
+                assert_eq!(model_timeout_ms(execution, task, 24000), 300000);
             }
             for task in ["site_login_step", "rewrite", "synthesis", "cache_summary"] {
                 assert_eq!(model_timeout_ms(execution, task, 24000), 24000);
@@ -379,9 +379,9 @@ mod tests {
             model_timeout_ms(crate::SiteExecution::Business, "site_step", 24000),
             24000
         );
-        assert_eq!(TASK_BUDGET_SECONDS, 120);
-        assert_eq!(TASK_TTL_SECONDS, 180);
-        assert_eq!(TASK_JOB_TTL_MS, 125000);
+        assert_eq!(TASK_BUDGET_SECONDS, 300);
+        assert_eq!(TASK_TTL_SECONDS, 360);
+        assert_eq!(TASK_JOB_TTL_MS, 305000);
     }
     #[test]
     fn login_receivers_accept_only_exact_https_origins() {

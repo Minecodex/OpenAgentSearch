@@ -175,8 +175,9 @@ const oasSiteControlLabel=node=>[oasSiteName(node),node.matches('input[type=subm
 function oasSiteHints(node,attributes){
   return attributes.map(key=>node.getAttribute(key)||'').join(' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_/.-]/g,' ');
 }
-function oasSiteUnsafeControl(node){
-  return oasSiteMutation.test(oasSiteControlLabel(node)) ||
+function oasSiteUnsafeControl(node){return oasSiteUnsafeLabel(node,oasSiteControlLabel(node));}
+function oasSiteUnsafeLabel(node,label){
+  return oasSiteMutation.test(label) ||
     oasSiteAccount.test(oasSiteHints(node,['id','name','aria-label','autocomplete','href','formaction','action']));
 }
 function oasSiteQueryForm(form){
@@ -187,12 +188,13 @@ function oasSiteQueryForm(form){
     members.some(n=>n.matches('input[type=search],[role=searchbox]')||oasSiteQuery.test(oasSiteControlLabel(n)))||
     [...form.querySelectorAll('a,[role=button]')].some(n=>oasSiteQuery.test(oasSiteControlLabel(n)));
 }
-function oasSiteQueryField(node){
+function oasSiteQueryField(node){return oasSiteQueryFieldLabel(node,oasSiteControlLabel(node));}
+function oasSiteQueryFieldLabel(node,label){
   if(!node.matches('input,select,textarea,[role=combobox],[role=searchbox],[contenteditable=true]')||
-    ['hidden','submit','button','reset','image','file','password'].includes(node.type)||oasSiteSensitive(node)||oasSiteUnsafeControl(node))return false;
+    ['hidden','submit','button','reset','image','file','password'].includes(node.type)||oasSiteSensitive(node)||oasSiteUnsafeLabel(node,label))return false;
   const scope=node.form||node.closest('form,[role=form],[role=search]');
   if(scope)return oasSiteQueryForm(scope);
-  const hint=oasSiteControlLabel(node)+' '+oasSiteHints(node,['id','name','placeholder']);
+  const hint=label+' '+oasSiteHints(node,['id','name','placeholder']);
   return node.matches('[role=searchbox],input[type=search]')||oasSiteQuery.test(hint)||oasSiteQueryFilter.test(hint)||!!oasSiteSearchWidget(node);
 }
 const oasSiteWidgetSelector='.search,.search-box,.searchbox,.search-form,.search-widget';
@@ -201,7 +203,7 @@ function oasSiteSearchWidget(node){
   if(!scope||scope.closest('form,[role=form]'))return null;
   const fields=[...scope.querySelectorAll('input:not([type=hidden]),textarea,select')];
   if(fields.length!==1||!['text','search'].includes(fields[0].type)||oasSiteSensitive(fields[0])||oasSiteUnsafeControl(fields[0]))return null;
-  if([...scope.querySelectorAll('button,a,[role=button]')].some(oasSiteUnsafeControl))return null;
+  if([...scope.querySelectorAll('button,a,[role=button]')].some(node=>oasSiteUnsafeControl(node)))return null;
   const icons=[...scope.querySelectorAll('img')].filter(img=>oasSiteVisible(img)&&
     (oasSiteQuery.test(img.alt||img.title||'')||/(?:^|\/)(?:search|find)(?:[-_]icon)?\.(?:png|svg|gif|webp)(?:[?#]|$)/i.test(img.getAttribute('src')||'')));
   return icons.length===1&&(node===fields[0]||node===icons[0])?{field:fields[0],icon:icons[0]}:null;
@@ -215,17 +217,39 @@ function oasSiteCalendarChoice(node,field){
   const label=oasSiteControlLabel(node);
   return /^(0?[1-9]|[12]\d|3[01])(?:日)?$/.test(label)||/^\d{4}-\d{2}-\d{2}$/.test(label);
 }
-function oasSiteQueryChoice(node){
-  const field=document.activeElement;
-  if(!field||!oasSiteQueryField(field)||!node.matches('li,div,span,a,[role=option]'))return false;
-  const list=node.closest('[role=listbox]');
+function oasSiteCandidateOwner(node,field=document.activeElement){
+  if(!field||!oasSiteQueryField(field)||!node.matches('li,div,span,a,[role=option]'))return null;
   const owner=field.getAttribute('aria-controls')||field.getAttribute('aria-owns');
-  if(list?.id&&owner?.split(/\s+/).includes(list.id)&&node.closest('[role=option]'))return true;
+  if(owner)return owner.split(/\s+/).some(id=>{
+    const popup=document.getElementById(id);
+    if(!popup||popup.contains(field)||!oasSiteVisible(popup)||!popup.contains(node))return false;
+    return popup.matches('[role=listbox]')||!!node.closest('[role=option]')||
+      /suggest|autocomplete|typeahead|dropdown/i.test([popup.id,popup.className].join(' '))||
+      ['list','both'].includes(field.getAttribute('aria-autocomplete'))||field.matches('[role=combobox]');
+  })?field:null;
+  const bounds=field.getBoundingClientRect();
+  for(let popup=node.parentElement,depth=0;popup&&depth<6&&!popup.matches('body,form,main,article');popup=popup.parentElement,depth++){
+    if(popup.contains(field)||!oasSiteVisible(popup))continue;
+    const hint=[popup.id,popup.className].join(' '),position=getComputedStyle(popup).position;
+    if(!/suggest|autocomplete|typeahead|dropdown/i.test(hint)&&!['absolute','fixed'].includes(position))continue;
+    if(popup.id&&[...document.querySelectorAll('[aria-controls],[aria-owns]')].some(other=>
+      other!==field&&[other.getAttribute('aria-controls'),other.getAttribute('aria-owns')].join(' ').split(/\s+/).includes(popup.id)))continue;
+    const rect=popup.getBoundingClientRect();
+    const adjacent=(rect.top>=bounds.bottom-8&&rect.top<=bounds.bottom+160)||(rect.bottom<=bounds.top+8&&rect.bottom>=bounds.top-160);
+    if(rect.right>bounds.left&&rect.left<bounds.right&&adjacent)return field;
+  }
+  return null;
+}
+function oasSiteQueryChoice(node){
+  const field=oasSiteCandidateOwner(node);
+  if(!field)return false;
+  if(node.closest('[role=listbox]')&&node.closest('[role=option]'))return true;
   const entered=String(field.value||'').trim().toLowerCase();
   return entered.length>=2&&entered===String(node.innerText||'').trim().split(/[\r\n]/)[0].trim().toLowerCase();
 }
-function oasSiteReadLink(node){
-  if(!node.matches('a[href]')||node.hasAttribute('download')||node.getAttributeNames().some(name=>/^on/i.test(name))||oasSiteUnsafeControl(node))return false;
+function oasSiteReadLink(node){return oasSiteReadLinkLabel(node,oasSiteControlLabel(node));}
+function oasSiteReadLinkLabel(node,label){
+  if(!node.matches('a[href]')||node.hasAttribute('download')||node.getAttributeNames().some(name=>/^on/i.test(name))||oasSiteUnsafeLabel(node,label))return false;
   const form=node.closest('form,[role=form],[role=search]');
   if(form&&!oasSiteQueryForm(form))return false;
   try{
@@ -236,28 +260,39 @@ function oasSiteReadLink(node){
       !!node.closest('main,article,section,table,li,[role=main],[role=listbox],[role=row]');
   }catch{return false;}
 }
-function oasSiteAllows(node,action){
-  if(oasSiteUnsafeControl(node))return false;
+function oasSiteAllows(node,action){return oasSiteAllowsLabel(node,action,oasSiteControlLabel(node));}
+function oasSiteAllowsLabel(node,action,label){
+  if(oasSiteUnsafeLabel(node,label))return false;
   const form=node.form||node.closest('form,[role=form],[role=search]');
   if(form&&!oasSiteQueryForm(form))return false;
   if(['fill','select','submit'].includes(action.action)){
-    if(!oasSiteQueryField(node))return false;
+    if(!oasSiteQueryFieldLabel(node,label))return false;
     if(action.action!=='submit'||!form)return true;
     const first=[...(form.elements||[])].find(element=>['submit','image'].includes(element.type)&&!element.disabled);
     return !first||oasSiteQuery.test(oasSiteControlLabel(first))||
       (form.matches('[role=search]')&&/^(go|submit)?$/i.test(oasSiteControlLabel(first)));
   }
   if(action.action!=='click')return false;
-  const label=oasSiteControlLabel(node);
   if(oasSiteQueryChoice(node))return ['choose','submit'].includes(action.purpose);
-  if(action.purpose==='submit')return oasSiteQuery.test(label)||oasSiteReadLink(node)||(node.matches('img')&&oasSiteSearchWidget(node)?.icon===node)||
+  if(action.purpose==='submit')return oasSiteQuery.test(label)||oasSiteReadLinkLabel(node,label)||(node.matches('img')&&oasSiteSearchWidget(node)?.icon===node)||
     (form?.matches('[role=search]')&&node.type==='submit'&&/^(go|submit)?$/i.test(label));
   if(action.purpose==='expand')return node.matches('summary,[aria-expanded]')||
     /展开|阅读全文|查看详情|\b(expand|read more|show (more|details)|view details)\b/i.test(label);
   if(action.purpose==='next')return node.matches('[rel~=next],[rel~=prev]')||/下一页|上一页|^(next|previous)( page)?$/i.test(label);
-  if(action.purpose==='choose')return oasSiteReadLink(node)||oasSiteQueryField(node)||oasSiteCalendarChoice(node,document.activeElement)||
+  if(action.purpose==='choose')return oasSiteReadLinkLabel(node,label)||oasSiteQueryFieldLabel(node,label)||oasSiteCalendarChoice(node,document.activeElement)||
     (node.matches('label')&&node.control&&oasSiteQueryField(node.control));
   return false;
+}
+function oasSiteActions(node,name){
+  if(node.disabled)return [];
+  const label=[name,node.matches('input[type=submit],input[type=button]')?node.value:''].join(' ').trim();
+  const actions=[];
+  if(node.matches('input,textarea,[contenteditable=true]')&&!node.readOnly&&
+    !['checkbox','radio','button','submit','reset','image','hidden','file','password'].includes(node.type)&&oasSiteAllowsLabel(node,{action:'fill'},label))actions.push('fill');
+  if(node.matches('select')&&oasSiteAllowsLabel(node,{action:'select'},label))actions.push('select');
+  if(node.matches('input:not([type=password]),textarea,[role=combobox]')&&oasSiteAllowsLabel(node,{action:'submit'},label))actions.push('submit');
+  for(const purpose of ['choose','submit','expand','next'])if(oasSiteAllowsLabel(node,{action:'click',purpose},label))actions.push('click:'+purpose);
+  return actions;
 }
 const oasSiteBreadcrumbSelector='[aria-label="breadcrumb" i],[aria-label="breadcrumbs" i],[aria-label="面包屑"],.breadcrumb,.breadcrumbs,.crumbs,[itemtype$="/BreadcrumbList"]';
 function oasSiteBreadcrumb(node){
@@ -304,7 +339,7 @@ function oasSiteObserveRows(args) {
   const candidate=node=>{
     if(args.auth||!focused?.matches('input,textarea')||entered.length<2||entered.length>120||!/[\p{L}]/u.test(entered)||node===focused||node.matches('input,select,textarea,label')||node.closest('nav,[role=navigation],header,footer'))return false;
     const text=String(node.textContent||'').normalize('NFKC').trim();
-    return text.length<=160&&text.split(/[\n\r]/)[0].trim().toLowerCase()===entered;
+    return text.length<=160&&text.split(/[\n\r]/)[0].trim().toLowerCase()===entered&&!!oasSiteCandidateOwner(node,focused);
   };
   const priority=node=>{
     if(candidate(node)){suggestions.set(node,oasSiteRef(focused));return -1;}
@@ -313,10 +348,11 @@ function oasSiteObserveRows(args) {
   const controlNodes=[...new Set([...explicit,...custom])].filter(visible).map(node=>({node,rank:priority(node)})).sort((a,b)=>a.rank-b.rank);
   const controls=controlNodes.slice(0,160).map(({node})=>{
       const rect=node.getBoundingClientRect();
-      return {ref:oasSiteRef(node),locator:args.auth?undefined:oasSiteLocator(node),tag:node.tagName.toLowerCase(),role:node.getAttribute('role'),type:node.type||null,
-        label:oasSiteName(node,labelText)||(!args.auth&&node.matches('input,img')&&oasSiteSearchWidget(node)?'Search':''),name:node.name||node.id||'',required:!!node.required,disabled:!!node.disabled,readonly:!!node.readOnly,
+      const label=oasSiteName(node,labelText)||(!args.auth&&node.matches('input,img')&&oasSiteSearchWidget(node)?'Search':'');
+      return {ref:oasSiteRef(node),locator:args.auth?undefined:oasSiteLocator(node),allowed_actions:args.auth?undefined:oasSiteActions(node,label),tag:node.tagName.toLowerCase(),role:node.getAttribute('role'),type:node.type||null,
+        label,name:node.name||node.id||'',required:!!node.required,disabled:!!node.disabled,readonly:!!node.readOnly,
         form:node.form?oasSiteRef(node.form):null,form_label:node.form?labelText(node.form).trim().slice(0,250):undefined,href:node.tagName==='A'?node.href:undefined,
-        navigation_href:!args.auth&&node.tagName==='A'&&!suggestions.has(node)&&!node.closest('form,[role=listbox],[role=option]')&&oasSiteReadLink(node)?node.href:undefined,
+        navigation_href:!args.auth&&node.tagName==='A'&&!suggestions.has(node)&&!node.closest('form,[role=listbox],[role=option]')&&oasSiteReadLinkLabel(node,label)?node.href:undefined,
         autocomplete:node.getAttribute('autocomplete'),expanded:node.getAttribute('aria-expanded'),candidate_for:suggestions.get(node),
         checked:node.matches('input[type=checkbox],input[type=radio]')?node.checked:undefined,
         validation:node.validationMessage||node.getAttribute('aria-invalid')||null,

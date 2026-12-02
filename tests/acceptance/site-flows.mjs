@@ -12,7 +12,8 @@ async function webpage(name,key,extra={}){
  return admin(path('pages'),{name,url:upstream+'/site/weather?flow='+key,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[],...extra},'POST',201);
 }
 async function terminal(id){
- for(let n=0;n<1000;n++){const task=await admin(path('tasks/'+id));if(['complete','error','cancelled','expired'].includes(task.state))return task;await sleep(130);}
+ const until=Date.now()+310000;
+ while(Date.now()<until){const task=await admin(path('tasks/'+id));if(['complete','error','cancelled','expired'].includes(task.state))return task;await sleep(130);}
  assert.fail('Workflow task did not finish within its total budget');
 }
 async function trial(page,query='Beijing weather',params=conditions,extra={}){
@@ -122,4 +123,21 @@ test('a public website human challenge stops before the first model decision',as
  const done=await terminal(start.id);assert.equal(done.error.code,'SITE_LOGIN_REQUIRES_USER');
  assert.equal((await trace(done.id)).calls.filter(c=>c.kind==='model').length,0);
  assert.equal((await admin(path('pages/'+page.id))).flow.state,'needs_login');
+});
+
+test('a rejected submit-button action is corrected in the same learning document without refilling or duplicate submissions',async()=>{
+ const page=await webpage('Same document correction','correction',{url:upstream+'/site/weather?mode=correction'});
+ const learned=await trial(page,'Shanghai weather flow-same-document',{city:'Shanghai',date:'2026-11-30'});
+ assert.equal(learned.result.queries[0].flow.attempts,1);
+ const exported=await trace(learned.id);
+ assert.equal(exported.calls.filter(c=>c.stage==='site_query').length,2,'one learning job and one independent replay');
+ const corrections=exported.evidence.sites.filter(s=>s.page_id===page.id&&s.action_correction);
+ assert.equal(corrections.length,1);
+ const corrected=exported.payloads.find(p=>p.span.stage==='site_step'&&p.input.verification_feedback?.retry_same_document);
+ assert.ok(corrected);assert.ok(corrected.input.observation.controls.some(c=>c.name==='city'&&c.value==='Shanghai'));
+ assert.ok(corrected.input.verification_feedback.allowed_actions.includes('click:submit'));
+ assert.equal(server.requests.filter(r=>r.path==='/site/result'&&new URL(r.request_url,upstream).searchParams.get('mode')==='correction').length,2,'the rejected mark performs no query; each actual job submits once');
+ const warm=await trial(page,'Tokyo weather',{city:'Tokyo',date:'2026-12-01'});
+ assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);
+ assert.match(warm.result.result.body,/Tokyo/);
 });

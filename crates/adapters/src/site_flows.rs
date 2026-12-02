@@ -255,8 +255,8 @@ impl Repository {
         let task: Uuid = row.get("id");
         let owner: Option<Uuid> = row.get("project_id");
         let value = json!({"id":task,"project_id":owner,"input":row.get::<Value,_>("body")});
-        sqlx::query("UPDATE site_tasks SET state='running',expires_at=now()+interval '180 seconds',updated_at=now() WHERE id=$1")
-            .bind(task).execute(&mut *tx).await.map_err(db)?;
+        sqlx::query("UPDATE site_tasks SET state='running',expires_at=now()+($2::bigint * interval '1 second'),updated_at=now() WHERE id=$1")
+            .bind(task).bind(oas_domain::sites::TASK_TTL_SECONDS).execute(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
         Ok(Some(value))
     }

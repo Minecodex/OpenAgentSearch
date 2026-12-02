@@ -98,7 +98,7 @@ Firefox 正常关闭后打包 Cookie、站点存储及 IndexedDB。快照上限 
 | site-tasks/{task}/frame、observe、control、finish | 登录画面、操作与身份完成核验 |
 | site-tasks/{task}/method | 接受试查方法，要求网页版本仍相同 |
 
-分析、试查执行预算为 120 秒，任务有效期为 180 秒。受保护任务结果和历史受当前授权检查。
+分析、试查执行预算为 300 秒，任务有效期为 360 秒。受保护任务结果和历史受当前授权检查。
 
 <a id="interaction"></a>
 

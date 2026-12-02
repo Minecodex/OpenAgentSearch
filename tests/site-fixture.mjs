@@ -87,6 +87,7 @@ function model(input){
   }
   const fields=controls.filter(c=>Object.hasOwn(data.parameters,c.name)&&String(c.value)!==String(data.parameters[c.name]));
   if(fields.length)return {actions:fields.map(field=>({action:field.tag==='select'?'select':'fill',ref:field.ref,value:data.parameters[field.name]}))};
+  if(data.query.includes('flow-same-document')&&!data.verification_feedback?.retry_same_document)return {action:{action:'submit',ref:controls.find(c=>c.name==='forecast-submit')?.ref},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
   return {action:{action:'click',ref:controls.find(c=>c.name==='forecast-submit')?.ref,purpose:'submit'},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
  }
  return {error:'Unknown site task'};
@@ -106,7 +107,7 @@ export async function siteHandler(req,res,url,input,raw){
    let task;try{task=JSON.parse(user);}catch{}
    const name=input.tool_choice?.function?.name;
    if(name==='oas_site_step'&&task?.query?.includes('long-model-wait')&&!task.history?.length||name==='oas_site_plan'&&task?.query?.includes('cancel-long-model')){
-    await new Promise(resolve=>{const timer=setTimeout(resolve,70000);res.once('close',()=>{clearTimeout(timer);resolve();});});
+    await new Promise(resolve=>{const timer=setTimeout(resolve,130000);res.once('close',()=>{clearTimeout(timer);resolve();});});
     if(res.destroyed)return true;
    }
    if(name==='oas_site_step'&&task?.query?.includes('flow-edit-race')&&!task.history?.length){

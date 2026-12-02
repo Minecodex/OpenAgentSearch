@@ -114,6 +114,7 @@ impl Run<'_> {
         let mut repeated = HashSet::new();
         let mut verification_feedback = Value::Null;
         let mut verification_retries = 0;
+        let mut action_retries = 0;
         let read = page["query_mode"] == "read";
         let direct = read
             && page["target_url"].is_string()
@@ -281,15 +282,10 @@ impl Run<'_> {
                     .map(|c| json!([c["ref"], c["value"], c["expanded"]]))
                     .collect::<Vec<_>>();
                 let signature = json!([document, values, action]).to_string();
-                if action["action"] != "read" && !repeated.insert(signature) {
+                if action["action"] != "read" && repeated.contains(&signature) {
                     return Err(sites::failed("SITE_ACTION_LOOP"));
                 }
-                if starts_submission(action, &observation, read) {
-                    let marker = id();
-                    self.site_command(&handle, "mark", json!({"id":marker,"parameters":parameters,"constraints":constraints,"parameter_refs":step["parameter_refs"],"trigger_ref":action["ref"],"trigger_action":action,"target_url":action["url"]}))
-                        .await?;
-                    submission = Some(marker);
-                }
+                let starts = starts_submission(action, &observation, read);
                 let navigation = if action["action"] == "click"
                     && matches!(action["purpose"].as_str(), Some("submit" | "choose"))
                 {
@@ -318,22 +314,52 @@ impl Run<'_> {
                         return Err(sites::failed("SITE_ACTION_FORBIDDEN"));
                     }
                 }
-                let acted = self
-                    .site_command(
+                // mark runs the same native preflight as act. Recover either
+                // rejection without discarding already filled controls.
+                let acted = async {
+                    if starts {
+                        let marker = id();
+                        self.site_command(&handle, "mark", json!({"id":marker,"parameters":parameters,"constraints":constraints,"parameter_refs":step["parameter_refs"],"trigger_ref":action["ref"],"trigger_action":action,"target_url":action["url"]})).await?;
+                        submission = Some(marker);
+                    }
+                    self.site_command(
                         &handle,
                         "act",
                         json!({"document_id":document,"action":dispatched}),
                     )
-                    .await;
+                    .await
+                }.await;
                 if let Err(error) = acted {
-                    if error.code == "SITE_DOCUMENT_CHANGED" {
-                        observation = self.site_command(&handle, "observe", json!({})).await?;
-                        if action["purpose"] == "submit" {
+                    if recipe.is_none()
+                        && !direct
+                        && action_retries < 2
+                        && [
+                            "SITE_DOCUMENT_CHANGED",
+                            "SITE_ACTION_FORBIDDEN",
+                            "SITE_ACTION_INVALID",
+                        ]
+                        .contains(&error.code.as_str())
+                    {
+                        action_retries += 1;
+                        if starts {
                             submission = None;
                         }
-                        break;
+                        observation = self.site_command(&handle, "observe", json!({})).await?;
+                        let allowed = observation["controls"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|c| c["ref"] == action["ref"])
+                            .map(|c| c["allowed_actions"].clone());
+                        verification_feedback = json!({"code":error.code,"failed_action":action,"allowed_actions":allowed,"retry_same_document":observation["document_id"]==document,"document_changed":observation["document_id"]!=document});
+                        actions.push(json!({"action":action["action"],"ref":action["ref"],"error":error.code,"accepted":false}));
+                        self.site_note(json!({"page_id":page["id"],"action_correction":action_retries,"code":error.code,"document_id":observation["document_id"]}));
+                        continue 'turns;
                     }
                     return Err(error);
+                }
+                if action["action"] != "read" {
+                    repeated.insert(signature);
                 }
                 if recipe.is_none() {
                     learner

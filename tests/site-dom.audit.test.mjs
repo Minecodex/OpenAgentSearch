@@ -42,14 +42,64 @@ test('account and unclassified controls stay outside query actions, including im
   })),/SITE_ACTION_FORBIDDEN/);
 });
 test('query controls, their open suggestions, disclosure, and pagination retain their capabilities',async t=>{
-  const page=await fixture(t,`<main><form role="search"><label>City<input id="city"></label>
-    <button id="query">Search forecast</button></form><ul role="listbox"><li id="option" role="option">Tokyo</li></ul>
+  const page=await fixture(t,`<main><form role="search"><label>City<input id="city" aria-controls="cities"></label>
+    <button id="query">Search forecast</button></form><ul id="cities" role="listbox"><li id="option" role="option">Tokyo</li></ul>
     <button type="button" id="more" aria-expanded="false">Show details</button><a id="next" href="?page=2" rel="next">Next</a></main>`);
   for(const [id,kind,purpose] of [['city','fill'],['city','submit'],['query','click','submit'],['more','click','expand'],['next','click','next']])
     await action(page,id,kind,purpose);
   await page.locator('#city').fill('Tokyo');
   await page.evaluate(()=>oasSiteObserve({}));
   await action(page,'option','click','choose');
+});
+
+test('only an owned or associated popup is a candidate; matching static search links remain ordinary links',async t=>{
+  const page=await fixture(t,`<main><form role="search"><input id="term" aria-controls="suggestions" placeholder="Search data"><button id="search">Submit Search</button></form>
+    <section id="generic-results"><h2>Trending Search Terms</h2><a id="trend" href="https://example.com/search?term=gdp">gdp</a></section>
+    <aside style="position:absolute;top:800px"><a id="remote" href="https://example.com/search?term=gdp">gdp</a></aside>
+    <ul id="suggestions" role="listbox"><li id="choice" role="option">gdp</li></ul>
+    <input id="other" aria-controls="other-options"><ul id="other-options" role="listbox"><li id="foreign" role="option">gdp</li></ul></main>`);
+  await page.locator('#term').fill('gdp');
+  const controls=await page.evaluate(()=>oasSiteObserve({}).controls);
+  const mapped=await page.evaluate(controls=>Object.fromEntries(['term','search','trend','remote','choice','foreign'].map(id=>[id,controls.find(c=>c.ref===oasSiteRef(document.getElementById(id)))])),controls);
+  assert.equal(mapped.choice.candidate_for,mapped.term.ref);
+  assert.equal(mapped.trend.candidate_for,undefined);
+  assert.equal(mapped.foreign.candidate_for,undefined);
+  assert.equal(mapped.remote.candidate_for,undefined);
+  assert.equal(mapped.trend.navigation_href,'https://example.com/search?term=gdp');
+  assert.ok(mapped.term.allowed_actions.includes('fill'));assert.ok(mapped.term.allowed_actions.includes('submit'));
+  assert.ok(mapped.search.allowed_actions.includes('click:submit'));assert.ok(!mapped.search.allowed_actions.includes('submit'));
+  await assert.rejects(action(page,'search','submit'),/SITE_ACTION_FORBIDDEN/);
+  await page.locator('#term').evaluate(n=>n.setAttribute('aria-controls','generic-results'));
+  assert.equal(await page.evaluate(()=>oasSiteObserve({}).controls.find(c=>c.ref===oasSiteRef(document.querySelector('#trend'))).candidate_for),undefined,'ARIA controls can refer to a result region rather than autocomplete');
+  await page.locator('#term').evaluate(n=>n.removeAttribute('aria-controls'));
+  assert.equal(await page.evaluate(()=>oasSiteObserve({}).controls.find(c=>c.ref===oasSiteRef(document.querySelector('#remote'))).candidate_for),undefined,'a shared main parent cannot associate a distant positioned region');
+  await page.locator('#suggestions').evaluate(n=>n.hidden=true);
+  assert.equal(await page.evaluate(()=>oasSiteQueryChoice(document.querySelector('#choice'))),false);
+  await assert.rejects(action(page,'foreign','click','choose'),/SITE_ACTION_FORBIDDEN/);
+});
+
+test('a local positioned suggestion remains selectable without ARIA while readonly and unsafe controls expose no write capability',async t=>{
+  const page=await fixture(t,`<main><form role="search"><div style="position:relative"><input id="city" placeholder="Search city"><div id="popup" style="position:absolute"><span id="choice" style="cursor:pointer">Tokyo</span></div></div>
+    <input id="date" type="date" readonly value="2026-12-02"><select id="kind"><option>Forecast</option></select><button id="go">Search</button></form>
+    <form aria-label="Edit account"><input id="account"><button id="save">Save changes</button></form></main>`);
+  await page.locator('#city').fill('Tokyo');
+  const mapped=await page.evaluate(()=>{const controls=oasSiteObserve({}).controls;return Object.fromEntries(['city','choice','date','kind','account','save'].map(id=>[id,controls.find(c=>c.ref===oasSiteRef(document.getElementById(id)))]));});
+  assert.equal(mapped.choice.candidate_for,mapped.city.ref);
+  assert.ok(mapped.choice.allowed_actions.includes('click:choose'));
+  assert.ok(!mapped.date.allowed_actions.includes('fill'));assert.ok(mapped.kind.allowed_actions.includes('select'));
+  assert.deepEqual(mapped.account.allowed_actions,[]);assert.deepEqual(mapped.save.allowed_actions,[]);
+  await action(page,'choice','click','choose');
+});
+
+test('text-only Buy and Save controls block a formless search widget and remain unsafe in array predicates',async t=>{
+  const page=await fixture(t,`<main><div class="search"><input id="buy-field"><img id="buy-icon" src="search.png" alt="Search" width="24" height="24"><button id="buy">Buy</button></div>
+    <div class="search"><input id="save-field"><img id="save-icon" src="search.png" alt="Search" width="24" height="24"><button id="save">Save</button></div></main>`);
+  assert.deepEqual(await page.evaluate(()=>['buy','save'].map(id=>[document.getElementById(id)].some(oasSiteUnsafeControl))),[true,true]);
+  for(const prefix of ['buy','save']){
+    assert.equal(await page.evaluate(prefix=>oasSiteSearchWidget(document.getElementById(prefix+'-field'))===null,prefix),true);
+    await assert.rejects(action(page,prefix+'-field','fill'),/SITE_ACTION_FORBIDDEN/);
+    await assert.rejects(action(page,prefix+'-icon','click','submit'),/SITE_ACTION_FORBIDDEN/);
+  }
 });
 
 async function evidence(page,facts,content){
@@ -138,7 +188,7 @@ test('fragment controls require independent disclosure semantics; real result li
 test('direct result navigation and read-link clicks reject all inline event handlers and choice-only links',async t=>{
   const page=await fixture(t,'');
   await page.route('https://fixture.invalid/**',route=>route.fulfill({contentType:'text/html',
-    body:`<main><form role="search"><input type="search" id="query"></form><ul role="listbox">
+    body:`<main><form role="search"><input type="search" id="query" aria-controls="cities"></form><ul id="cities" role="listbox">
       <li><a role="option" href="/choice" id="choice" onfocus="void 0">York</a></li></ul>
       <a id="safe" href="/result">Result</a>
       <a id="down" href="/down" onpointerdown="void 0">Details</a>
