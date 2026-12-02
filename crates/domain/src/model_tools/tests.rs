@@ -1,0 +1,190 @@
+use super::*;
+
+fn request(task: &str, input: Value) -> Value {
+    json!({"tools":[definition(task,&input).unwrap()]})
+}
+fn reply(task: &str, result: Value) -> Value {
+    json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":format!("oas_{task}"),"arguments":json!({"result":result}).to_string()}}]}}]})
+}
+fn closed(schema: &Value) {
+    if schema["type"] == "object" {
+        assert_eq!(schema["additionalProperties"], false);
+        let fields = schema["properties"].as_object().unwrap();
+        assert_eq!(schema["required"].as_array().unwrap().len(), fields.len());
+    }
+    assert!(schema.get("$ref").is_none());
+    match schema {
+        Value::Object(map) => {
+            for v in map.values() {
+                closed(v)
+            }
+        }
+        Value::Array(rows) => {
+            for v in rows {
+                closed(v)
+            }
+        }
+        _ => {}
+    }
+}
+#[test]
+fn all_internal_stages_have_closed_strict_tools_and_validate_real_shapes() {
+    for (task, input, output) in [
+        (
+            "rewrite",
+            json!({}),
+            json!({"queries":["Guangzhou forecast"]}),
+        ),
+        (
+            "score",
+            json!({}),
+            json!({"scores":[{"candidate_id":"c1","relevant":true,"score":90}]}),
+        ),
+        (
+            "segments",
+            json!({}),
+            json!({"source_id":"s1","segment_id":"p1","relevant":true,"summary":"Rain"}),
+        ),
+        ("segments", json!({"passages":[]}), json!({"passages":[]})),
+        (
+            "compress",
+            json!({}),
+            json!({"summary":"Rain","citations":[]}),
+        ),
+        (
+            "synthesis",
+            json!({}),
+            json!({"summary":"Rain","citations":[]}),
+        ),
+        (
+            "synthesis",
+            json!({"mode":"whole_sources"}),
+            json!({"summary":"","citations":[],"passages":[]}),
+        ),
+        ("cache_summary", json!({}), json!({"summary":"Rain"})),
+        (
+            "site_understand",
+            json!({}),
+            json!({"category_ids":[],"targets":[]}),
+        ),
+        ("site_plan", json!({}), json!({"pages":[]})),
+        (
+            "site_analyze",
+            json!({}),
+            json!({"title":"Weather","category":{"name":"Weather","description":"Forecast"},"country":"CN","auth_needed":false,"fields":[],"result_fields":[]}),
+        ),
+        (
+            "site_step",
+            json!({}),
+            json!({"action":{"action":"read","ref":null},"parameter_refs":null}),
+        ),
+        (
+            "site_login_step",
+            json!({}),
+            json!({"action":"handoff","ref":null}),
+        ),
+    ] {
+        let req = request(task, input);
+        closed(&req["tools"][0]["function"]["parameters"]);
+        assert_eq!(req["tools"][0]["function"]["strict"], true);
+        let expected = match task {
+            "site_step" => json!({"action":{"action":"read"}}),
+            "site_login_step" => json!({"action":"handoff"}),
+            _ => output.clone(),
+        };
+        assert_eq!(decode(&req, &reply(task, output), task).unwrap(), expected);
+    }
+}
+#[test]
+fn rejects_text_only_unexpected_multiple_and_truncated_calls() {
+    let req = request("rewrite", json!({}));
+    let good = reply("rewrite", json!({"queries":["rain"]}));
+    let mut wrong = good.clone();
+    wrong["choices"][0]["message"]["tool_calls"][0]["function"]["name"] = json!("oas_site_step");
+    let mut many = good.clone();
+    let call = many["choices"][0]["message"]["tool_calls"][0].clone();
+    many["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .push(call);
+    let mut truncated = good.clone();
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    for invalid in [
+        json!({"choices":[{"message":{"content":"{\"queries\":[\"rain\"]}"}}]}),
+        wrong,
+        many,
+        truncated,
+        reply("rewrite", json!({"queries":[1]})),
+    ] {
+        assert_eq!(
+            decode(&req, &invalid, "rewrite").unwrap_err().code,
+            "MODEL_FORMAT_INVALID"
+        );
+    }
+}
+#[test]
+fn weather_planning_malformed_group_is_rejected_and_corrected_entries_are_typed() {
+    let req = request("site_plan", json!({}));
+    let query = json!({"mode":"read","parameters":[],"constraints":[{"key":"city","value":"广州"},{"key":"date","value":"2026-12-02"}],"requested_outputs":["天气","气温"]});
+    let plan = json!({"pages":[{"page_id":"weather","applicable":true,"reason":"Forecast detail","queries":[query]}]});
+    let mut malformed = plan.clone();
+    malformed["pages"][0]["queries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("requested_outputs"));
+    let rejected = decode(&req, &reply("site_plan", malformed), "site_plan").unwrap_err();
+    let candidate = &rejected.details["_rejected_result"]["pages"][0]["queries"][0];
+    assert_eq!(
+        candidate["constraints"],
+        json!({"city":"广州","date":"2026-12-02"})
+    );
+    assert_eq!(
+        rejected.details["_rejected_result"]["pages"][0]["queries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let value = decode(&req, &reply("site_plan", plan), "site_plan").unwrap();
+    assert_eq!(value["pages"][0]["queries"][0]["parameters"], json!({}));
+    assert_eq!(
+        value["pages"][0]["queries"][0]["constraints"],
+        json!({"city":"广州","date":"2026-12-02"})
+    );
+}
+#[test]
+fn duplicate_dynamic_fields_and_forbidden_browser_actions_cannot_dispatch() {
+    let req = request("site_understand", json!({}));
+    let value = json!({"category_ids":[],"targets":[{"location":"York","location_kind":"place","country":"GB","country_explicit":true,"question":"Weather","constraints":[{"key":"city","value":"York"},{"key":"city","value":"Bath"}]}]});
+    assert_eq!(
+        decode(&req, &reply("site_understand", value), "site_understand")
+            .unwrap_err()
+            .details["reason"],
+        "duplicate_map_key"
+    );
+    let req = request("site_step", json!({}));
+    for action in ["credential", "purchase", "execute_script", "finish"] {
+        assert!(
+            decode(
+                &req,
+                &reply(
+                    "site_step",
+                    json!({"action":{"action":action},"parameter_refs":null})
+                ),
+                "site_step"
+            )
+            .is_err()
+        );
+    }
+    let req = request("site_login_step", json!({}));
+    let error = decode(
+        &req,
+        &reply(
+            "site_login_step",
+            json!({"action":"password","ref":"doc:1","password":"private-canary"}),
+        ),
+        "site_login_step",
+    )
+    .unwrap_err();
+    assert!(!format!("{error:?}").contains("private-canary"));
+}

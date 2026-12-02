@@ -6,6 +6,7 @@ pub mod discovery;
 mod engine_health;
 pub mod geodata;
 mod geodata_source;
+mod migrations;
 pub mod providers;
 mod records;
 pub mod repository;

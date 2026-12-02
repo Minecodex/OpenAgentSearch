@@ -111,6 +111,7 @@ impl Run<'_> {
         mut input: Value,
         valid: impl Fn(&Value) -> bool,
     ) -> Result<Value> {
+        let mut failure = json!({"stage":stage});
         for attempt in 0..2 {
             while !self
                 .request_fits(self.model_endpoint()?, stage, &input)
@@ -137,15 +138,53 @@ impl Run<'_> {
                     }
                     return Ok(value);
                 }
-                Ok(output) => output.value,
-                Err(e) if e.code == "MODEL_FORMAT_INVALID" && attempt == 0 => Value::Null,
+                Ok(output) => {
+                    failure = json!({"stage":stage,"reason":if stage=="site_plan" && !routing::preserves_groups(&output.value,&input["_correction"]["retain_groups"]) {"retained_query_changed"} else {"stage_contract_invalid"}});
+                    if stage == "site_plan" {
+                        failure["invalid"] = routing::validate_plan(
+                            input["pages"]
+                                .as_array()
+                                .map(Vec::as_slice)
+                                .unwrap_or_default(),
+                            &output.value,
+                        )
+                        .err()
+                        .map(|e| *e.details)
+                        .unwrap_or(Value::Null);
+                    }
+                    let mut journal = self.journal.lock().unwrap();
+                    let span = journal
+                        .call(&output.call_id)
+                        .and_then(|call| call["span_id"].as_str().map(str::to_owned));
+                    journal.fail_call(&output.call_id, "SITE_MODEL_INVALID");
+                    if let Some(span) = span.and_then(|id| journal.span(&id)) {
+                        span["diagnostics"]["validation"] = failure.clone();
+                    }
+                    output.value
+                }
+                Err(mut e) if e.code == "MODEL_FORMAT_INVALID" => {
+                    let rejected = e
+                        .details
+                        .get_mut("validation")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|v| v.remove("_rejected_result"))
+                        .unwrap_or(Value::Null);
+                    if attempt != 0 {
+                        return Err(e);
+                    }
+                    failure =
+                        json!({"stage":stage,"reason":"tool_call_invalid","invalid":e.details});
+                    rejected
+                }
                 Err(e) => return Err(e),
             };
             if attempt == 0 {
                 input["_correction"] = correction(stage, &input, &rejected);
             }
         }
-        Err(sites::failed("SITE_MODEL_INVALID"))
+        let mut error = sites::failed("SITE_MODEL_INVALID");
+        error.details = Box::new(failure);
+        Err(error)
     }
     async fn site_check_identity(&self, handle: &Value) -> Result<()> {
         let identity = &handle["identity"];

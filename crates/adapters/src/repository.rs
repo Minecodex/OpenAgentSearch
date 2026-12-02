@@ -58,13 +58,10 @@ impl Repository {
         tokio::join!(self.pool.close(), self.cache_accounting.close());
     }
     pub async fn migrate(&self) -> Result<()> {
-        sqlx::migrate!("./migrations")
-            .run(&self.pool)
-            .await
-            .map_err(|e| {
-                tracing::error!(error=%e,"migration failed");
-                Error::internal()
-            })
+        crate::migrations::run(&self.pool).await.map_err(|e| {
+            tracing::error!(error=%e,"migration failed");
+            Error::internal()
+        })
     }
     pub async fn bootstrap(&self, username: &str, pass: &str) -> Result<()> {
         oas_domain::administrator::validate(username, pass)?;

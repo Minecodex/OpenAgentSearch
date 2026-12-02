@@ -1,7 +1,58 @@
 use super::isolated_repo;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha384};
 use sqlx::migrate::Migrate;
 use uuid::Uuid;
+
+#[tokio::test]
+async fn newline_only_history_is_preserved_but_changed_sql_is_rejected() {
+    let repo = isolated_repo().await;
+    repo.migrate().await.unwrap();
+    let key = Uuid::new_v4();
+    let body = json!({"name":"Preserved migration data"});
+    sqlx::query("INSERT INTO resources(id,kind,body) VALUES($1,'projects',$2)")
+        .bind(key)
+        .bind(&body)
+        .execute(&repo.pool)
+        .await
+        .unwrap();
+    let embedded = sqlx::migrate!("./migrations");
+    let migration = embedded.iter().find(|m| m.version == 12).unwrap();
+    let canonical = migration.sql.replace("\r\n", "\n");
+    let windows = Sha384::digest(canonical.replace('\n', "\r\n").as_bytes()).to_vec();
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=$1 WHERE version=12")
+        .bind(&windows)
+        .execute(&repo.pool)
+        .await
+        .unwrap();
+    repo.migrate().await.unwrap();
+    let checksum: Vec<u8> =
+        sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version=12")
+            .fetch_one(&repo.pool)
+            .await
+            .unwrap();
+    assert_eq!(checksum, windows);
+    let retained: Value = sqlx::query_scalar("SELECT body FROM resources WHERE id=$1")
+        .bind(key)
+        .fetch_one(&repo.pool)
+        .await
+        .unwrap();
+    assert_eq!(retained, body);
+    let changed = Sha384::digest(format!("{canonical}\nSELECT 42;\n").as_bytes()).to_vec();
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=$1 WHERE version=12")
+        .bind(changed)
+        .execute(&repo.pool)
+        .await
+        .unwrap();
+    assert!(repo.migrate().await.is_err());
+    let retained: Value = sqlx::query_scalar("SELECT body FROM resources WHERE id=$1")
+        .bind(key)
+        .fetch_one(&repo.pool)
+        .await
+        .unwrap();
+    assert_eq!(retained, body);
+    repo.close().await;
+}
 
 #[tokio::test]
 async fn upgrade_canonicalizes_existing_references_and_rolls_back_colliding_pages() {

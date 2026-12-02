@@ -1,9 +1,10 @@
 use crate::{Endpoint, Error, Result, tokens};
 use serde_json::{Value, json};
 
-pub const PROMPT_VERSION: &str = "6";
+pub const PROMPT_VERSION: &str = "7";
 pub const SEGMENT_VERSION: &str = "3";
-pub const CORRECTION: &str = "请只返回指定的 JSON，补齐每个必填项，逐字保留本次允许的引用标识。";
+pub const CORRECTION: &str =
+    "请调用指定函数，在 result 参数中补齐每个必填项，逐字保留本次允许的引用标识。";
 pub fn fits_with_correction(endpoint: &Endpoint, task: &str, input: &Value) -> Result<bool> {
     let mut value = input.clone();
     if value.get("_correction").is_none() {
@@ -16,7 +17,16 @@ pub fn fits_with_correction(endpoint: &Endpoint, task: &str, input: &Value) -> R
 /// Natural-language task/context/material blocks and the original user question
 /// are rendered once for budgeting, transmission and replay.
 pub fn request(endpoint: &Endpoint, task: &str, input: &Value) -> Result<(Value, usize)> {
-    let messages = crate::model_prompt::messages(task, input)?;
+    let mut messages = crate::model_prompt::messages(task, input)?;
+    let system = messages[0]["content"]
+        .as_str()
+        .ok_or_else(Error::internal)?;
+    messages[0]["content"] = json!(format!(
+        "{system}\n{}",
+        crate::model_tools::protocol_message(task)
+    ));
+    let tool = crate::model_tools::definition(task, input)?;
+    let selection = json!({"type":"function","function":{"name":tool["function"]["name"]}});
     let encoding = endpoint.options["tokenizer"]
         .as_str()
         .unwrap_or("cl100k_base");
@@ -26,9 +36,13 @@ pub fn request(endpoint: &Endpoint, task: &str, input: &Value) -> Result<(Value,
             + tokens::count(encoding, message["role"].as_str().unwrap())?
             + tokens::count(encoding, message["content"].as_str().unwrap())?;
     }
+    count += tokens::count(
+        encoding,
+        &json!({"tools":[tool],"tool_choice":selection,"parallel_tool_calls":false}).to_string(),
+    )?;
     let mut payload = json!({"model":endpoint.options["model"],"messages":messages,
         "max_tokens":output_limit(endpoint, task),
-        "response_format":{"type":"json_object"},"temperature":0,"stream":false});
+        "tools":[tool],"tool_choice":selection,"parallel_tool_calls":false,"temperature":0,"stream":false});
     if let Some(effort) = endpoint.options.get("reasoning_effort") {
         payload["reasoning_effort"] = effort.clone();
     }
@@ -182,6 +196,25 @@ mod tests {
             request(&e, "rewrite", &input).unwrap().0["reasoning_effort"],
             "low"
         );
+    }
+    #[test]
+    fn function_contract_is_forced_and_counted_in_the_context_budget() {
+        let mut e = endpoint();
+        let input = json!({"query":"today","pages":[]});
+        let (wire, count) = request(&e, "site_plan", &input).unwrap();
+        assert!(wire.get("response_format").is_none());
+        assert_eq!(wire["parallel_tool_calls"], false);
+        assert_eq!(wire["tools"][0]["function"]["strict"], true);
+        assert_eq!(wire["tool_choice"]["function"]["name"], "oas_site_plan");
+        let tool_tokens = crate::tokens::count("cl100k_base", &wire["tools"].to_string()).unwrap();
+        assert!(tool_tokens > 100 && count > tool_tokens);
+        e.options["max_input_tokens"] = json!(count - 1);
+        assert_eq!(
+            checked(&e, "site_plan", &input).unwrap_err().code,
+            "MODEL_CONTEXT_EXCEEDED"
+        );
+        e.options["max_input_tokens"] = json!(count);
+        assert!(checked(&e, "site_plan", &input).is_ok());
     }
     #[test]
     fn cache_summary_reserves_its_own_output_limit() {

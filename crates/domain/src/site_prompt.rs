@@ -86,7 +86,7 @@ pub fn messages(task: &str, input: &Value) -> Result<Value> {
     if task == "site_login_step" {
         let input = login_projection(input)?;
         return Ok(
-            json!([{"role":"system","content":"选择绑定账号登录的单一步骤。只依据系统提供的控件 kind、method、filled、checked 及历史动作计数。只返回 JSON {action,ref}。操作名与控件 kind 相同；无控件操作仅 wait、finish_check、handoff。has_password=true 且 has_username=true 时优先密码方式，才填写绑定账号和密码；缺少密码时优先选择二维码或可用的绑定账号短信方式；短信登录先填写账号，再 send_sms，验证码交给用户；agreement_ready=true 时选择对应 agreement 引用勾选当前登录所需服务或隐私协议，无需交给用户；明确隐式登录条款随 submit 核对。禁止同意营销、订阅、付费或与登录无关的选项；未知界面或验证码交给用户。已提交或用户已扫码且登录表单消失时 finish_check。禁止注册、购买或修改账号。纠正时仅返回合法动作。"},{"role":"user","content":input.to_string()}]),
+            json!([{"role":"system","content":"选择绑定账号登录的单一步骤。只依据系统提供的控件 kind、method、filled、checked 及历史动作计数。通过指定函数的 result 参数提交 {action,ref}。操作名与控件 kind 相同；无控件操作仅 wait、finish_check、handoff。has_password=true 且 has_username=true 时优先密码方式，才填写绑定账号和密码；缺少密码时优先选择二维码或可用的绑定账号短信方式；短信登录先填写账号，再 send_sms，验证码交给用户；agreement_ready=true 时选择对应 agreement 引用勾选当前登录所需服务或隐私协议，无需交给用户；明确隐式登录条款随 submit 核对。禁止同意营销、订阅、付费或与登录无关的选项；未知界面或验证码交给用户。已提交或用户已扫码且登录表单消失时 finish_check。禁止注册、购买或修改账号。纠正时仅返回合法动作。"},{"role":"user","content":input.to_string()}]),
         );
     }
     let rule = match task {

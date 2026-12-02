@@ -160,7 +160,7 @@ impl Providers {
                 if let Some(engines)=e.options["engines"].as_array().filter(|engines|!engines.is_empty()){req=req.query(&[("engines",engines.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))]);}req
             },
             ("crawl4ai","extract")=>self.client.post(format!("{base}/crawl")).json(&json!({"urls":[url],"browser_config":{"type":"BrowserConfig","params":{}},"crawler_config":{"type":"CrawlerRunConfig","params":{"cache_mode":"bypass"}}})),
-            ("openai_compatible",_)=>return self.model(e,prepared,key,dispatch,task=="site_login_step").await,
+            ("openai_compatible",_)=>return self.model(e,prepared,key,dispatch,task).await,
             _=>return Err(upstream("SERVICE_UNAVAILABLE",503))
         };
         if !key.is_empty() {
@@ -376,8 +376,9 @@ impl Providers {
         prepared: &PreparedInvocation,
         key: &str,
         dispatch: &Dispatch,
-        private: bool,
+        task: &str,
     ) -> Result<Value> {
+        let private = task == "site_login_step";
         let payload = prepared
             .model_request
             .as_ref()
@@ -407,19 +408,7 @@ impl Providers {
             false,
         )
         .await?;
-        let text = raw["choices"][0]["message"]["content"]
-            .as_str()
-            .ok_or_else(|| upstream("MODEL_FORMAT_INVALID", 502))?;
-        let parsed = serde_json::from_str::<Value>(
-            text.trim()
-                .trim_start_matches("```json")
-                .trim_end_matches("```")
-                .trim(),
-        );
-        let mut parsed = parsed
-            .ok()
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({"_format_error":true}));
+        let mut parsed = oas_domain::model_tools::decode(payload, &raw, task)?;
         if private {
             return Ok(parsed);
         }

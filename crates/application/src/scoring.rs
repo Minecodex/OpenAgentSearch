@@ -10,6 +10,7 @@ impl Run<'_> {
         self.site_validate_access(task.starts_with("site_")).await?;
         let endpoint = self.model_endpoint()?.clone();
         let mut payload = self.model_input(input);
+        let mut invalid = Value::Null;
         for attempt in 0..if task == "score" || task.starts_with("site_") {
             1
         } else {
@@ -50,6 +51,7 @@ impl Run<'_> {
                     if valid_output(task, &output.value, input) {
                         return Ok(output);
                     }
+                    invalid = json!({"reason":"stage_contract_invalid"});
                     self.journal
                         .lock()
                         .unwrap()
@@ -59,17 +61,20 @@ impl Run<'_> {
                     if error.code != "MODEL_FORMAT_INVALID" {
                         return Err(error);
                     }
+                    invalid = *error.details;
                 }
             }
             if attempt == 0 {
                 payload["_correction"] = json!(model::CORRECTION);
             }
         }
-        Err(protocol(if task.starts_with("site_") {
+        let mut error = protocol(if task.starts_with("site_") {
             "MODEL_FORMAT_INVALID"
         } else {
             "MODEL_FAILED"
-        }))
+        });
+        error.details = Box::new(json!({"stage":task,"validation":invalid}));
+        Err(error)
     }
     pub async fn score(&self, question: &str, candidates: &mut [Value]) -> Result<bool> {
         let endpoint = self.model_endpoint()?.clone();

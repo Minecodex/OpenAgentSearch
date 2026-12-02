@@ -1,0 +1,2 @@
+# SQLx hashes migration bytes; keep scripts reproducible across checkouts.
+*.sql text eol=lf
