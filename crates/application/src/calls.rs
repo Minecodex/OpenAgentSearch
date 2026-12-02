@@ -584,6 +584,11 @@ impl Run<'_> {
         } else {
             available
         };
+        if endpoint.kind == "model"
+            && let Some(span) = self.journal.lock().unwrap().span(&span)
+        {
+            span["diagnostics"]["effective_timeout_ms"] = json!(remaining.as_millis() as u64);
+        }
         let invocation_offset = self.start.elapsed().as_millis() as u64;
         let outcome = if remaining.is_zero() {
             Err(if now >= self.deadline {

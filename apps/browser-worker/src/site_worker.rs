@@ -255,7 +255,7 @@ async fn handle(
             request.input["job_ttl_ms"]
                 .as_u64()
                 .unwrap_or(request.deadline_ms)
-                .clamp(1, 125000)
+                .clamp(1, sites::TASK_JOB_TTL_MS)
         };
         app.registry
             .site_deadline(&request.job_id, &request.owner, Duration::from_millis(ttl))

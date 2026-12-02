@@ -7,6 +7,19 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const PROFILE_LIMIT: usize = 64 * 1024 * 1024;
 pub const LOGIN_TTL_SECONDS: i64 = 900;
+pub const TASK_BUDGET_SECONDS: u64 = 300;
+pub const TASK_TTL_SECONDS: i64 = TASK_BUDGET_SECONDS as i64 + 60;
+pub const TASK_JOB_TTL_MS: u64 = TASK_BUDGET_SECONDS * 1000 + 5000;
+
+pub fn model_timeout_ms(execution: crate::SiteExecution, task: &str, configured: u64) -> u64 {
+    if matches!(execution, crate::SiteExecution::Administration { .. })
+        && ["site_analyze", "site_plan", "site_step"].contains(&task)
+    {
+        TASK_BUDGET_SECONDS * 1000
+    } else {
+        configured
+    }
+}
 
 pub fn method_eligible(result: &Value) -> bool {
     result["verified"] == true
@@ -347,6 +360,29 @@ pub fn safe_action(action: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_management_models_use_the_task_budget_only_in_their_own_scope() {
+        for execution in [
+            crate::SiteExecution::Administration { project_id: None },
+            crate::SiteExecution::Administration {
+                project_id: Some(uuid::Uuid::new_v4()),
+            },
+        ] {
+            for task in ["site_analyze", "site_plan", "site_step"] {
+                assert_eq!(model_timeout_ms(execution, task, 24000), 300000);
+            }
+            for task in ["site_login_step", "rewrite", "synthesis", "cache_summary"] {
+                assert_eq!(model_timeout_ms(execution, task, 24000), 24000);
+            }
+        }
+        assert_eq!(
+            model_timeout_ms(crate::SiteExecution::Business, "site_step", 24000),
+            24000
+        );
+        assert_eq!(TASK_BUDGET_SECONDS, 300);
+        assert_eq!(TASK_TTL_SECONDS, 360);
+        assert_eq!(TASK_JOB_TTL_MS, 305000);
+    }
     #[test]
     fn login_receivers_accept_only_exact_https_origins() {
         let mut page = json!({"name":"Flights","url":"https://travel.example/schedule","login_origins":["https://id.example"]});

@@ -387,7 +387,7 @@ async fn open(
         call.deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .as_millis()
-            .min(120_000) as u64
+            .min(u128::from(sites::TASK_BUDGET_SECONDS) * 1000) as u64
             + 5000
     };
     let binding = if let Some(account) = page["account_id"].as_str().filter(|s| !s.is_empty()) {
@@ -491,7 +491,7 @@ async fn open(
         call.deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .as_millis()
-            .min(120_000) as u64
+            .min(u128::from(sites::TASK_BUDGET_SECONDS) * 1000) as u64
             + 5000
     };
     opening.handle = Some(handle.clone());

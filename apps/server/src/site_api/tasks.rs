@@ -100,7 +100,7 @@ async fn start(
         tokio::spawn(async move{
             let _=app.repo.site_task_update(project,&key,"running",None,None).await;
             let clock=std::time::Instant::now();
-            let deadline=tokio::time::Instant::now()+Duration::from_secs(if task_kind=="login"{45}else{120});
+            let deadline=tokio::time::Instant::now()+Duration::from_secs(if task_kind=="login"{45}else{sites::TASK_BUDGET_SECONDS});
             let context=ExecutionContext{request_id:key.clone(),ui_language:language,cancel:token,deadline};
             let stage=if task_kind=="login"{"login_open"}else{task_kind.as_str()};
             let execution=app.engine.site_task(stage,input,snap,context).await;
