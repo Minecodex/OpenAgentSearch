@@ -402,7 +402,7 @@ impl Providers {
             self.client
                 .execute(request)
                 .await
-                .map_err(|_| upstream("MODEL_FAILED", 502))?,
+                .map_err(model_transport_error)?,
             16 * 1024 * 1024,
             (!private).then_some(dispatch),
             false,
@@ -804,6 +804,22 @@ fn classify(value: Value, status: u16, ok: bool) -> Result<Value> {
         return Err(upstream("UPSTREAM_PROTOCOL_ERROR", 502));
     }
     Ok(value)
+}
+fn model_transport_error(cause: reqwest::Error) -> Error {
+    let kind = if cause.is_timeout() {
+        "timeout"
+    } else if cause.is_connect() {
+        "connect"
+    } else if cause.is_request() {
+        "request"
+    } else {
+        "transport"
+    };
+    let mut error = upstream("MODEL_FAILED", 502);
+    // Never put the raw reqwest error (which can contain an endpoint URL) into
+    // model history or management diagnostics.
+    error.details = Box::new(json!({"phase":"model_request","transport_kind":kind}));
+    error
 }
 fn upstream(code: &str, status: u16) -> Error {
     Error::new(

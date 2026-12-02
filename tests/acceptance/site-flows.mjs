@@ -40,6 +40,42 @@ before(async()=>{
 });
 after(()=>{tls?.closeAllConnections();tls?.close();close();});
 
+test('planning retries a dropped model connection or a temporary HTTP failure before opening Firefox',async()=>{
+ for(const mode of ['reset','http','reset-tool']){
+  const {page,scope}=await isolatedWebpage('Planning recovery '+mode,'plan-'+mode);
+  const started=await admin(scope('trials'),{page_id:page.id,query:'Beijing weather flow-plan-'+mode+(mode==='reset-tool'?' tool-schema-recover':'')},'POST',202);
+  const done=await terminal(started.id,scope);
+  if(done.state!=='complete')await writeFile('artifacts/failed-plan-recovery-'+done.id+'.json',JSON.stringify(await trace(done.id),null,2));
+  assert.equal(done.state,'complete',JSON.stringify(done.error));assert.equal(done.result.verified,true);
+  assert.equal(done.result.queries[0].flow.attempts,1,'planning retries do not burn browser learning attempts');
+  const history=await trace(done.id),plans=history.calls.filter(c=>c.stage==='site_plan');
+  assert.equal(plans.length,mode==='reset-tool'?3:2);assert.equal(plans.filter(c=>c.status==='error').length,mode==='reset-tool'?2:1);
+  assert.ok(plans.some(c=>c.error_code===(mode==='http'?'UPSTREAM_UNAVAILABLE':'MODEL_FAILED')));
+  const payloads=history.payloads.filter(p=>p.span.stage==='site_plan');
+  assert.equal(payloads.filter(p=>p.input._correction).length,mode==='reset-tool'?1:0,'a network error does not consume the schema correction');
+  const sorted=payloads.sort((a,b)=>a.span.start_offset_ms-b.span.start_offset_ms);
+  assert.ok(sorted[1].span.start_offset_ms-sorted[0].span.start_offset_ms-sorted[0].span.duration_ms>=900);
+ }
+});
+
+test('planning connection failures stop after three calls while authentication failures are never retried',async()=>{
+ for(const mode of ['down','denied']){
+  const {page,scope}=await isolatedWebpage('Planning failure '+mode,'plan-'+mode);
+  const started=await admin(scope('trials'),{page_id:page.id,query:'Beijing weather flow-plan-'+mode},'POST',202);
+  const done=await terminal(started.id,scope);assert.equal(done.state,'error');
+  const history=await trace(done.id),plans=history.calls.filter(c=>c.stage==='site_plan');
+  assert.equal(plans.length,mode==='down'?3:1);
+  assert.equal(done.error.code,mode==='down'?'MODEL_FAILED':'UPSTREAM_CREDENTIALS_INVALID');
+  if(mode==='down'){
+   assert.equal(done.error.details.phase,'model_request');
+   assert.ok(['connect','request','transport'].includes(done.error.details.transport_kind));
+   assert.ok(!JSON.stringify(done.error.details).includes('http'),'transport diagnostics do not expose an endpoint URL');
+  }
+  assert.ok(!history.calls.some(c=>c.stage==='site_query'||c.stage==='site_step'),'no browser opens without a plan');
+  assert.equal((await admin(scope('pages/')+page.id)).enabled,false);
+ }
+});
+
 test('temporary model backend failures retry with backoff inside the same learning deadline',async()=>{
  const {page}=await isolatedWebpage('Transient platform weather','platform-retry');
  const done=await trial(page,'Beijing weather flow-platform-retry');assert.equal(done.result.verified,true);

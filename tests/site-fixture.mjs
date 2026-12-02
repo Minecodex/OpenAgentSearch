@@ -114,6 +114,15 @@ export async function siteHandler(req,res,url,input,raw){
    const user=input.messages?.find(m=>m.role==='user')?.content||'';
    let task;try{task=JSON.parse(user);}catch{}
    const name=input.tool_choice?.function?.name;
+   if(name==='oas_site_plan'&&task?.query?.includes('flow-plan-')){
+    const key='plan:'+task.query,always=/flow-plan-(down|denied)/.test(task.query);
+    if(always||!platformModelFailures.has(key)){
+     platformModelFailures.add(key);
+     if(/flow-plan-(reset|down)/.test(task.query)){res.destroy();return true;}
+     res.writeHead(task.query.includes('flow-plan-denied')?401:503,{'Content-Type':'application/json'});
+     res.end(JSON.stringify({error:{message:'Fixture planning backend failure'}}));return true;
+    }
+   }
    if(name==='oas_site_step'&&task?.query?.includes('flow-platform-retry')&&!platformModelFailures.has(task.query)){
     platformModelFailures.add(task.query);res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'Temporary model backend failure'}}));return true;
    }

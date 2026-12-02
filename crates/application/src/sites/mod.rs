@@ -133,6 +133,8 @@ impl Run<'_> {
         valid: impl Fn(&Value) -> bool,
     ) -> Result<Value> {
         let mut failure = json!({"stage":stage});
+        let mut transient_retries = 0;
+        let mut model_calls = 0;
         for attempt in 0..2 {
             while !self
                 .request_fits(self.model_endpoint()?, stage, &input)
@@ -142,7 +144,30 @@ impl Run<'_> {
                     return Err(sites::failed("MODEL_CONTEXT_EXCEEDED"));
                 }
             }
-            let rejected = match self.model(stage, &input).await {
+            let outcome = loop {
+                let outcome = self.model(stage, &input).await;
+                model_calls += 1;
+                let retry = matches!(stage, "site_plan" | "site_understand" | "site_analyze")
+                    && model_calls < 3
+                    && outcome.as_ref().is_err_and(|error| {
+                        matches!(
+                            error.code.as_str(),
+                            "MODEL_FAILED" | "UPSTREAM_UNAVAILABLE" | "SERVICE_UNAVAILABLE"
+                        )
+                    });
+                if !retry {
+                    break outcome;
+                }
+                transient_retries += 1;
+                let delay = Duration::from_secs(transient_retries);
+                self.site_note(json!({"model_stage_retry":stage,"retry":transient_retries,"delay_ms":delay.as_millis()}));
+                self.bounded(async {
+                    tokio::time::sleep(delay).await;
+                    Ok(())
+                })
+                .await?;
+            };
+            let rejected = match outcome {
                 Ok(output)
                     if valid(&output.value)
                         && (stage != "site_plan"
@@ -190,7 +215,7 @@ impl Run<'_> {
                         .and_then(Value::as_object_mut)
                         .and_then(|v| v.remove("_rejected_result"))
                         .unwrap_or(Value::Null);
-                    if attempt != 0 {
+                    if attempt != 0 || model_calls >= 3 {
                         return Err(e);
                     }
                     failure =
@@ -199,8 +224,10 @@ impl Run<'_> {
                 }
                 Err(e) => return Err(e),
             };
-            if attempt == 0 {
+            if attempt == 0 && model_calls < 3 {
                 input["_correction"] = correction(stage, &input, &rejected);
+            } else {
+                break;
             }
         }
         let mut error = sites::failed("SITE_MODEL_INVALID");
