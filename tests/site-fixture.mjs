@@ -80,6 +80,10 @@ function model(input){
   }
   const condition=results.find(r=>r.text.startsWith('Query conditions:'));
   if(data.submission_id&&data.observation.query_pending)return {action:{action:'read'}};
+  if(data.submission_id&&data.observation.url.includes('/site/link-flow')){
+   const summary=results.find(r=>r.text.startsWith('Displaying ')),links=controls.filter(c=>c.tag==='a'&&c.label.startsWith('Series ')).slice(0,2);
+   return {action:{action:'finish'},facts:Object.entries(data.constraints).map(([field,value])=>({field,value,ref:summary.ref})),content_refs:links.map(c=>c.ref),empty:false,empty_ref:null};
+  }
   if(data.submission_id&&condition&&data.observation.url.includes('/site/table-flow')){
    const group=results.find(r=>r.collection_hint?.kind==='table_rows');
    if(group)return {action:{action:'finish'},facts:Object.entries({...data.parameters,...data.constraints}).map(([field,value])=>({field,value,ref:condition.ref})),content_refs:[group.ref],empty:false,empty_ref:null};
@@ -150,9 +154,15 @@ export async function siteHandler(req,res,url,input,raw){
  if(url.pathname==='/site/flight-controls'){
   res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<main><h1>Flight search</h1><form method="get"><label>City<input name="city"></label><label>Date<input name="date" type="date"></label><div role="button" tabindex="0" aria-label="Adults">1 adult</div><button>Search</button></form></main>');return true;
  }
+ if(url.pathname==='/site/link-flow'){
+  const term=url.searchParams.get('term')||'',flow=url.searchParams.get('flow')||'links';
+  const links=term?Array.from({length:2},(_,i)=>'<li><a href="/site/series/'+encodeURIComponent(term)+'-'+(i+1)+'">Series '+escape(term)+' '+(i+1)+'</a></li>').join(''):'';
+  const body='<h1>Series search</h1><form role="search" action="/site/link-flow" method="get"><input type="hidden" name="flow" value="'+escape(flow)+'"><label>Search<input type="search" name="term" value="'+escape(term)+'"></label><button name="forecast-submit">Search</button></form><main id="link-results"><section><p>Displaying '+(term?2:0)+' series for '+escape(term||'none')+'.</p></section><section><ul>'+links+'</ul></section></main>';
+  res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<!doctype html><html><head><title>Series search</title></head><body>'+body+'</body></html>');return true;
+ }
  if(url.pathname==='/site/table-result'){
   const values=Object.fromEntries(url.searchParams),count=values.date==='2026-12-01'?344:values.date==='2026-11-30'?3:2;
-  json(res,{...values,rows:Array.from({length:count},(_,i)=>({city:values.city,date:values.mode==='mixed'&&i===count-1?'2026-11-28':values.date,train:'Train-'+(i+1),fare:20+i}))});return true;
+  json(res,{...values,rows:Array.from({length:count},(_,i)=>({city:values.city,date:values.mode==='wrong_all'||values.mode==='mixed'&&i===count-1?'2026-11-28':values.date,train:'Train-'+(i+1),fare:20+i}))});return true;
  }
  if(url.pathname==='/site/table-flow'){
   const mode=siteFlowModes.get(url.searchParams.get('flow'))||'normal';

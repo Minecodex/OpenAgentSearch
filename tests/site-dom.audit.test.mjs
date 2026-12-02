@@ -178,8 +178,40 @@ test('a result-table reference expands current rows, includes headers and verifi
   await page.locator('#data').evaluate(n=>n.insertAdjacentHTML('beforeend','<tr><td>York</td><td>2026-12-01</td><td>33</td></tr>'));
   const result=await read();assert.equal(result.mismatches.length,0);assert.ok(result.body.includes('Fare'));assert.ok(result.body.includes('33'));assert.ok(!result.body.includes('secret-canary'));
   await page.locator('#data tr').last().evaluate(n=>n.children[1].textContent='2026-12-02');
-  assert.ok((await read()).mismatches.some(m=>m.field==='date'));
+  const filtered=await read();assert.equal(filtered.mismatches.length,0);assert.equal(filtered.filtered_row_count,1);
+  assert.ok(!filtered.body.includes('2026-12-02'));assert.ok(!filtered.body.includes('33'));
+  await page.locator('#data tr:not([hidden])').evaluateAll(rows=>rows.forEach(n=>n.children[1].textContent='2026-12-02'));
+  assert.ok((await read()).mismatches.some(m=>m.field==='date'),'an entirely mismatched table is an error, never an empty result');
   assert.equal(await evidence(page,[['city','York','data']],['data']),false,'a collection cannot prove its own mixed conditions');
+});
+
+test('result links are readable references and query-count summaries qualify the current result list only',async t=>{
+  const page=await fixture(t,`<main><section><p id="summary">Displaying 2 series for gdp.</p></section>
+    <section><ul><li><a id="first" href="https://data.example/series/GDP">Gross Domestic Product</a></li>
+    <li><a id="second" href="https://data.example/series/REAL">Real output</a></li>
+    <li><a id="private" href="https://data.example/item?token=credential-canary">Private link</a></li></ul></section></main>
+    <aside><a id="foreign" href="https://example.org/related">Related result</a></aside>`);
+  const view=await page.evaluate(()=>oasSiteObserve({}));
+  const refs=await page.evaluate(()=>['first','second'].map(id=>oasSiteRef(document.getElementById(id))));
+  assert.ok(refs.every(ref=>view.controls.some(c=>c.ref===ref)&&view.results.some(r=>r.ref===ref)));
+  assert.equal(await evidence(page,[['search_term','GDP','summary']],['first','second']),true);
+  assert.equal(await evidence(page,[['search_term','GDP','summary']],['foreign']),false);
+  assert.equal(await evidence(page,[['city','GDP','summary']],['first','second']),false,'a free-text search echo is not a geographic condition');
+  const result=await page.evaluate(()=>oasSiteEvidence({facts:[{field:'search_term',value:'GDP',ref:oasSiteRef(document.querySelector('#summary'))}],content_refs:['first','second','private'].map(id=>oasSiteRef(document.getElementById(id)))}));
+  assert.ok(result.body.includes('https://data.example/series/GDP'));assert.ok(!result.body.includes('credential-canary'));
+});
+
+test('rowspan headers keep their actual column while a sticky mirror requires a matching local header',async t=>{
+  const page=await fixture(t,`<main><p id="query">Query conditions: York | 2026-12-01</p>
+    <table><thead><tr><th rowspan="2">City</th><th rowspan="2">Date</th><th colspan="2">Seats</th></tr>
+    <tr><th>First class</th><th id="seat">Second class</th></tr></thead><tbody id="data">
+    <tr><td>York</td><td>2026-12-01</td><td>--</td><td>Available</td></tr></tbody></table>
+    <table><thead><tr><th id="mirror">Second class</th></tr></thead></table></main>`);
+  const conditions=[['city','York','query'],['date','2026-12-01','query'],['seat','Second class','seat']];
+  assert.equal(await evidence(page,conditions,['data']),true);
+  assert.equal(await evidence(page,[...conditions.slice(0,2),['seat','Second class','mirror']],['data']),true);
+  await page.locator('#seat').evaluate(n=>n.textContent='Economy');
+  assert.equal(await evidence(page,[...conditions.slice(0,2),['seat','Second class','mirror']],['data']),false,'another table cannot invent a missing seat column');
 });
 
 test('oversized or explicitly empty tables cannot bypass collection limits with a guessed reference',async t=>{

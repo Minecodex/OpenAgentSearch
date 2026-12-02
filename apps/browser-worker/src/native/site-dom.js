@@ -17,7 +17,7 @@ const oasSiteVisible=node=>node?.isConnected && !node.closest('[hidden],[inert]'
 let oasSiteReading=null;
 function oasSiteWithReading(read){
   if(oasSiteReading)return read();
-  oasSiteReading={visibility:new WeakMap(),nodes:new WeakMap()};
+  oasSiteReading={visibility:new WeakMap(),nodes:new WeakMap(),columns:new WeakMap(),tables:new WeakSet()};
   try{return read();}finally{oasSiteReading=null;}
 }
 function oasSiteDisplayed(node){
@@ -371,14 +371,16 @@ function oasSiteObserveRows(args) {
     if(oasSiteBreadcrumb(node))return -95;
     if(node.matches('address'))return -80;
     if(node.matches('tr,[role=row]')&&oasSiteHeaderRow(node))return -65;
+    if(node.matches('a[href]')&&!node.closest('aside,footer')&&oasSiteReadLink(node))return -64;
     if(score&&!node.closest('tr,[role=row]')&&(node.matches('p,time,h2,h3')||/\d月\d|\d[-/]\d/.test(text)))return -78-Math.min(score,6);
     if(score&&node.matches('tr,[role=row]'))return -55-Math.min(score,10)*2;
     return (node.matches('h2,h3,tr,[role=row]')?1:2)+(node.closest('main,article,[role=main]')?0:3)+(viewport(node)?0:20);
   };
-  const resultNodes=[...document.querySelectorAll('h1,h2,h3,p,tr,td,th,li,time,address,dl,dt,dd,caption,[role=row],div,span,'+oasSiteBreadcrumbSelector)];
+  const resultNodes=[...document.querySelectorAll('h1,h2,h3,p,tr,td,th,li,time,address,dl,dt,dd,caption,[role=row],div,span,a[href],'+oasSiteBreadcrumbSelector)];
   const rows=[];
   for(const node of resultNodes.slice(0,4096)){
     if(!oasSiteResultNode(node,visible))continue;
+    if(node.matches('a[href]')&&!oasSiteReadLink(node))continue;
     if(node.matches('div,span')&&!oasSiteBreadcrumb(node)&&![...(node.childNodes||[])].some(child=>child.nodeType===3&&child.textContent.trim()))continue;
     const text=oasSiteText(node).trim();
     if(text&&text.length<=2500)rows.push({node,text,rank:rank(node,text)});
@@ -388,7 +390,7 @@ function oasSiteObserveRows(args) {
     identity_hint:!args.auth&&oasSiteBreadcrumb(node)||undefined,
     empty_candidate:!args.auth&&oasSiteEmptyText(text)&&!oasSiteAggregate(node)&&(!node.matches(oasSiteRowSelector)||oasSiteCells(node).length===1)||undefined,
     structure_hint:!args.auth&&(node.matches('caption,th:not([scope=row]),[role=columnheader]')||node.matches(oasSiteRowSelector)&&oasSiteHeaderRow(node))||undefined,
-    condition_hint:!args.auth&&!oasSiteRecord(node)&&!oasSiteAggregate(node)&&/query conditions|search results|查询条件|查询结果|-->|→|←|(?:19|20)\d{2}[-/年]\d{1,2}[-/月]\d{1,2}|\d{1,2}月\d{1,2}日/i.test(text)||undefined,
+    condition_hint:!args.auth&&!oasSiteAggregate(node)&&(oasSiteSearchSummary(text)||!oasSiteRecord(node)&&/query conditions|search results|查询条件|查询结果|-->|→|←|(?:19|20)\d{2}[-/年]\d{1,2}[-/月]\d{1,2}|\d{1,2}月\d{1,2}日/i.test(text))||undefined,
     date_context:args.auth?undefined:oasSiteDateContext(node)}));
   const collections=[];
   if(!args.auth)for(const node of [...document.querySelectorAll('table,tbody,[role=table],[role=grid]')].slice(0,32)){
@@ -465,7 +467,7 @@ function oasSiteCollectionRows(node){
   if(!members.length||members.every(row=>oasSiteCells(row).length===1&&oasSiteEmptyText(oasSiteText(row))))return null;
   return members;
 }
-function oasSiteExpandContent(refs){
+function oasSiteExpandContent(refs,grouped){
   const content=[];
   for(const ref of refs){
     const node=oasSiteNodes.get(ref),members=oasSiteCollectionRows(node);
@@ -474,6 +476,7 @@ function oasSiteExpandContent(refs){
     const headers=[...(table?.querySelectorAll(oasSiteRowSelector)||[])].filter(row=>
       row.closest(oasSiteTableSelector)===table&&oasSiteVisible(row)&&oasSiteHeaderRow(row));
     content.push(...headers,...members);
+    for(const member of members)grouped?.add(member);
   }
   return [...new Set(content)];
 }
@@ -540,7 +543,23 @@ function oasSiteDateApplies(condition,proof,material){
 function oasSiteConditionApplies(condition,proof,material){
   const inferred=/date|日期/i.test(condition.field)&&
     !oasSiteFactMatches(proof,condition.expected)&&oasSiteDateContext(proof)?.date===condition.expected;
-  return inferred?oasSiteDateApplies(condition,proof,material):oasSiteApplies(proof,material);
+  if(inferred)return oasSiteDateApplies(condition,proof,material);
+  if(oasSiteSearchSummaryApplies(condition,proof,material)||oasSiteApplies(proof,material))return true;
+  const source=proof.closest(oasSiteCellSelector),table=material.closest(oasSiteTableSelector);
+  if(!source||!table||!oasSiteHeaderRow(source.closest(oasSiteRowSelector))||source.closest(oasSiteTableSelector)===table)return false;
+  // Sticky headers may be rendered in a separate table. Only a matching header
+  // in the actual data table can attest its column; an unrelated value cannot.
+  const local=[...table.querySelectorAll('th,[role=columnheader]')].filter(cell=>cell.closest(oasSiteTableSelector)===table&&
+    oasSiteVisible(cell)&&oasSiteHeaderRow(cell.closest(oasSiteRowSelector))&&
+    condition.values.some(value=>oasSiteFieldMatches(cell,condition.field,value)));
+  const ranges=new Set(local.map(cell=>oasSiteColumn(cell)).filter(Boolean).map(column=>column.start+':'+column.end));
+  return ranges.size===1&&local.some(cell=>oasSiteApplies(cell,material));
+}
+const oasSiteSearchSummary=text=>/^(?:displaying|showing)\b[\s\S]{0,160}\b(?:results?|series|records?)\b[\s\S]{0,80}\bfor\b/i.test(text.trim());
+function oasSiteSearchSummaryApplies(condition,proof,material){
+  if(!/^(?:q|query|search(?:_?(?:term|text|query))?|keyword|term|搜索词|检索词)$/i.test(condition.field)||
+    !oasSiteSearchSummary(oasSiteText(proof))||proof.closest('aside,footer,nav,form')||material.closest('aside,footer,nav,form'))return false;
+  return (proof.closest('main,[role=main]')||document.body)===(material.closest('main,[role=main]')||document.body);
 }
 function oasSiteHeaderRow(row){
   if(!row)return false;
@@ -574,14 +593,28 @@ function oasSiteColumn(cell){
   const row=cell.closest(oasSiteRowSelector);
   if(!row)return null;
   const table=row.closest(oasSiteTableSelector);
-  if(!table||table.querySelector('td[rowspan]:not([rowspan="1"]),th[rowspan]:not([rowspan="1"])'))return null;
-  let start=0;
-  for(const current of oasSiteCells(row)){
-    const end=start+(current.colSpan||1);
-    if(current===cell)return {table,start,end};
-    start=end;
+  if(!table)return null;
+  if(oasSiteReading?.tables.has(table))return oasSiteReading.columns.get(cell)||null;
+  oasSiteReading?.tables.add(table);
+  const rows=[...table.querySelectorAll(oasSiteRowSelector)].filter(row=>row.closest(oasSiteTableSelector)===table);
+  if(rows.length>5000)return null;
+  const occupied=[],columns=new Map();
+  for(let index=0;index<rows.length;index++){
+    let start=0;
+    for(const current of oasSiteCells(rows[index])){
+      const width=current.colSpan||Number(current.getAttribute?.('aria-colspan'))||1;
+      const height=current.rowSpan===0?rows.length-index:current.rowSpan||Number(current.getAttribute?.('aria-rowspan'))||1;
+      if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>256||height>5000)return null;
+      while(start<256&&Array.from({length:width},(_,n)=>occupied[start+n]||0).some(Boolean))start++;
+      if(start+width>256)return null;
+      const end=start+width;columns.set(current,{table,start,end});
+      for(let col=start;col<end;col++)occupied[col]=height;
+      start=end;
+    }
+    for(let col=0;col<occupied.length;col++)occupied[col]=Math.max(0,(occupied[col]||0)-1);
   }
-  return null;
+  for(const [node,column]of columns)oasSiteReading?.columns.set(node,column);
+  return columns.get(cell)||null;
 }
 function oasSiteProofNode(node,values,bindings){
   // A header row can only attest a value in one unambiguous column.
@@ -685,7 +718,8 @@ function oasSiteEvidence(args) {
 }
 function oasSiteEvidenceRows(args) {
   const facts=args.facts||[];
-  const content=oasSiteExpandContent(args.content_refs||[]);
+  const grouped=new Set(),explicit=new Set((args.content_refs||[]).map(ref=>oasSiteNodes.get(ref)));
+  let content=oasSiteExpandContent(args.content_refs||[],grouped);
   if(!content.length || content.some(node=>!oasSiteResultNode(node)||oasSiteAggregate(node)||!oasSiteText(node).trim()))throw Error('SITE_RESULT_UNVERIFIED');
   const proved=[],mismatches=[],conditions=new Map(),references=new Set();
   for(const fact of facts) {
@@ -713,6 +747,18 @@ function oasSiteEvidenceRows(args) {
     proved.push({field:fact.field,value:fact.value,text:oasSiteText(proof||node).slice(0,2500),geo_version:aliases.length?args.geo_version:undefined,year_from_submission:matched&&!literal||undefined,
       date_context:/date|日期/i.test(fact.field)?oasSiteDateContext(proof||node):undefined});
   }
+  const rejected=[],kept=new Set();
+  if(grouped.size&&!mismatches.length){
+    for(const node of grouped){
+      const failed=[...conditions.values()].filter(condition=>!condition.proofs.some(proof=>oasSiteConditionApplies(condition,proof,node))||
+        !oasSiteRecordCondition(oasSiteRecord(node),condition,args.date_bindings||[]));
+      if(failed.length)rejected.push({node,fields:failed.map(condition=>condition.field)});else kept.add(node);
+    }
+    // An entirely rejected collection remains a condition error, never a zero
+    // result. Explicitly selected leaves still require their own proof.
+    if(kept.size)content=content.filter(node=>!grouped.has(node)||explicit.has(node)||kept.has(node));
+  }
+  const filtered=rejected.filter(row=>!content.includes(row.node));
   // The header and condition citations may accompany a result. Every other
   // delivered item, and every cited data record, must satisfy every condition.
   const header=node=>{const row=node.closest(oasSiteRowSelector);return row&&oasSiteHeaderRow(row);};
@@ -723,7 +769,7 @@ function oasSiteEvidenceRows(args) {
   const records=new Set(material.map(oasSiteRecord).filter(Boolean));
   for(const condition of conditions.values()){
     if(condition.proofs.some(proof=>oasSiteRecord(proof)&&!records.has(oasSiteRecord(proof))&&
-      !material.every(node=>oasSiteDateApplies(condition,proof,node)))){
+      !material.every(node=>oasSiteDateApplies(condition,proof,node)||oasSiteSearchSummaryApplies(condition,proof,node)))){
       mismatches.push({field:condition.field,expected:condition.expected,reason:'undelivered_record'});
     }
   }
@@ -746,8 +792,21 @@ function oasSiteEvidenceRows(args) {
     const context=fact.date_context,date=[context.date,context.time].filter(Boolean).join(' ');
     return context.source_date?date+'\nSource timestamp: '+[context.source_date,context.source_time].filter(Boolean).join(' '):date;
   }))];
+  const links=[],seenLinks=new Set();let linkChars=0;
+  for(const node of content){
+    for(const link of [node,...(node.querySelectorAll?.('a[href]')||[])].filter(node=>node.matches('a[href]'))){
+      if(!oasSiteResultNode(link)||!oasSiteReadLink(link))continue;
+      const url=new URL(link.href);url.hash='';
+      if(url.username||url.password||[...url.searchParams.keys()].some(key=>/token|password|secret|signature|credential|session|auth|api.?key|access.?key|jwt|saml|^(key|code|sid|state)$/i.test(key)))continue;
+      const label=oasSiteText(link).trim(),value=label+' ('+url.href+')';
+      if(!label||seenLinks.has(url.href)||links.length>=100||linkChars+value.length>10000)continue;
+      seenLinks.add(url.href);links.push(value);linkChars+=value.length;
+    }
+  }
+  const body=[...dates,...content.map(n=>oasSiteText(n).trim()),...links].join('\n\n');
   return {document_id:oasDocument,revision:oasSiteRevision,url:location.href,title:document.title,
-    facts:proved,mismatches,empty:!!args.empty,body:[...dates,...content.map(n=>oasSiteText(n).trim())].join('\n\n').slice(0,100000),media_type:'text/plain'};
+    facts:proved,mismatches,empty:!!args.empty,body:body.slice(0,100000),truncated:body.length>100000,media_type:'text/plain',
+    collection_rows:grouped.size,filtered_row_count:filtered.length,rejected_rows:filtered.slice(0,8).map(row=>({ref:oasSiteRef(row.node),fields:row.fields}))};
 }
 function oasSiteCssHidden(node){
   if(node.hidden||node.hasAttribute?.('inert')||node.getAttribute('aria-hidden')?.toLowerCase()==='true')return true;

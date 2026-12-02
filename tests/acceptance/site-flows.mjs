@@ -130,7 +130,7 @@ test('a webpage is unavailable until learned actions independently replay, and n
  const businessTrace=await trace(result.request_id);assert.equal(businessTrace.calls.filter(c=>c.stage==='site_step').length,0);
 });
 
-test('a cached table extraction follows changing row counts without model enumeration and rejects one conflicting row',async()=>{
+test('a cached table extraction follows changing row counts, filters conflicting rows and rejects a wholly wrong result',async()=>{
  const key='collection-counts',page=await admin(path('pages'),{name:'Table query',url:upstream+'/site/table-flow?flow='+key,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
  try{
   const learned=await trial(page,'Beijing weather collection');assert.equal(learned.result.verified,true);
@@ -146,10 +146,25 @@ test('a cached table extraction follows changing row counts without model enumer
    assert.equal((await trace(warmed.id)).calls.filter(c=>c.stage==='site_step').length,0);
   }
   siteFlowModes.set(key,'mixed');
+  const filtered=await trial(page,'Beijing weather collection',{city:'Beijing',date:'2026-11-30'});
+  assert.equal(filtered.result.verified,true);assert.equal(filtered.result.result.filtered_row_count,1);
+  assert.ok(!filtered.result.result.body.includes('2026-11-28'));
+  assert.equal((await trace(filtered.id)).calls.filter(c=>c.stage==='site_step').length,0);
+  siteFlowModes.set(key,'wrong_all');
   const started=await admin(path('trials'),{page_id:page.id,query:'Beijing weather collection',parameters:{city:'Beijing',date:'2026-11-30'}},'POST',202),rejected=await terminal(started.id);
   assert.equal(rejected.state,'error');assert.equal(rejected.error.code,'SITE_CONDITION_MISMATCH');
   assert.equal((await admin(path('pages/')+page.id)).enabled,false,'a mismatched row cannot be delivered through a collection reference');
  }finally{siteFlowModes.delete(key);}
+});
+
+test('observed result-link references deliver names and current URLs and replay a different search term',async()=>{
+ const page=await admin(path('pages'),{name:'Series query',url:upstream+'/site/link-flow?flow=link-values',category_id:category.id,country:'CN',fields:[{key:'term',label:'Search',type:'text',required:true}],protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
+ const learned=await trial(page,'Search gdp',{term:'gdp'},{constraints:{search_term:'GDP'}});
+ assert.equal(learned.result.verified,true);assert.ok(learned.result.result.body.includes('/site/series/gdp-1'));
+ const warm=await trial(page,'Search cpi',{term:'cpi'},{constraints:{search_term:'CPI'}});
+ assert.equal(warm.result.verified,true);assert.equal(warm.result.queries[0].flow.cache_hit,true);
+ assert.ok(warm.result.result.body.includes('/site/series/cpi-1'));assert.ok(!warm.result.result.body.includes('/site/series/gdp-'));
+ assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);
 });
 
 test('warm zero-result variants share the native verifier and a proven empty trial can activate a workflow',async()=>{
