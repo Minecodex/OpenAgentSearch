@@ -224,7 +224,8 @@ test('business question understanding can rewrite a learned question without inv
 
 test('a timed-out dispatched browser schedules repair after the request deadline without holding the caller open',async()=>{
  const page=await webpage('Timeout weather','timeout');const learned=await trial(page);siteFlowModes.set('timeout','slow');
- const reply=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},200);
+ const reply=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},504);
+ assert.equal(reply.error.code,'STAGE_BUDGET_EXCEEDED','the only source timed out; repair must not turn this response into a false success');
  const history=await trace(reply.request_id);assert.equal(history.calls.filter(c=>c.stage==='site_step').length,0);
  let source;for(let n=0;n<150;n++){source=await admin(path('pages/'+page.id));if(source.flow.task_id&&source.flow.task_id!==learned.id)break;await sleep(100);}
  assert.notEqual(source.flow.task_id,learned.id,'timeout registration outlives the original stage budget');
@@ -235,7 +236,8 @@ test('a timed-out dispatched browser schedules repair after the request deadline
 test('a changed page queues one repair, re-learns and activates the new workflow',async()=>{
  const page=await webpage('Repairable weather','repair');await trial(page);const before=await admin(path('pages/'+page.id));
  siteFlowVariants.set('repair',2);
- await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},200);
+ const failed=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},502);
+ assert.equal(failed.error.code,'SITE_FLOW_INVALID','a broken sole source fails this request while its repair runs independently');
  let ready;for(let n=0;n<500;n++){ready=await admin(path('pages/'+page.id));if(ready.flow.state==='ready'&&ready.flow.version>before.flow.version)break;await sleep(150);}
  assert.equal(ready.enabled,true);assert.ok(ready.flow.version>before.flow.version);assert.ok(ready.flow.task_id);
  const repaired=await terminal(ready.flow.task_id);assert.equal(repaired.kind,'repair');assert.equal(repaired.state,'complete',JSON.stringify(repaired.error));
