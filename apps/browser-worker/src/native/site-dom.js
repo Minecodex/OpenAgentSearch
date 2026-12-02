@@ -151,6 +151,11 @@ const oasSiteSensitiveIdentifier=/password|passwd|otp|csrf|token|secret|verifica
 const oasSiteSensitive=node=>node.matches('input[type=password],input[autocomplete*=password],input[autocomplete="one-time-code"]') ||
   oasSiteSensitiveIdentifier.test(node.name||node.id||'');
 function oasSiteFieldMatches(node,field,value,bindings=[]){
+  if(oasSiteSearchField(field)&&oasSiteSearchSummary(oasSiteText(node))){
+    const query=oasSiteText(node).trim().match(/\bfor\s+([\s\S]+)$/i)?.[1];
+    const normalize=text=>String(text).normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+    return !!query&&[query,query.replace(/[.。]$/u,'')].some(text=>normalize(text)===normalize(value));
+  }
   const direction=String(field).toLowerCase().replace(/[_\s-]+/g,'');
   const origin=/^(from|origin|departure)(station|city|location|airport|port|place|terminal)?$|^(出发|始发)(站|地|城市|机场)?$/.test(direction);
   const destination=/^(to|destination|arrival)(station|city|location|airport|port|place|terminal)?$|^(到达|终点|目的)(站|地|城市|机场)?$/.test(direction);
@@ -556,8 +561,9 @@ function oasSiteConditionApplies(condition,proof,material){
   return ranges.size===1&&local.some(cell=>oasSiteApplies(cell,material));
 }
 const oasSiteSearchSummary=text=>/^(?:displaying|showing)\b[\s\S]{0,160}\b(?:results?|series|records?)\b[\s\S]{0,80}\bfor\b/i.test(text.trim());
+const oasSiteSearchField=field=>/^(?:q|query|search(?:_?(?:term|text|query))?|keyword|term|搜索词|检索词)$/i.test(field);
 function oasSiteSearchSummaryApplies(condition,proof,material){
-  if(!/^(?:q|query|search(?:_?(?:term|text|query))?|keyword|term|搜索词|检索词)$/i.test(condition.field)||
+  if(!oasSiteSearchField(condition.field)||
     !oasSiteSearchSummary(oasSiteText(proof))||proof.closest('aside,footer,nav,form')||material.closest('aside,footer,nav,form'))return false;
   return (proof.closest('main,[role=main]')||document.body)===(material.closest('main,[role=main]')||document.body);
 }

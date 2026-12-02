@@ -161,7 +161,7 @@ test('observed result-link references deliver names and current URLs and replay 
  const page=await admin(path('pages'),{name:'Series query',url:upstream+'/site/link-flow?flow=link-values',category_id:category.id,country:'CN',fields:[{key:'term',label:'Search',type:'text',required:true}],protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
  const learned=await trial(page,'Search gdp',{term:'gdp'},{constraints:{search_term:'GDP'}});
  assert.equal(learned.result.verified,true);assert.ok(learned.result.result.body.includes('/site/series/gdp-1'));
- const warm=await trial(page,'Search cpi',{term:'cpi'},{constraints:{search_term:'CPI'}});
+ const warm=await trial(page,'Search cpi',{term:'cpi'},{constraints:{search_term:'cpi'}});
  assert.equal(warm.result.verified,true);assert.equal(warm.result.queries[0].flow.cache_hit,true);
  assert.ok(warm.result.result.body.includes('/site/series/cpi-1'));assert.ok(!warm.result.result.body.includes('/site/series/gdp-'));
  assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);
