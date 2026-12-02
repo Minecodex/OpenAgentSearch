@@ -19,7 +19,7 @@ pub fn focus(view: &mut Value, constraints: &Value, expanded: bool) {
         view["observation_window"] = json!("full");
         return;
     }
-    if let Some(controls) = view["controls"].as_array_mut() {
+    if let Some(controls) = view.get_mut("controls").and_then(Value::as_array_mut) {
         let before = controls.len();
         controls.retain(|control| {
             control["allowed_actions"]
