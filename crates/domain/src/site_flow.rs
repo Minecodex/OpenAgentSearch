@@ -235,8 +235,7 @@ impl Learner {
                         .into_iter()
                         .flatten()
                         .find(|n| n["ref"] == *r)
-                        .and_then(|n| n["text"].as_str())
-                        .is_some_and(|t| t.chars().any(char::is_numeric))
+                        .is_some_and(result_has_number)
                 );
                 Ok(target)
             })
@@ -517,9 +516,7 @@ pub fn decision(
             .any(|(target, node)| {
                 target["has_numeric_result"] == true
                     && node["empty_candidate"] != true
-                    && node["text"]
-                        .as_str()
-                        .is_none_or(|t| !t.chars().any(char::is_numeric))
+                    && !result_has_number(node)
             })
     {
         return Err(failed());
@@ -533,9 +530,52 @@ pub fn decision(
     )
 }
 
+fn result_has_number(node: &Value) -> bool {
+    if node["collection_hint"]["kind"] == "table_rows" {
+        node["collection_hint"]["has_numeric_result"] == true
+    } else {
+        node["text"]
+            .as_str()
+            .is_some_and(|text| text.chars().any(char::is_numeric))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn collection_recipes_rebind_the_table_not_initial_rows_and_never_treat_counts_as_numeric_data()
+    {
+        let page = json!({"id":"page","version":1,"url":"https://example.org/data","query_mode":"read","fields":[],"requested_outputs":[]});
+        let make = |doc: &str, count: u64, numeric: bool| {
+            json!({"controls":[],"results":[
+            {"ref":format!("{doc}:condition"),"text":"York","locator":{"tag":"p","path":"p#condition"}},
+            {"ref":format!("{doc}:table"),"text":format!("{count} rows"),"collection_hint":{"kind":"table_rows","row_count":count,"has_numeric_result":numeric},"locator":{"tag":"tbody","path":"tbody#rows"}}]})
+        };
+        let first = make("old", 2, true);
+        let constraints = json!({"city":"York"});
+        let recipe=Learner::default().finish(&json!({"facts":[{"field":"city","value":"York","ref":"old:condition"}],"content_refs":["old:table"],"empty":false}),&first,&page,&json!({}),&constraints,"York data").unwrap();
+        assert_eq!(recipe["content"][0]["path"], "tbody#rows");
+        let step = decision(
+            &recipe,
+            &mut 0,
+            &make("new", 344, true),
+            &json!({}),
+            &constraints,
+        )
+        .unwrap();
+        assert_eq!(step["content_refs"], json!(["new:table"]));
+        assert!(
+            decision(
+                &recipe,
+                &mut 0,
+                &make("new", 344, false),
+                &json!({}),
+                &constraints
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn an_accepted_relative_scroll_is_preserved_for_result_loading_on_replay() {
         let mut learner = Learner::default();

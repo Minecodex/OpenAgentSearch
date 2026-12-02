@@ -388,7 +388,21 @@ function oasSiteObserveRows(args) {
     identity_hint:!args.auth&&oasSiteBreadcrumb(node)||undefined,
     empty_candidate:!args.auth&&oasSiteEmptyText(text)&&!oasSiteAggregate(node)&&(!node.matches(oasSiteRowSelector)||oasSiteCells(node).length===1)||undefined,
     structure_hint:!args.auth&&(node.matches('caption,th:not([scope=row]),[role=columnheader]')||node.matches(oasSiteRowSelector)&&oasSiteHeaderRow(node))||undefined,
+    condition_hint:!args.auth&&!oasSiteRecord(node)&&!oasSiteAggregate(node)&&/query conditions|search results|查询条件|查询结果|-->|→|←|(?:19|20)\d{2}[-/年]\d{1,2}[-/月]\d{1,2}|\d{1,2}月\d{1,2}日/i.test(text)||undefined,
     date_context:args.auth?undefined:oasSiteDateContext(node)}));
+  const collections=[];
+  if(!args.auth)for(const node of [...document.querySelectorAll('table,tbody,[role=table],[role=grid]')].slice(0,32)){
+    const members=oasSiteCollectionRows(node);if(!members)continue;
+    const parts=members.map(row=>oasSiteDisplay(row)),text=parts.map(part=>part.text).join('\n'),epoch=Math.max(...parts.map(part=>part.epoch)),table=node.closest(oasSiteTableSelector);
+    const headers=[...(table?.querySelectorAll('tr,[role=row]')||[])].filter(row=>oasSiteVisible(row)&&oasSiteHeaderRow(row));
+    collections.push({ref:oasSiteRef(node),locator:oasSiteLocator(node),text:text.slice(0,600),full_chars:text.length,epoch,
+      collection_hint:{kind:'table_rows',row_count:members.length,has_numeric_result:members.some(row=>/\p{N}/u.test(oasSiteText(row))),
+        columns:headers.flatMap(oasSiteCells).map(cell=>oasSiteText(cell).trim().slice(0,80)).slice(0,32),sample_rows:members.slice(0,3).map(row=>oasSiteText(row).slice(0,300))}});
+    if(collections.length>=8)break;
+  }
+  let collectionAt=results.findIndex(row=>!row.identity_hint&&!row.structure_hint&&row.locator?.tag!=='h1');
+  if(collectionAt<0)collectionAt=results.length;
+  results.splice(collectionAt,0,...collections);
   const challenge=!args.auth&&typeof oasAuthObserve==='function'?oasAuthObserve().challenge?.kind:null;
   return {document_id:oasDocument,revision:oasSiteRevision,submission:oasSiteSubmission,last_submission:args.auth?null:oasSiteLastSubmit,
     human_challenge:['qr','sms','captcha'].includes(challenge)?challenge:undefined,
@@ -437,6 +451,32 @@ const oasSiteRowSelector='tr,[role=row]';
 const oasSiteTableSelector='table,[role=table],[role=grid]';
 const oasSiteCellSelector='td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]';
 const oasSiteCells=row=>[...row.children].filter(cell=>cell.matches(oasSiteCellSelector));
+function oasSiteCollectionRows(node){
+  if(!node?.matches('table,tbody,[role=table],[role=grid]')||!oasSiteResultNode(node)||
+    node.matches('table')&&node.querySelector('tbody'))return null;
+  const candidates=node.querySelectorAll(oasSiteRowSelector);if(candidates.length>5000)return null;
+  const members=[];let size=0;
+  for(const row of candidates){
+    if(row.closest('tbody,table,[role=table],[role=grid]')!==node||!oasSiteVisible(row)||oasSiteHeaderRow(row)||!oasSiteResultNode(row)||oasSiteAggregate(row))continue;
+    const part=oasSiteDisplay(row);if(part===oasSiteMasked)return null;
+    if(!part.text.trim())continue;
+    members.push(row);size+=part.text.length;if(members.length>500||size>80000)return null;
+  }
+  if(!members.length||members.every(row=>oasSiteCells(row).length===1&&oasSiteEmptyText(oasSiteText(row))))return null;
+  return members;
+}
+function oasSiteExpandContent(refs){
+  const content=[];
+  for(const ref of refs){
+    const node=oasSiteNodes.get(ref),members=oasSiteCollectionRows(node);
+    if(!members){content.push(node);continue;}
+    const table=node.closest(oasSiteTableSelector);
+    const headers=[...(table?.querySelectorAll(oasSiteRowSelector)||[])].filter(row=>
+      row.closest(oasSiteTableSelector)===table&&oasSiteVisible(row)&&oasSiteHeaderRow(row));
+    content.push(...headers,...members);
+  }
+  return [...new Set(content)];
+}
 function oasSiteNextForecastDate(record,scope,context){
   // A night forecast followed by the next day's daylight forecast is one
   // bounded period pair. Its publication timestamp still belongs to the night.
@@ -645,12 +685,12 @@ function oasSiteEvidence(args) {
 }
 function oasSiteEvidenceRows(args) {
   const facts=args.facts||[];
-  const content=(args.content_refs||[]).map(ref=>oasSiteNodes.get(ref));
+  const content=oasSiteExpandContent(args.content_refs||[]);
   if(!content.length || content.some(node=>!oasSiteResultNode(node)||oasSiteAggregate(node)||!oasSiteText(node).trim()))throw Error('SITE_RESULT_UNVERIFIED');
   const proved=[],mismatches=[],conditions=new Map(),references=new Set();
   for(const fact of facts) {
     const node=oasSiteNodes.get(fact.ref);
-    if(!oasSiteResultNode(node)||!oasSiteText(node).trim())throw Error('SITE_RESULT_UNVERIFIED');
+    if(!oasSiteResultNode(node)||oasSiteAggregate(node)||!oasSiteText(node).trim())throw Error('SITE_RESULT_UNVERIFIED');
     const aliases=Array.isArray(args.aliases?.[fact.field])?args.aliases[fact.field]:[];
     const values=[fact.value,...aliases],bindings=args.date_bindings||[];
     const proof=oasSiteProofNode(node,values,bindings);
@@ -658,7 +698,7 @@ function oasSiteEvidenceRows(args) {
     const matched=literal||proof&&oasSiteFieldMatches(proof,fact.field,fact.value,bindings);
     if(!matched){
       const candidates=(args.candidate_refs||[]).map(ref=>({ref,node:oasSiteNodes.get(ref)}))
-        .filter(item=>oasSiteResultNode(item.node))
+        .filter(item=>oasSiteResultNode(item.node)&&!oasSiteAggregate(item.node))
         .filter(item=>{const candidate=oasSiteProofNode(item.node,values,bindings);return candidate&&values.some(v=>oasSiteFieldMatches(candidate,fact.field,v,bindings));})
         .map(item=>({ref:item.ref,text:oasSiteText(item.node).trim().slice(0,300)}))
         .sort((a,b)=>a.text.length-b.text.length).slice(0,3);

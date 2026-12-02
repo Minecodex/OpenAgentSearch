@@ -162,7 +162,43 @@ test('the first compacted preview keeps the summary date, headers, and matching 
     <tr><td>York → Bath</td><td>28</td></tr></tbody></table></main>`);
   const preview=await page.evaluate(()=>oasSiteObserve({evidence_values:['York','Bath','2026-12-01']}).results.slice(0,6));
   for(const expected of ['12月01日','First','York → Bath'])assert.ok(preview.some(r=>r.text.includes(expected)),expected);
-  assert.ok(preview.every(r=>!r.text.includes('Ordinary 0')||!r.text.includes('Ordinary 1')));
+  assert.ok(preview.filter(r=>!r.collection_hint).every(r=>!r.text.includes('Ordinary 0')||!r.text.includes('Ordinary 1')));
+  assert.equal(preview.find(r=>r.collection_hint).collection_hint.row_count,26);
+});
+
+test('a result-table reference expands current rows, includes headers and verifies every record',async t=>{
+  const page=await fixture(t,`<main><p id="conditions">Query conditions: York | 2026-12-01</p>
+    <table><thead><tr><th>City</th><th>Date</th><th>Fare</th></tr></thead><tbody id="data">
+    <tr><td>York</td><td>2026-12-01</td><td>25</td></tr><tr><td>York</td><td>2026-12-01</td><td>28</td></tr>
+    <tr hidden><td>secret-canary</td><td>2025-01-01</td><td>999</td></tr></tbody></table></main>`);
+  const group=await page.evaluate(()=>oasSiteObserve({}).results.find(row=>row.collection_hint));
+  assert.equal(group.collection_hint.row_count,2);assert.ok(!group.text.includes('secret-canary'));
+  assert.equal(await evidence(page,[['city','York','conditions'],['date','2026-12-01','conditions']],['data']),true);
+  const read=()=>page.evaluate(()=>oasSiteEvidence({facts:[{field:'city',value:'York',ref:oasSiteRef(document.querySelector('#conditions'))},{field:'date',value:'2026-12-01',ref:oasSiteRef(document.querySelector('#conditions'))}],content_refs:[oasSiteRef(document.querySelector('#data'))]}));
+  await page.locator('#data').evaluate(n=>n.insertAdjacentHTML('beforeend','<tr><td>York</td><td>2026-12-01</td><td>33</td></tr>'));
+  const result=await read();assert.equal(result.mismatches.length,0);assert.ok(result.body.includes('Fare'));assert.ok(result.body.includes('33'));assert.ok(!result.body.includes('secret-canary'));
+  await page.locator('#data tr').last().evaluate(n=>n.children[1].textContent='2026-12-02');
+  assert.ok((await read()).mismatches.some(m=>m.field==='date'));
+  assert.equal(await evidence(page,[['city','York','data']],['data']),false,'a collection cannot prove its own mixed conditions');
+});
+
+test('oversized or explicitly empty tables cannot bypass collection limits with a guessed reference',async t=>{
+  for(const rows of [Array.from({length:501},()=>'<tr><td>York</td><td>9</td></tr>').join(''),'<tr><td>'+('X'.repeat(80001))+'</td></tr>','<tr><td>No results</td></tr>']){
+    const page=await fixture(t,'<main><table><tbody id="data">'+rows+'</tbody></table></main>');
+    assert.ok((await page.evaluate(()=>oasSiteObserve({}).results)).every(r=>!r.collection_hint));
+    assert.equal(await evidence(page,[],['data']),false);
+  }
+});
+
+test('a bounded collection reads every row in a large DOM and its epoch covers changes beyond the preview',async t=>{
+  const row=Array.from({length:100},(_,n)=>'<tr><td>'+Array.from({length:100},()=>'<span>'+n+'</span>').join('')+'</td><td class="fare">20</td></tr>').join('');
+  const page=await fixture(t,'<main><table><tbody id="data">'+row+'</tbody></table></main>');
+  const observe=()=>page.evaluate(()=>oasSiteObserve({}).results.find(r=>r.collection_hint));
+  const before=await observe();assert.equal(before.collection_hint.row_count,100);assert.ok(before.text.length>0);
+  await page.locator('.fare').last().evaluate(n=>n.textContent='987654');
+  const after=await observe();assert.equal(after.text,before.text);assert.ok(after.epoch>before.epoch,'a non-preview row changes the freshness proof');
+  const result=await page.evaluate(()=>oasSiteEvidence({content_refs:[oasSiteRef(document.querySelector('#data'))]}));
+  assert.ok(result.body.includes('987654'));
 });
 test('combined origin and destination columns preserve station order',async t=>{
   const page=await fixture(t,`<table><thead><tr><th>Train</th><th>出发站<br>到达站</th><th>Fare</th></tr></thead>

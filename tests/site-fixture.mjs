@@ -80,6 +80,10 @@ function model(input){
   }
   const condition=results.find(r=>r.text.startsWith('Query conditions:'));
   if(data.submission_id&&data.observation.query_pending)return {action:{action:'read'}};
+  if(data.submission_id&&condition&&data.observation.url.includes('/site/table-flow')){
+   const group=results.find(r=>r.collection_hint?.kind==='table_rows');
+   if(group)return {action:{action:'finish'},facts:Object.entries({...data.parameters,...data.constraints}).map(([field,value])=>({field,value,ref:condition.ref})),content_refs:[group.ref],empty:false,empty_ref:null};
+  }
   if(data.submission_id&&condition){
    const proof=/mode=proof_retry/.test(data.observation.url)&&!data.verification_feedback?results.find(r=>r.text.startsWith('Forecast value:')):condition;
    return {action:{action:'finish'},facts:Object.entries({...data.parameters,...data.constraints}).map(([field,value])=>({field,value,ref:proof.ref})),content_refs:results.filter(r=>/Query conditions:|Forecast value:|No results/i.test(r.text)).map(r=>r.ref),empty:results.some(r=>r.text==='No results'),empty_ref:results.find(r=>r.text==='No results')?.ref||null};
@@ -145,6 +149,17 @@ export async function siteHandler(req,res,url,input,raw){
  }
  if(url.pathname==='/site/flight-controls'){
   res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<main><h1>Flight search</h1><form method="get"><label>City<input name="city"></label><label>Date<input name="date" type="date"></label><div role="button" tabindex="0" aria-label="Adults">1 adult</div><button>Search</button></form></main>');return true;
+ }
+ if(url.pathname==='/site/table-result'){
+  const values=Object.fromEntries(url.searchParams),count=values.date==='2026-12-01'?344:values.date==='2026-11-30'?3:2;
+  json(res,{...values,rows:Array.from({length:count},(_,i)=>({city:values.city,date:values.mode==='mixed'&&i===count-1?'2026-11-28':values.date,train:'Train-'+(i+1),fare:20+i}))});return true;
+ }
+ if(url.pathname==='/site/table-flow'){
+  const mode=siteFlowModes.get(url.searchParams.get('flow'))||'normal';
+  const body=`<h1>Rail result collection</h1><form role="search" id="query"><label>City<input name="city" value="OldTown"></label><label>Date<input type="date" name="date" value="2026-11-29"></label><button name="forecast-submit">Search</button></form>
+   <main><p id="conditions">Query conditions: OldTown | 2026-11-28</p><table><thead><tr><th>City</th><th>Date</th><th>Train</th><th>Fare</th></tr></thead><tbody id="rows"><tr><td>OldTown</td><td>2026-11-28</td><td>OLD_RESULT</td><td>999</td></tr></tbody></table></main>
+   <script>document.querySelector('#query').onsubmit=async e=>{e.preventDefault();const params=new URLSearchParams(new FormData(e.target));params.set('mode',${JSON.stringify(mode)});const data=await(await fetch('/site/table-result?'+params)).json();document.querySelector('#conditions').textContent='Query conditions: '+data.city+' | '+data.date;const body=document.querySelector('#rows');body.replaceChildren();for(const row of data.rows){const tr=document.createElement('tr');for(const key of ['city','date','train','fare']){const td=document.createElement('td');td.textContent=row[key];tr.append(td);}body.append(tr);}};</script>`;
+  res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<!doctype html><html><head><title>Rail result collection</title></head><body>'+body+'</body></html>');return true;
  }
  if(url.pathname==='/site/date-context'){
   const overnight=url.searchParams.get('mode')==='overnight';

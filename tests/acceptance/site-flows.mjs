@@ -130,6 +130,28 @@ test('a webpage is unavailable until learned actions independently replay, and n
  const businessTrace=await trace(result.request_id);assert.equal(businessTrace.calls.filter(c=>c.stage==='site_step').length,0);
 });
 
+test('a cached table extraction follows changing row counts without model enumeration and rejects one conflicting row',async()=>{
+ const key='collection-counts',page=await admin(path('pages'),{name:'Table query',url:upstream+'/site/table-flow?flow='+key,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
+ try{
+  const learned=await trial(page,'Beijing weather collection');assert.equal(learned.result.verified,true);
+  assert.ok(learned.result.result.body.includes('Train-2'));assert.ok(!learned.result.result.body.includes('OLD_RESULT'));
+  const learning=await trace(learned.id),finished=learning.payloads.find(p=>p.span.stage==='site_step'&&p.output?.action?.action==='finish');
+  assert.equal(finished.output.content_refs.length,1,'the model chooses a result table rather than enumerating rows');
+  assert.ok(finished.input.observation.results.some(r=>r.ref===finished.output.content_refs[0]&&r.collection_hint?.row_count===2));
+  for(const [date,last] of [['2026-11-30',3],['2026-12-01',344],['2026-11-29',2]]){
+   const warmed=await trial(page,'Beijing weather collection',{city:'Beijing',date});
+   assert.equal(warmed.result.verified,true);assert.equal(warmed.result.queries[0].flow.cache_hit,true);
+   assert.ok(warmed.result.result.body.includes('Train-'+last));assert.ok(warmed.result.result.body.includes('Fare'));
+   assert.ok(!warmed.result.result.body.includes('Train-'+(last+1)+'\n'));assert.ok(!warmed.result.result.body.includes('OLD_RESULT'));
+   assert.equal((await trace(warmed.id)).calls.filter(c=>c.stage==='site_step').length,0);
+  }
+  siteFlowModes.set(key,'mixed');
+  const started=await admin(path('trials'),{page_id:page.id,query:'Beijing weather collection',parameters:{city:'Beijing',date:'2026-11-30'}},'POST',202),rejected=await terminal(started.id);
+  assert.equal(rejected.state,'error');assert.equal(rejected.error.code,'SITE_CONDITION_MISMATCH');
+  assert.equal((await admin(path('pages/')+page.id)).enabled,false,'a mismatched row cannot be delivered through a collection reference');
+ }finally{siteFlowModes.delete(key);}
+});
+
 test('warm zero-result variants share the native verifier and a proven empty trial can activate a workflow',async()=>{
  const page=await webpage('Zero weather','zero');await trial(page);
  for(const text of ['Sold out','No records','无票']){

@@ -1,6 +1,38 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+fn essential_result(row: &Value) -> bool {
+    row["identity_hint"] == true
+        || row["structure_hint"] == true
+        || row["empty_candidate"] == true
+        || row["locator"]["tag"] == "h1"
+}
+
+fn focus_collections(view: &mut Value) {
+    let Some(rows) = view["results"].as_array() else {
+        return;
+    };
+    if !rows
+        .iter()
+        .any(|row| row["collection_hint"]["kind"] == "table_rows")
+    {
+        return;
+    }
+    let selected = rows
+        .iter()
+        .filter(|row| {
+            row["collection_hint"]["kind"] == "table_rows"
+                || essential_result(row)
+                || row["condition_hint"] == true
+                || row["locator"]["tag"] == "time"
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    view["omitted_result_count"] = json!(rows.len().saturating_sub(selected.len()));
+    view["results"] = json!(selected);
+    view["observation_window"] = json!("result_collections");
+}
+
 pub fn is_parameter_control(control: &Value) -> bool {
     matches!(
         control["tag"].as_str(),
@@ -51,14 +83,9 @@ pub fn focus(view: &mut Value, constraints: &Value, expanded: bool) {
             .is_some_and(|date| dates.contains(&date))
     };
     if dates.is_empty() || !rows.iter().any(matches_date) {
+        focus_collections(view);
         return;
     }
-    let essential = |r: &Value| {
-        r["identity_hint"] == true
-            || r["structure_hint"] == true
-            || r["empty_candidate"] == true
-            || r["locator"]["tag"] == "h1"
-    };
     let mut selected = rows
         .iter()
         .enumerate()
@@ -81,7 +108,7 @@ pub fn focus(view: &mut Value, constraints: &Value, expanded: bool) {
     selected.sort_by_key(|(rank, index, _)| (*rank, *index));
     selected.truncate(32);
     let mut selected = selected.into_iter().map(|(_, _, r)| r).collect::<Vec<_>>();
-    for row in rows.iter().filter(|r| essential(r)) {
+    for row in rows.iter().filter(|r| essential_result(r)) {
         if !selected.iter().any(|r| r["ref"] == row["ref"]) {
             selected.push(row.clone());
         }
@@ -159,6 +186,30 @@ pub fn compact(view: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn collection_preview_keeps_conditions_and_headers_without_enumerating_rows_and_can_expand() {
+        let raw = json!({"results":[{"ref":"heading","text":"Rail services","locator":{"tag":"h1"}},
+            {"ref":"conditions","text":"York -> Bath","condition_hint":true,"locator":{"tag":"div"}},
+            {"ref":"group","text":"first row","collection_hint":{"kind":"table_rows","row_count":300},"locator":{"tag":"tbody"}},
+            {"ref":"column","text":"Fare","structure_hint":true,"locator":{"tag":"th"}},
+            {"ref":"row","text":"York 20","locator":{"tag":"tr"}}]});
+        let mut focused = raw.clone();
+        focus(&mut focused, &json!({"city":"York"}), false);
+        assert_eq!(focused["results"].as_array().unwrap().len(), 4);
+        assert_eq!(focused["observation_window"], "result_collections");
+        for key in ["heading", "conditions", "group", "column"] {
+            assert!(
+                focused["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["ref"] == key)
+            );
+        }
+        let mut expanded = raw.clone();
+        focus(&mut expanded, &json!({}), true);
+        assert_eq!(expanded["results"], raw["results"]);
+    }
     #[test]
     fn dated_model_view_retains_complete_records_identity_headers_and_empty_proof_and_can_expand() {
         let raw = json!({"results":[
