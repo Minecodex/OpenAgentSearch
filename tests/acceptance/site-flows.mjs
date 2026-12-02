@@ -141,3 +141,16 @@ test('a rejected submit-button action is corrected in the same learning document
  assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);
  assert.match(warm.result.result.body,/Tokyo/);
 });
+
+test('a model field value cannot masquerade as a parameter reference and is corrected before any browser write',async()=>{
+ const page=await webpage('Binding correction','binding-correction',{url:upstream+'/site/weather?mode=binding-correction'});
+ const result=await trial(page,'Shanghai weather flow-binding-correction',{city:'Shanghai',date:'2026-11-30'});
+ const exported=await trace(result.id);
+ assert.equal(exported.calls.filter(c=>c.stage==='site_query').length,2,'invalid arguments retain the original learning job');
+ assert.ok(exported.calls.some(c=>c.stage==='site_step'&&c.error_code==='MODEL_FORMAT_INVALID'));
+ const corrected=exported.payloads.find(p=>p.span.stage==='site_step'&&p.input._correction);
+ assert.ok(corrected);assert.ok(corrected.input._correction.parameter_controls.some(c=>c.ref&&c.name==='city'));
+ assert.equal(corrected.input.observation.controls.find(c=>c.name==='city').value,'','the schema-invalid write was never dispatched');
+ assert.equal(server.requests.filter(r=>r.path==='/site/result'&&new URL(r.request_url,upstream).searchParams.get('mode')==='binding-correction').length,2);
+ assert.equal(result.result.queries[0].flow.replay_verified,true);
+});

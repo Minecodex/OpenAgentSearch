@@ -53,6 +53,12 @@ impl Transport for Source {
             }
             "act" => {
                 state.acts += 1;
+                if matches!(
+                    call.input["input"]["action"]["action"].as_str(),
+                    Some("read" | "scroll")
+                ) {
+                    return Ok(state.view());
+                }
                 if self.reject == "document" && state.rejections == 0 {
                     state.rejections += 1;
                     state.changed = true;
@@ -86,6 +92,13 @@ impl Transport for Source {
         call.dispatch.sent()?;
         let mut state = self.state.lock().unwrap();
         state.models.push(call.prepared.input.clone());
+        if matches!(self.reject, "expand" | "scroll") && state.models.len() == 1 {
+            return Ok(if self.reject == "scroll" {
+                json!({"action":{"action":"scroll","value":1}})
+            } else {
+                json!({"action":{"action":"read"}})
+            });
+        }
         let doc = if state.changed { "changed" } else { "doc" };
         if state.value != "New" {
             Ok(json!({"action":{"action":"fill","ref":format!("{doc}:input"),"value":"New"}}))
@@ -223,4 +236,16 @@ async fn native_recovery_is_bounded_and_cached_document_changes_never_skip_an_ac
     assert_eq!(state.marks, 0);
     assert_eq!(state.verifications, 0);
     assert!(state.models.is_empty());
+}
+
+#[tokio::test]
+async fn reading_or_scrolling_restores_the_full_next_model_observation() {
+    for operation in ["expand", "scroll"] {
+        let (result, source) = execute(operation, false).await;
+        assert!(result.is_ok(), "{result:?}");
+        let state = source.state.lock().unwrap();
+        assert_eq!(state.models[0]["observation_window"], "focused");
+        assert_eq!(state.models[1]["observation_window"], "full");
+        assert_eq!(state.opens, 1);
+    }
 }

@@ -385,6 +385,7 @@ function oasSiteObserveRows(args) {
   }
   rows.sort((a,b)=>a.rank-b.rank);
   const results=rows.slice(0,100).map(({node,text})=>({ref:oasSiteRef(node),locator:args.auth?undefined:oasSiteLocator(node),text:text.slice(0,1800),full_chars:text.length,epoch:oasSiteDisplay(node).epoch,
+    identity_hint:!args.auth&&oasSiteBreadcrumb(node)||undefined,
     empty_candidate:!args.auth&&oasSiteEmptyText(text)&&!oasSiteAggregate(node)&&(!node.matches(oasSiteRowSelector)||oasSiteCells(node).length===1)||undefined,
     structure_hint:!args.auth&&(node.matches('caption,th:not([scope=row]),[role=columnheader]')||node.matches(oasSiteRowSelector)&&oasSiteHeaderRow(node))||undefined,
     date_context:args.auth?undefined:oasSiteDateContext(node)}));

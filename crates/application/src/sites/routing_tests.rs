@@ -89,8 +89,11 @@ fn test_workflow(input: &Value) -> Value {
         "constraint_keys":input["constraints"].as_object().map(|m|m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],
         "steps":[],"facts":input["constraints"].as_object().into_iter().flatten().map(|(field,_)|json!({"field":field,"target":{"path":"main","tag":"main"}})).collect::<Vec<_>>(),"content":[{"path":"main","tag":"main"}]}]})
 }
+#[derive(Default)]
 struct DocumentSource {
     twin: bool,
+    delayed_delivery: bool,
+    delivery_checked: std::sync::atomic::AtomicBool,
 }
 #[async_trait]
 impl Transport for DocumentSource {
@@ -123,6 +126,21 @@ impl Transport for DocumentSource {
         Ok(json!({"action":{"action":"finish"},"facts":[],"content_refs":["doc:1"],"empty":false}))
     }
     async fn site(&self, call: SiteInvocation<'_>) -> Result<Value> {
+        if self.delayed_delivery {
+            if call.action == "open" && call.input["page_id"] == "private-page" {
+                tokio::time::sleep_until(call.deadline).await;
+                return Err(oas_domain::sites::failed("SITE_BROWSER_UNAVAILABLE"));
+            }
+            if call.action == "authorize"
+                && call.input["access"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+            {
+                self.delivery_checked
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+        }
         let url = "https://example.org/weather";
         Ok(match call.action {
             "flow_load" => test_workflow(call.input),
@@ -194,7 +212,10 @@ impl Transport for DocumentSource {
 #[tokio::test]
 async fn the_verified_identity_keeps_only_the_target_origin_and_path_in_persisted_results() {
     let engine = Engine {
-        transport: Arc::new(DocumentSource { twin: false }),
+        transport: Arc::new(DocumentSource {
+            twin: false,
+            ..Default::default()
+        }),
         scheduler: Scheduler::default(),
         cache: None,
         background: false,
@@ -222,7 +243,10 @@ async fn the_verified_identity_keeps_only_the_target_origin_and_path_in_persiste
 #[tokio::test]
 async fn explicit_empty_trial_still_requires_submission_and_content_reads_the_full_url() {
     let engine = Engine {
-        transport: Arc::new(DocumentSource { twin: false }),
+        transport: Arc::new(DocumentSource {
+            twin: false,
+            ..Default::default()
+        }),
         scheduler: Scheduler::default(),
         cache: None,
         background: false,
@@ -467,7 +491,10 @@ async fn all_matching_same_name_categories_reach_page_planning() {
 #[tokio::test]
 async fn same_url_from_distinct_accounts_keeps_both_business_list_items() {
     let engine = Engine {
-        transport: Arc::new(DocumentSource { twin: true }),
+        transport: Arc::new(DocumentSource {
+            twin: true,
+            ..Default::default()
+        }),
         scheduler: Scheduler::default(),
         cache: None,
         background: false,
@@ -555,4 +582,51 @@ async fn same_url_from_distinct_accounts_keeps_both_business_list_items() {
                     && s["diagnostics"]["call_id"] == material["call_id"])
         );
     }
+}
+
+#[tokio::test]
+async fn a_slow_source_leaves_time_to_authorize_and_deliver_the_verified_sibling() {
+    let transport = Arc::new(DocumentSource {
+        twin: true,
+        delayed_delivery: true,
+        ..Default::default()
+    });
+    let engine = Engine {
+        transport: transport.clone(),
+        scheduler: Scheduler::default(),
+        cache: None,
+        background: false,
+    };
+    let mut snap = snapshot();
+    snap.endpoints
+        .iter_mut()
+        .find(|e| e.kind == "reader")
+        .unwrap()
+        .id = oas_domain::BROWSER_READER.into();
+    let command = serde_json::from_value(json!({"query":"Reports from York","count":2})).unwrap();
+    let context = ExecutionContext {
+        request_id: "partial-delivery".into(),
+        ui_language: "en".into(),
+        cancel: CancellationToken::new(),
+        deadline: tokio::time::Instant::now() + Duration::from_secs(2),
+    };
+    let execution = engine.run("list", command, snap, context).await;
+    assert!(
+        transport
+            .delivery_checked
+            .load(std::sync::atomic::Ordering::SeqCst)
+    );
+    assert_eq!(
+        execution.response["status"], "partial",
+        "{}",
+        execution.response
+    );
+    let items = execution.response["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(
+        items[0]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("public-page")
+    );
 }

@@ -412,6 +412,25 @@ test('submission parameter mapping infers a unique filled control and leaves amb
  assert.equal(mark.parameter_evidence[0].ref,undefined);
 });
 
+test('an explicit parameter reference cannot certify an unchecked or disabled query option',async()=>{
+ const state={url:'https://query.example/',document_id:'doc',controls:[{ref:'cn',name:'market',type:'radio',value:'CN',checked:false},{ref:'us',name:'market',type:'radio',value:'US',checked:true}],results:[]};
+ const context=vm.createContext({Date,Map,Set,URL,URLSearchParams,TextDecoder,browser:{runtime:{onMessage:{addListener(){}}},webRequest:{onHeadersReceived:{addListener(){}},onBeforeRequest:{addListener(){}},onCompleted:{addListener(){}}}},message:async()=>structuredClone(state)});
+ vm.runInContext(siteBackground,context);vm.runInContext('oasSiteTab=7',context);const call=vm.runInContext('oasSiteBackground',context);
+ const mark=()=>call({op:'site_mark'},{id:'selection',parameters:{market:'CN'},parameter_refs:{market:'cn'}});
+ assert.equal((await mark()).parameter_evidence[0].matched,false);
+ state.controls[0].checked=true;state.controls[1].checked=false;assert.equal((await mark()).parameter_evidence[0].matched,true);
+ state.controls[0].type='checkbox';state.controls[0].checked=false;assert.equal((await mark()).parameter_evidence[0].matched,false);
+ state.controls[0].checked=true;state.controls[0].disabled=true;assert.equal((await mark()).parameter_evidence[0].matched,false);
+});
+
+test('an input label cannot substitute for its actual submitted value while selected option labels remain valid',async()=>{
+ const state={url:'https://query.example/',document_id:'doc',controls:[{ref:'city',name:'city',type:'text',value:'Beijing',label:'City'},{ref:'country',name:'country',tag:'select',value:'CN',label:'Country',options:[{value:'CN',label:'China'}]}],results:[]};
+ const context=vm.createContext({Date,Map,Set,URL,URLSearchParams,TextDecoder,browser:{runtime:{onMessage:{addListener(){}}},webRequest:{onHeadersReceived:{addListener(){}},onBeforeRequest:{addListener(){}},onCompleted:{addListener(){}}}},message:async()=>structuredClone(state)});
+ vm.runInContext(siteBackground,context);vm.runInContext('oasSiteTab=7',context);const call=vm.runInContext('oasSiteBackground',context);
+ const wrong=await call({op:'site_mark'},{id:'label',parameters:{city:'City'},parameter_refs:{city:'city'}});assert.equal(wrong.parameter_evidence[0].matched,false);assert.equal(wrong.parameter_evidence[0].display_value,'Beijing');
+ const select=await call({op:'site_mark'},{id:'option',parameters:{country:'China'},parameter_refs:{country:'country'}});assert.equal(select.parameter_evidence[0].matched,true);assert.equal(select.parameter_evidence[0].display_value,'China');
+});
+
 test('failed proof suggests only visible result nodes that actually match the required condition',()=>{
  const {context}=observationFixture();
  const wrong=observationNode('P','2026-11-30'),right=observationNode('P','Date: 2026-12-01');

@@ -1,4 +1,5 @@
 pub use crate::site_view::compact as compact_observation;
+pub use crate::site_view::is_parameter_control;
 use crate::{Error, Result, canonical_url, validation::allowed_fields};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};

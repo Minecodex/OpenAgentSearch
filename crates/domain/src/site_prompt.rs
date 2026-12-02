@@ -109,6 +109,11 @@ pub fn messages(task: &str, input: &Value) -> Result<Value> {
         crate::site_view::compact(&mut safe["page"]);
     }
     if safe["observation"].is_object() {
+        if task == "site_step" {
+            let constraints = safe["constraints"].clone();
+            let expanded = safe["observation_window"] == "full";
+            crate::site_view::focus(&mut safe["observation"], &constraints, expanded);
+        }
         crate::site_view::compact(&mut safe["observation"]);
     }
     crate::privacy::redact(&mut safe, &[]);
@@ -131,8 +136,10 @@ pub fn messages(task: &str, input: &Value) -> Result<Value> {
             "有表单参数时至少保留一个能在结果页或其查询回显核验的约束；自由搜索词不要求每条结果逐字包含。"
         ),
         "site_step" => concat!(
+            "本阶段只执行动作、选择引用和原始条件事实，不生成最终答案，不比较或推算观测数值。正文抽取与最终总结由后续阶段完成。fill/select 只使用 parameters 已规划的原值，固定选项也须先由规划声明。",
+            "观察若为 date_context 窗口，已保留匹配日期的主记录及身份、表头和空态；result_outline 只表示其他模块，不能直接作为完整证据。已有主结果覆盖所需信息时立即 finish；确需其他模块时 read 或 scroll，下一轮将提供完整结果观察。",
             "finish.facts 的 field/value 必须逐项原样覆盖 constraints，气温或价格等待查答案不能改成输入条件。输出通过 content_refs 返回，不添加 Schema 之外的 observations 字段。",
-            "提交时按函数 Schema 提供 parameter_refs，把参数键关联到实际控件；导航到已观察的结果链接时可省略。实际表单值由执行器记录。",
+            "提交时按函数 Schema 提供 parameter_refs，value 必须是当前输入控件 ref，不能填入参数值；导航到已观察的结果链接时可省略。实际表单值由执行器记录。",
             "若 form_changed_since_submit=true 且尚无响应，应检查候选选择并重新提交。连续两次 read 都无响应、页面不变时，检查字段或返回 error，不空等。",
             "当前、最新或指定日期的事实须保留该结果自身的数据日期和时间；date_context 会由执行器并入正文，其他模块日期、网站时钟和调用方时间不能替代。无 date_context 时保留页面可见的 Updated、观测日期等完整标签行，禁止补造。",
             "verification_feedback 表示一次拒绝，按原因纠正。反馈 candidates 是当前可核验节点，检查后使用其 ref，不把日期与席别都指向只有车次的行。",

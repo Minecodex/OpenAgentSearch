@@ -607,7 +607,10 @@ fn material_deadline(
     if op == "summary" {
         total - remaining / 3
     } else {
-        total - Duration::from_millis(200).min(remaining / 4)
+        // Delivery rechecks grants after all material futures complete. Leave
+        // time for those database round trips even when a sibling consumes its
+        // material budget; its failure must not discard verified fast sources.
+        total - Duration::from_secs(1).min(remaining / 4)
     }
 }
 fn verified_text(result: &Value) -> String {
@@ -651,12 +654,16 @@ mod tests {
         assert!(!verified_text(&result).contains("2026-12-01"));
     }
     #[test]
-    fn list_material_can_finish_in_the_last_second_without_extending_delivery() {
+    fn list_material_reserves_authorization_time_without_extending_delivery() {
         let now = tokio::time::Instant::now();
         let total = now + Duration::from_secs(15);
         let cutoff = material_deadline(total, Duration::from_secs(15), "list");
-        assert!(now + Duration::from_millis(14500) < cutoff);
-        assert!(cutoff < total);
+        assert!(now + Duration::from_millis(13500) < cutoff);
+        assert_eq!(total - cutoff, Duration::from_secs(1));
+        assert_eq!(
+            total - material_deadline(total, Duration::from_millis(200), "list"),
+            Duration::from_millis(50)
+        );
         assert_eq!(
             total - material_deadline(total, Duration::from_secs(15), "summary"),
             Duration::from_secs(5)

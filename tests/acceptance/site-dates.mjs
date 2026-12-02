@@ -33,6 +33,7 @@ test('Firefox verifies scoped dates, recovers from an unrelated time note and re
    assert.equal(task.result.result.facts.find(f=>f.field==='date').date_context.date,'2026-12-01');
    if(scenario.detached){
     await recorded(task.id);const exported=await admin('requests/'+task.id+'/export');
+    assert.ok(exported.payloads.some(p=>p.span.stage==='site_step'&&p.input.observation_window==='full'),'an explicit read expands the model view rather than repeatedly hiding other modules');
     assert.ok(exported.payloads.some(p=>p.span.stage==='site_step'&&p.input.verification_feedback),'the learning phase rejects the unrelated note before a fresh independent replay');
     assert.ok(!task.result.result.body.includes('数据来源'),'the unqualified note is removed while its scoped timestamp remains');
    }

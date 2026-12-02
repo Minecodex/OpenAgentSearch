@@ -115,6 +115,7 @@ impl Run<'_> {
         let mut verification_feedback = Value::Null;
         let mut verification_retries = 0;
         let mut action_retries = 0;
+        let mut expanded_observation = false;
         let read = page["query_mode"] == "read";
         let direct = read
             && page["target_url"].is_string()
@@ -164,7 +165,7 @@ impl Run<'_> {
                 )?
             } else {
                 self.site_json("site_step",json!({"query":question,"page_title":page["name"],"parameters":parameters,
-                "constraints":constraints,"mode":if read {"read"}else{"query"},"requested_outputs":page["requested_outputs"],"observation":observation,"submission_id":submission,"history":actions,"verification_feedback":verification_feedback,"learning_feedback":learning_feedback,"verified_example":page["method"]}),
+                "constraints":constraints,"mode":if read {"read"}else{"query"},"requested_outputs":page["requested_outputs"],"observation":observation,"observation_window":if expanded_observation{"full"}else{"focused"},"submission_id":submission,"history":actions,"verification_feedback":verification_feedback,"learning_feedback":learning_feedback,"verified_example":page["method"]}),
                 |value| step_valid(value, parameters, constraints, &observation)&&
                     (value["action"]["action"]!="finish"||read||submission.is_some())).await?
             };
@@ -361,6 +362,9 @@ impl Run<'_> {
                 if action["action"] != "read" {
                     repeated.insert(signature);
                 }
+                if matches!(action["action"].as_str(), Some("read" | "scroll")) {
+                    expanded_observation = true;
+                }
                 if recipe.is_none() {
                     learner
                         .as_mut()
@@ -423,16 +427,53 @@ fn result_link(action: &Value, observation: &Value) -> bool {
 }
 fn step_valid(value: &Value, parameters: &Value, constraints: &Value, observation: &Value) -> bool {
     value["error"].is_string()
-        || steps(value).is_ok_and(|actions| {
-            actions.iter().all(|action| {
-                reference_valid(action, observation)
-                    && selection_resolved(action, observation)
-                    && (action["action"] != "finish"
-                        || facts_cover(value, parameters, constraints)
-                            && proof_references(value, observation)
-                            && value["empty"].is_boolean())
+        || parameter_references_valid(value, parameters, observation)
+            && steps(value).is_ok_and(|actions| {
+                actions.iter().all(|action| {
+                    reference_valid(action, observation)
+                        && selection_resolved(action, observation)
+                        && planned_value_valid(action, value, parameters, observation)
+                        && (action["action"] != "finish"
+                            || facts_cover(value, parameters, constraints)
+                                && proof_references(value, observation)
+                                && value["empty"].is_boolean())
+                })
             })
+}
+fn planned_value_valid(
+    action: &Value,
+    step: &Value,
+    parameters: &Value,
+    observation: &Value,
+) -> bool {
+    if !["fill", "select"].contains(&action["action"].as_str().unwrap_or("")) {
+        return true;
+    }
+    oas_domain::site_flow::value_source(action, step, observation, parameters).is_ok_and(|source| {
+        source["parameter"]
+            .as_str()
+            .and_then(|key| parameters.get(key))
+            .is_some_and(|value| value == &action["value"])
+    })
+}
+fn parameter_references_valid(value: &Value, parameters: &Value, observation: &Value) -> bool {
+    if value["parameter_refs"].is_null() {
+        return true;
+    }
+    value["parameter_refs"].as_object().is_some_and(|refs| {
+        refs.iter().all(|(key, reference)| {
+            parameters.get(key).is_some()
+                && observation["controls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|c| {
+                        c["ref"] == *reference
+                            && sites::is_parameter_control(c)
+                            && oas_domain::site_flow::locator(observation, reference).is_ok()
+                    })
         })
+    })
 }
 fn selection_resolved(action: &Value, observation: &Value) -> bool {
     let candidates = observation["controls"]
@@ -587,13 +628,13 @@ mod tests {
 
     #[test]
     fn open_exact_candidates_must_be_resolved_before_moving_to_another_field() {
-        let observation = json!({"controls":[{"ref":"doc:1","tag":"input"},
+        let observation = json!({"controls":[{"ref":"doc:1","tag":"input","locator":{"path":"input:first-child","tag":"input"}},
             {"ref":"doc:2","candidate_for":"doc:1","label":"Matching station"},
             {"ref":"doc:3","tag":"input"},{"ref":"doc:4","tag":"button"}]});
         let valid = |action: Value| {
             step_valid(
                 &json!({"action":action}),
-                &json!({}),
+                &json!({"city":"Corrected station","next":"Next station"}),
                 &json!({}),
                 &observation,
             )
@@ -610,6 +651,73 @@ mod tests {
         assert!(valid(json!({"action":"submit","ref":"doc:1"})));
         assert!(valid(
             json!({"action":"fill","ref":"doc:1","value":"Corrected station"})
+        ));
+    }
+
+    #[test]
+    fn parameter_bindings_and_values_are_checked_before_a_write() {
+        let observation = json!({"controls":[{"ref":"doc:1","tag":"input","name":"st","locator":{"path":"input","tag":"input"}},{"ref":"doc:2","tag":"input","name":"other","locator":{"path":"input:nth-of-type(2)","tag":"input"}},{"ref":"doc:command","tag":"input","type":"submit","locator":{"path":"input[type=submit]","tag":"input"}}]});
+        let parameters = json!({"search_term":"gdp"});
+        let proposed = |reference: Value, value: Value| json!({"action":{"action":"fill","ref":"doc:1","value":value},"parameter_refs":{"search_term":reference}});
+        assert!(step_valid(
+            &proposed(json!("doc:1"), json!("gdp")),
+            &parameters,
+            &json!({}),
+            &observation
+        ));
+        for reference in [
+            json!("gdp"),
+            json!("old:1"),
+            json!("doc:row"),
+            json!("doc:2"),
+            json!("doc:command"),
+        ] {
+            assert!(!step_valid(
+                &proposed(reference, json!("gdp")),
+                &parameters,
+                &json!({}),
+                &observation
+            ));
+        }
+        assert!(!step_valid(
+            &proposed(json!("doc:1"), json!("GDP")),
+            &parameters,
+            &json!({}),
+            &observation
+        ));
+        let mut unknown = proposed(json!("doc:1"), json!("gdp"));
+        unknown["parameter_refs"] = json!({"unknown":"doc:1"});
+        assert!(!step_valid(&unknown, &parameters, &json!({}), &observation));
+        let mut extra = proposed(json!("doc:1"), json!("gdp"));
+        extra["parameter_refs"]["date"] = json!("doc:2");
+        let mut no_other_locator = observation.clone();
+        no_other_locator["controls"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("locator");
+        assert!(!step_valid(
+            &extra,
+            &json!({"search_term":"gdp","date":"2026-12-03"}),
+            &json!({}),
+            &no_other_locator
+        ));
+        extra["action"] = json!({"action":"click","ref":"doc:command","purpose":"submit"});
+        assert!(!step_valid(
+            &extra,
+            &json!({"search_term":"gdp","date":"2026-12-03"}),
+            &json!({}),
+            &no_other_locator
+        ));
+        let mut missing = observation;
+        missing["controls"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("locator");
+        assert!(!step_valid(
+            &proposed(json!("doc:1"), json!("gdp")),
+            &parameters,
+            &json!({}),
+            &missing
         ));
     }
 }

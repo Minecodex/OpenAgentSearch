@@ -68,9 +68,11 @@ function model(input){
    const place=results.find(r=>r.text.includes('全国')&&r.text.includes('广州'));
    const stamp=results.find(r=>r.text.startsWith('07:30更新'));
    const forecasts=results.filter(r=>/1日(?:白天|夜间)/.test(r.text)&&/°C/.test(r.text));
+   if(!forecasts.length&&data.observation.observation_window==='date_context')return {action:{action:'read'}};
    const detached=data.observation.url.includes('detached=1');
+   if(detached&&data.observation.observation_window==='date_context')return {action:{action:'read'}};
    const content=forecasts.map(r=>r.ref);
-   if(!detached||!data.verification_feedback)content.push(stamp.ref);
+   if(stamp&&(!detached||!data.verification_feedback))content.push(stamp.ref);
    return {action:{action:'finish'},facts:[{field:'city',value:'广州',ref:place.ref},{field:'date',value:'2026-12-01',ref:forecasts[0].ref}],content_refs:content,empty:false,empty_ref:null};
   }
   const condition=results.find(r=>r.text.startsWith('Query conditions:'));
@@ -86,6 +88,7 @@ function model(input){
    return {action:{action:'finish'},facts,content_refs:selected.map(r=>r.ref),empty:false,empty_ref:null};
   }
   const fields=controls.filter(c=>Object.hasOwn(data.parameters,c.name)&&String(c.value)!==String(data.parameters[c.name]));
+  if(data.query.includes('flow-binding-correction')&&!data._correction){const field=controls.find(c=>c.name==='city');return {action:{action:'fill',ref:field.ref,value:String(data.parameters.city).toLowerCase()},parameter_refs:{city:data.parameters.city}};}
   if(fields.length)return {actions:fields.map(field=>({action:field.tag==='select'?'select':'fill',ref:field.ref,value:data.parameters[field.name]}))};
   if(data.query.includes('flow-same-document')&&!data.verification_feedback?.retry_same_document)return {action:{action:'submit',ref:controls.find(c=>c.name==='forecast-submit')?.ref},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
   return {action:{action:'click',ref:controls.find(c=>c.name==='forecast-submit')?.ref,purpose:'submit'},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};

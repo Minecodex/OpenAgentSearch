@@ -3,10 +3,66 @@ use super::*;
 fn request(task: &str, input: Value) -> Value {
     json!({"tools":[definition(task,&input).unwrap()]})
 }
+#[test]
+fn browser_bindings_use_current_input_refs_and_exact_planned_scalars() {
+    let input = json!({"parameters":{"search_term":"gdp","date":"2026-12-03"},"observation":{"controls":[
+        {"ref":"doc:1","tag":"input","type":"text","allowed_actions":["fill","submit"],"locator":{"path":"input:first-child","tag":"input"}},
+        {"ref":"doc:2","tag":"input","type":"date","allowed_actions":["fill"],"locator":{"path":"input:nth-of-type(2)","tag":"input"}},
+        {"ref":"doc:button","tag":"button","type":"submit","allowed_actions":["click:submit"]},
+        {"ref":"doc:command","tag":"input","type":"submit","locator":{"path":"input[type=submit]","tag":"input"}},
+        {"ref":"doc:missing","tag":"input","type":"text"}]}});
+    let req = request("site_step", input);
+    let valid = json!({"action":{"action":"fill","ref":"doc:1","value":"gdp"},"parameter_refs":[{"key":"search_term","value":"doc:1"}]});
+    assert!(decode(&req, &reply("site_step", valid.clone()), "site_step").is_ok());
+    for (field, value) in [("value", json!("GDP")), ("ref", json!("old:1"))] {
+        let mut invalid = valid.clone();
+        invalid["action"][field] = value;
+        assert!(decode(&req, &reply("site_step", invalid), "site_step").is_err());
+    }
+    for reference in ["gdp", "old:1", "doc:button", "doc:command", "doc:missing"] {
+        let mut invalid = valid.clone();
+        invalid["parameter_refs"][0]["value"] = json!(reference);
+        assert!(decode(&req, &reply("site_step", invalid), "site_step").is_err());
+    }
+    let empty = request(
+        "site_step",
+        json!({"parameters":{},"observation":{"controls":[]}}),
+    );
+    assert!(
+        decode(
+            &empty,
+            &reply(
+                "site_step",
+                json!({"action":{"action":"read","ref":null},"parameter_refs":null})
+            ),
+            "site_step"
+        )
+        .is_ok()
+    );
+    assert!(decode(&empty, &reply("site_step", valid), "site_step").is_err());
+    let same = request(
+        "site_step",
+        json!({"parameters":{"outbound":"2026-12-03","return":"2026-12-03"},"observation":{"controls":[{"tag":"input","ref":"doc:1","locator":{"path":"input:first-child","tag":"input"}},{"tag":"input","ref":"doc:2","locator":{"path":"input:last-child","tag":"input"}}]}}),
+    );
+    closed(&same["tools"][0]["function"]["parameters"]);
+    assert!(decode(&same,&reply("site_step",json!({"action":{"action":"fill","ref":"doc:1","value":"2026-12-03"},"parameter_refs":[{"key":"outbound","value":"doc:1"},{"key":"return","value":"doc:2"}]})),"site_step").is_ok());
+    let private = request(
+        "site_step",
+        json!({"parameters":{"password":"credential-canary","api_key":"key-canary","query":"public"},"observation":{"controls":[{"tag":"input","ref":"doc:1","locator":{"path":"input","tag":"input"}}]}}),
+    );
+    assert!(!private.to_string().contains("credential-canary"));
+    assert!(!private.to_string().contains("key-canary"));
+}
 fn reply(task: &str, result: Value) -> Value {
     json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":format!("oas_{task}"),"arguments":json!({"result":result}).to_string()}}]}}]})
 }
 fn closed(schema: &Value) {
+    if let Some(values) = schema["enum"].as_array() {
+        assert!(!values.is_empty());
+        for (index, value) in values.iter().enumerate() {
+            assert!(!values[..index].contains(value));
+        }
+    }
     if schema["type"] == "object" {
         assert_eq!(schema["additionalProperties"], false);
         let fields = schema["properties"].as_object().unwrap();

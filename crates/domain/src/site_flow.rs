@@ -45,7 +45,7 @@ pub fn terminal(error: &Error) -> bool {
 pub fn definition(page: &Value) -> Value {
     json!({"url":page["url"],"fields":page["fields"],"country":page["country"],"account_id":page["account_id"],"protected":page["protected"],"allowed_origins":page["allowed_origins"],"login_origins":page["login_origins"]})
 }
-fn locator(view: &Value, reference: &Value) -> Result<Value> {
+pub fn locator(view: &Value, reference: &Value) -> Result<Value> {
     view["controls"]
         .as_array()
         .into_iter()
@@ -76,7 +76,14 @@ fn resolve<'a>(view: &'a Value, target: &Value, results: bool) -> Result<&'a Val
     }
     Ok(nodes[0])
 }
-fn source(action: &Value, step: &Value, view: &Value, parameters: &Value) -> Result<Value> {
+pub fn value_source(
+    action: &Value,
+    step: &Value,
+    view: &Value,
+    parameters: &Value,
+) -> Result<Value> {
+    // A learned write must have a reusable target before it can be dispatched.
+    locator(view, &action["ref"])?;
     let reference = &action["ref"];
     let node = view["controls"]
         .as_array()
@@ -96,6 +103,12 @@ fn source(action: &Value, step: &Value, view: &Value, parameters: &Value) -> Res
             .map(|(key, _)| key.clone())
             .collect();
         if fields.len() == 1 {
+            if step["parameter_refs"]
+                .get(&fields[0])
+                .is_some_and(|bound| bound != reference)
+            {
+                return Err(failed());
+            }
             return Ok(json!({"parameter":fields[0]}));
         }
         if !fields.is_empty() {
@@ -143,7 +156,7 @@ impl Learner {
             );
         }
         if ["fill", "select"].contains(&action["action"].as_str().unwrap_or("")) {
-            saved["input"] = source(action, step, view, parameters)?;
+            saved["input"] = value_source(action, step, view, parameters)?;
             saved.as_object_mut().unwrap().remove("value");
         }
         if action["action"] == "navigate" {
@@ -383,7 +396,7 @@ mod tests {
         let view = json!({"controls":[{"ref":"doc:1","name":"outbound","locator":{"path":"form>input:first-child","tag":"input"}},
             {"ref":"doc:2","name":"return","locator":{"path":"form>input:last-child","tag":"input"}}]});
         assert_eq!(
-            source(
+            value_source(
                 &json!({"action":"fill","ref":"doc:1","value":"2026-12-01"}),
                 &json!({}),
                 &view,
@@ -393,7 +406,7 @@ mod tests {
             "outbound"
         );
         assert_eq!(
-            source(
+            value_source(
                 &json!({"action":"fill","ref":"doc:2","value":"2026-12-01"}),
                 &json!({"parameter_refs":{"outbound":"doc:2","return":"doc:1"}}),
                 &view,

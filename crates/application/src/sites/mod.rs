@@ -536,7 +536,15 @@ fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
             .map(|c| json!({"ref":c["ref"],"label":c["label"],"candidate_for":c["candidate_for"]}))
             .take(8)
             .collect::<Vec<_>>();
-        json!({"message":"纠正上次 JSON。mode=query 且尚无 submission_id 时必须先提交查询或访问已展示的结果链接，不能直接 finish。存在 pending_candidates 时先点击准确候选，或对原输入框 submit 回车确认，不能跳过候选填写下一项或直接点查询。finish.facts 按 required_facts 原样覆盖条件，每项都必须有当前 results 的 ref。content_refs 和 empty_ref 也只能引用当前结果，不能引用 controls 或旧文档。不要臆造 ref 或答案；缺内容先展开或滚动。点击 purpose 只能是 choose/submit/expand/next；read 可省略 ref。","required_facts":input["constraints"],"invalid_fact_refs":invalid_facts,"invalid_content_refs":invalid_content,"current_result_examples":examples,"pending_candidates":pending})
+        let parameter_controls = input["observation"]["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| sites::is_parameter_control(c))
+            .take(32)
+            .map(|c| json!({"ref":c["ref"],"name":c["name"],"label":c["label"]}))
+            .collect::<Vec<_>>();
+        json!({"message":"纠正上次函数调用。fill/select.value 必须使用 parameters 原值；parameter_refs.key 是参数键，value 只能是 parameter_controls 的控件 ref，不能填参数值。mode=query 且尚无 submission_id 时先提交查询或访问已展示的结果链接，不能直接 finish。存在 pending_candidates 时先确认准确候选。finish.facts 按 required_facts 原样覆盖条件；content_refs 和 empty_ref 只引用当前结果，不臆造答案。此阶段只选引用，不比较或推算数值；缺少所需模块时 read 展开完整观察。","required_facts":input["constraints"],"parameter_controls":parameter_controls,"invalid_fact_refs":invalid_facts,"invalid_content_refs":invalid_content,"current_result_examples":examples,"pending_candidates":pending})
     } else if stage == "site_understand" {
         let required = [
             "question",
