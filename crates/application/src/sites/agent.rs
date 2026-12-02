@@ -164,9 +164,24 @@ impl Run<'_> {
                     constraints,
                 )?
             } else {
+                let written = learner
+                    .as_ref()
+                    .map(|l| l.written_parameters())
+                    .unwrap_or(json!([]));
+                let required_writes = if read {
+                    Vec::new()
+                } else {
+                    oas_domain::site_flow::default_writes(
+                        &Value::Null,
+                        &observation,
+                        parameters,
+                        &written,
+                    )
+                };
                 self.site_json("site_step",json!({"query":question,"page_title":page["name"],"parameters":parameters,
-                "constraints":constraints,"mode":if read {"read"}else{"query"},"requested_outputs":page["requested_outputs"],"observation":observation,"observation_window":if expanded_observation{"full"}else{"focused"},"submission_id":submission,"history":actions,"verification_feedback":verification_feedback,"learning_feedback":learning_feedback,"verified_example":page["method"]}),
+                "constraints":constraints,"mode":if read {"read"}else{"query"},"learning_writes":if read {Value::Null}else{written.clone()},"required_parameter_writes":required_writes,"requested_outputs":page["requested_outputs"],"observation":observation,"observation_window":if expanded_observation{"full"}else{"focused"},"submission_id":submission,"history":actions,"verification_feedback":verification_feedback,"learning_feedback":learning_feedback,"verified_example":page["method"]}),
                 |value| step_valid(value, parameters, constraints, &observation)&&
+                    (read||!oas_domain::site_flow::is_submission(value)||oas_domain::site_flow::default_writes(value,&observation,parameters,&written).is_empty())&&
                     (value["action"]["action"]!="finish"||read||submission.is_some())).await?
             };
             if step["error"].is_string() {
@@ -263,7 +278,14 @@ impl Run<'_> {
                             learner
                                 .take()
                                 .ok_or_else(oas_domain::site_flow::failed)?
-                                .finish(&step, &observation, page, parameters, constraints)?,
+                                .finish(
+                                    &step,
+                                    &observation,
+                                    page,
+                                    parameters,
+                                    constraints,
+                                    question,
+                                )?,
                         )
                     } else {
                         None

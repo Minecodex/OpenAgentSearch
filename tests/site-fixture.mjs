@@ -13,6 +13,7 @@ export const siteFlowVariants=new Map();
 export const siteAuthEvents=[];
 export const siteFlowModes=new Map();
 export const siteFlowEmptyTexts=new Map();
+export const siteFlowOutputLabels=new Map();
 export const expireSiteAccount=name=>expired.add(name);
 function model(input){
  const system=input.messages?.[0]?.content||'';
@@ -49,6 +50,7 @@ function model(input){
     return {parameters,constraints:{...parameters}};
    })};
  })};
+ for(const page of planned.pages)if(siteFlowOutputLabels.has(page.page_id))for(const query of page.queries)query.requested_outputs=siteFlowOutputLabels.get(page.page_id);
  if(data.query.includes('tool-schema-')){
   if(!data._correction||data.query.includes('tool-schema-repeat-invalid'))planned.pages[0].queries.push('requested_outputs');
   else if(data.query.includes('tool-schema-drop-valid'))planned.pages[0]={...planned.pages[0],applicable:false,reason:'Fixture deliberately drops prior queries',queries:[]};
@@ -89,6 +91,8 @@ function model(input){
   }
   const fields=controls.filter(c=>Object.hasOwn(data.parameters,c.name)&&String(c.value)!==String(data.parameters[c.name]));
   if(data.query.includes('flow-binding-correction')&&!data._correction){const field=controls.find(c=>c.name==='city');return {action:{action:'fill',ref:field.ref,value:String(data.parameters.city).toLowerCase()},parameter_refs:{city:data.parameters.city}};}
+  const writes=data._correction?.required_parameter_writes||(!data.query.includes('flow-default-date')?data.required_parameter_writes:[]);
+  if(writes?.length){const first=writes[0];return {action:{action:first.action,ref:first.ref,value:first.value},parameter_refs:{[first.field]:first.ref}};}
   if(fields.length)return {actions:fields.map(field=>({action:field.tag==='select'?'select':'fill',ref:field.ref,value:data.parameters[field.name]}))};
   if(data.query.includes('flow-same-document')&&!data.verification_feedback?.retry_same_document)return {action:{action:'submit',ref:controls.find(c=>c.name==='forecast-submit')?.ref},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
   return {action:{action:'click',ref:controls.find(c=>c.name==='forecast-submit')?.ref,purpose:'submit'},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
@@ -181,6 +185,8 @@ export async function siteHandler(req,res,url,input,raw){
  if(member&&!user&&url.searchParams.has('header'))body='<header><a href="/site/member?header=1&entry=1">Sign in</a></header>'+body;
  const emptyText=siteFlowEmptyTexts.get(url.searchParams.get('flow'));
  if(emptyText)body=body.replaceAll('"No results"',JSON.stringify(emptyText));
+ const initialDate=url.searchParams.get('initial_date');
+ if(initialDate)body=body.replace('placeholder="YYYY-MM-DD"','value="'+escape(initialDate)+'" placeholder="YYYY-MM-DD"');
  const mode=siteFlowModes.get(url.searchParams.get('flow'));
  if(mode)body=body.replace('new URL(location.href).searchParams.get("mode")||"normal"',JSON.stringify(mode));
  const variant=siteFlowVariants.get(url.searchParams.get('flow'));

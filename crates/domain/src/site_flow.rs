@@ -133,6 +133,14 @@ pub struct Learner {
     steps: Vec<Value>,
 }
 impl Learner {
+    pub fn written_parameters(&self) -> Value {
+        let keys = self
+            .steps
+            .iter()
+            .filter_map(|step| step["input"]["parameter"].as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        json!(keys)
+    }
     pub fn record(
         &mut self,
         action: &Value,
@@ -140,7 +148,7 @@ impl Learner {
         view: &Value,
         parameters: &Value,
     ) -> Result<()> {
-        if ["read", "scroll"].contains(&action["action"].as_str().unwrap_or("")) {
+        if action["action"] == "read" {
             return Ok(());
         }
         let mut saved = action.clone();
@@ -188,6 +196,7 @@ impl Learner {
         page: &Value,
         parameters: &Value,
         constraints: &Value,
+        question: &str,
     ) -> Result<Value> {
         let facts = step["facts"]
             .as_array()
@@ -237,12 +246,100 @@ impl Learner {
         }
         Ok(
             json!({"version":1,"definition":definition(page),"mode":page["query_mode"],"parameter_keys":parameters.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
-            "constraint_keys":constraints.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],"steps":self.steps,"facts":facts,"content":content,
+            "constraint_keys":constraints.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],"intent_hash":intent_hash(question,parameters,constraints),"steps":self.steps,"facts":facts,"content":content,
             "empty_target":if step["empty"]==true {locator(view,&step["empty_ref"])?}else{Value::Null}}),
         )
     }
 }
-pub fn applicable(recipe: &Value, page: &Value, parameters: &Value, constraints: &Value) -> bool {
+pub fn is_submission(step: &Value) -> bool {
+    step["action"]["action"] == "submit" || step["action"]["purpose"] == "submit"
+}
+
+/// Defaults must be exercised during learning, otherwise a successful sample
+/// can compile a recipe that never writes a parameter when its value changes.
+/// Suggestions are only for uniquely bound, natively writable input controls.
+pub fn default_writes(
+    step: &Value,
+    view: &Value,
+    parameters: &Value,
+    written: &Value,
+) -> Vec<Value> {
+    let mut required = Vec::new();
+    for (key, value) in parameters.as_object().into_iter().flatten() {
+        if written
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|v| v == key))
+            || !(value.is_string() || value.is_number())
+        {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        for node in view["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| crate::site_view::is_parameter_control(n))
+        {
+            let operation = if node["tag"] == "select" {
+                "select"
+            } else {
+                "fill"
+            };
+            if !node["allowed_actions"]
+                .as_array()
+                .is_some_and(|ops| ops.iter().any(|v| v == operation))
+            {
+                continue;
+            }
+            let text = value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string());
+            let matches = node["value"] == *value
+                || node["value"] == text
+                || operation == "select"
+                    && node["options"].as_array().is_some_and(|options| {
+                        options
+                            .iter()
+                            .any(|o| o["selected"] == true && o["label"] == text)
+                    });
+            if !matches {
+                continue;
+            }
+            let action = json!({"action":operation,"ref":node["ref"],"value":value});
+            if value_source(&action, step, view, parameters)
+                .is_ok_and(|source| source["parameter"] == key.as_str())
+            {
+                let rank = if step["parameter_refs"][key] == node["ref"] {
+                    0
+                } else if node["name"] == key.as_str() {
+                    1
+                } else {
+                    2
+                };
+                candidates.push((
+                    rank,
+                    json!({"field":key,"ref":node["ref"],"action":operation,"value":value}),
+                ));
+            }
+        }
+        candidates.sort_by_key(|(rank, _)| *rank);
+        if candidates
+            .first()
+            .is_some_and(|(rank, _)| candidates.iter().filter(|(r, _)| r == rank).count() == 1)
+        {
+            required.push(candidates.remove(0).1);
+        }
+    }
+    required
+}
+pub fn applicable(
+    recipe: &Value,
+    page: &Value,
+    parameters: &Value,
+    constraints: &Value,
+    question: &str,
+) -> bool {
     let keys = |v: &Value| {
         v.as_object()
             .map(|o| o.keys().cloned().collect::<Vec<_>>())
@@ -253,7 +350,71 @@ pub fn applicable(recipe: &Value, page: &Value, parameters: &Value, constraints:
         && recipe["mode"] == page["query_mode"]
         && recipe["parameter_keys"] == json!(keys(parameters))
         && recipe["constraint_keys"] == json!(keys(constraints))
-        && outputs(&recipe["requested_outputs"]) == outputs(&page["requested_outputs"])
+        && (outputs(&recipe["requested_outputs"]) == outputs(&page["requested_outputs"])
+            || intent_hash(question, parameters, constraints)
+                .is_some_and(|hash| recipe["intent_hash"] == hash))
+}
+
+// A model's free-form output descriptions can drift for the same request.
+// Only declared text values become slots. Numeric limits remain literal, and
+// typed segments prevent user text from impersonating a generated slot.
+pub fn intent_hash(question: &str, parameters: &Value, constraints: &Value) -> Option<String> {
+    let text = question
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    let mut bindings = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for (namespace, values) in [("parameter", parameters), ("constraint", constraints)] {
+        for (key, value) in values.as_object().into_iter().flatten() {
+            let Some(value) = value.as_str() else {
+                continue;
+            };
+            let value = value.trim().to_lowercase();
+            if value.chars().count() < 2
+                || value.chars().all(|c| c.is_numeric() || c.is_whitespace())
+            {
+                continue;
+            }
+            let mut forms = vec![value.clone()];
+            if let Ok(date) = chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+                for format in ["%Y年%-m月%-d日", "%Y年%m月%d日", "%Y/%-m/%-d", "%Y/%m/%d"] {
+                    forms.push(date.format(format).to_string());
+                }
+            }
+            forms.sort();
+            forms.dedup();
+            for form in forms {
+                bindings
+                    .entry(form)
+                    .or_default()
+                    .push(format!("{namespace}:{key}"));
+            }
+        }
+    }
+    let mut remaining = text.as_str();
+    let mut parts = Vec::<Value>::new();
+    while !remaining.is_empty() {
+        let next = bindings
+            .iter()
+            .filter_map(|(value, keys)| remaining.find(value).map(|at| (at, value, keys)))
+            .min_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.len().cmp(&a.1.len())));
+        let Some((at, value, keys)) = next else {
+            parts.push(json!(remaining));
+            break;
+        };
+        if at > 0 {
+            parts.push(json!(&remaining[..at]));
+        }
+        parts.push(json!({"binding":keys}));
+        remaining = &remaining[at + value.len()..];
+    }
+    Some(crate::cache::hash(
+        &json!({"version":1,"parts":parts}).to_string(),
+    ))
 }
 pub fn outputs(value: &Value) -> Vec<String> {
     let mut values = value
@@ -376,6 +537,148 @@ pub fn decision(
 mod tests {
     use super::*;
     #[test]
+    fn an_accepted_relative_scroll_is_preserved_for_result_loading_on_replay() {
+        let mut learner = Learner::default();
+        learner
+            .record(
+                &json!({"action":"scroll","value":600}),
+                &json!({}),
+                &json!({}),
+                &json!({}),
+            )
+            .unwrap();
+        let recipe = json!({"steps":learner.steps});
+        let mut cursor = 0;
+        let next = decision(
+            &recipe,
+            &mut cursor,
+            &json!({"document_id":"fresh-document"}),
+            &json!({}),
+            &json!({}),
+        )
+        .unwrap();
+        assert_eq!(next["action"], json!({"action":"scroll","value":600}));
+        assert_eq!(cursor, 1);
+    }
+    #[test]
+    fn writable_defaults_require_an_actual_parameterized_write_and_ambiguous_controls_need_a_binding()
+     {
+        let parameters = json!({"date":"2026-12-03"});
+        let mut view = json!({"controls":[{"ref":"doc:1","name":"native_date","tag":"input","type":"text","value":"2026-12-03","allowed_actions":["fill","submit"],"locator":{"path":"input:first-child","tag":"input"}}]});
+        let step =
+            json!({"action":{"action":"submit","ref":"doc:1"},"parameter_refs":{"date":"doc:1"}});
+        let mut learner = Learner::default();
+        assert_eq!(
+            default_writes(&step, &view, &parameters, &learner.written_parameters())[0]["field"],
+            "date"
+        );
+        learner
+            .record(
+                &json!({"action":"fill","ref":"doc:1","value":"2026-12-03"}),
+                &step,
+                &view,
+                &parameters,
+            )
+            .unwrap();
+        assert!(
+            default_writes(&step, &view, &parameters, &learner.written_parameters()).is_empty()
+        );
+        assert_eq!(learner.steps[0]["input"]["parameter"], "date");
+        let mut next = view.clone();
+        next["controls"][0]["ref"] = json!("new:1");
+        let recipe = json!({"steps":learner.steps});
+        assert_eq!(
+            decision(
+                &recipe,
+                &mut 0,
+                &next,
+                &json!({"date":"2026-12-04"}),
+                &json!({})
+            )
+            .unwrap()["action"]["value"],
+            "2026-12-04"
+        );
+        let mut second = view["controls"][0].clone();
+        second["ref"] = json!("doc:2");
+        second["locator"]["path"] = json!("input:last-child");
+        view["controls"].as_array_mut().unwrap().push(second);
+        assert!(default_writes(&Value::Null, &view, &parameters, &json!([])).is_empty());
+        assert_eq!(
+            default_writes(&step, &view, &parameters, &json!([]))[0]["ref"],
+            "doc:1"
+        );
+        view["controls"][0]["allowed_actions"] = json!(["click:choose"]);
+        assert!(default_writes(&step, &view, &parameters, &json!([])).is_empty());
+    }
+    #[test]
+    fn output_wording_drift_reuses_the_same_parameterized_question_without_losing_shape_guards() {
+        let page = json!({"url":"https://example.org/search","query_mode":"query","fields":[],"requested_outputs":["Names","Links"]});
+        let parameters = json!({"search":"GDP"});
+        let constraints = json!({"date":"2026-12-02"});
+        let question = "Search GDP for 5 names and links";
+        let recipe = json!({"version":1,"definition":definition(&page),"mode":"query","parameter_keys":["search"],"constraint_keys":["date"],"requested_outputs":page["requested_outputs"],"intent_hash":intent_hash(question,&parameters,&constraints)});
+        let mut next = page.clone();
+        next["requested_outputs"] = json!(["Series titles", "URLs"]);
+        let current = json!({"search":"CPI"});
+        assert!(applicable(
+            &recipe,
+            &next,
+            &current,
+            &constraints,
+            "Search CPI for 5 names and links"
+        ));
+        assert!(!applicable(
+            &recipe,
+            &next,
+            &current,
+            &constraints,
+            "Search CPI for 10 names and links"
+        ));
+        assert!(!applicable(
+            &recipe,
+            &next,
+            &current,
+            &constraints,
+            "Search CPI for 5 prices"
+        ));
+        assert!(!applicable(&recipe, &next, &current, &constraints, ""));
+        assert!(!applicable(
+            &recipe,
+            &next,
+            &current,
+            &json!({"date":"2026-12-02","market":"US"}),
+            question
+        ));
+        next["query_mode"] = json!("read");
+        assert!(!applicable(
+            &recipe,
+            &next,
+            &current,
+            &constraints,
+            "Search CPI for 5 names and links"
+        ));
+        assert_eq!(
+            intent_hash("Today weather", &json!({}), &constraints),
+            intent_hash("Today weather", &json!({}), &json!({"date":"2026-12-03"}))
+        );
+        assert_ne!(
+            intent_hash("Return 5 results", &json!({"count":"5"}), &json!({})),
+            intent_hash("Return 10 results", &json!({"count":"10"}), &json!({}))
+        );
+        assert_eq!(
+            intent_hash(
+                "查询2026年12月3日天气",
+                &json!({"date":"2026-12-03"}),
+                &json!({})
+            ),
+            intent_hash(
+                "查询2026年12月4日天气",
+                &json!({"date":"2026-12-04"}),
+                &json!({})
+            )
+        );
+    }
+    #[test]
     fn navigation_rebinds_an_observed_link_instead_of_reusing_the_old_result_url() {
         let mut learner = Learner::default();
         let view = json!({"controls":[{"ref":"doc:1","tag":"a","navigation_href":"https://example.org/result?a=old","locator":{"path":"main>a","tag":"a"}}]});
@@ -425,7 +728,14 @@ mod tests {
             {"ref":"doc:3","text":"No records","empty_candidate":true,"locator":{"path":"main>table>td","tag":"td"}}]});
         let step = json!({"action":{"action":"finish"},"facts":[{"field":"city","value":"York","ref":"doc:1"}],"content_refs":["doc:1","doc:2"],"empty":true,"empty_ref":"doc:3"});
         let recipe = Learner::default()
-            .finish(&step, &view, &page, &json!({}), &json!({"city":"York"}))
+            .finish(
+                &step,
+                &view,
+                &page,
+                &json!({}),
+                &json!({"city":"York"}),
+                "York report",
+            )
             .unwrap();
         let result = decision(&recipe, &mut 0, &view, &json!({}), &json!({"city":"York"})).unwrap();
         assert_eq!(result["empty"], true);
@@ -469,7 +779,7 @@ mod tests {
                 &json!({"city":"Beijing"}),
             )
             .unwrap();
-        let recipe=learned.finish(&json!({"facts":[{"field":"city","value":"Beijing","ref":"old:2"}],"content_refs":["old:2"],"empty":false}),&view,&page,&json!({"city":"Beijing"}),&json!({"city":"Beijing"})).unwrap();
+        let recipe=learned.finish(&json!({"facts":[{"field":"city","value":"Beijing","ref":"old:2"}],"content_refs":["old:2"],"empty":false}),&view,&page,&json!({"city":"Beijing"}),&json!({"city":"Beijing"}), "Beijing weather").unwrap();
         let mut fresh = view.clone();
         fresh["controls"][0]["ref"] = json!("new:7");
         fresh["results"][0]["ref"] = json!("new:8");

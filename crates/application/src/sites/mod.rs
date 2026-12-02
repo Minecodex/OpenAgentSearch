@@ -482,6 +482,16 @@ fn reduce_observation(input: &mut Value) -> bool {
 }
 fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
     if stage == "site_step" {
+        let required_writes = if input["mode"] == "query" && input["learning_writes"].is_array() {
+            oas_domain::site_flow::default_writes(
+                rejected,
+                &input["observation"],
+                &input["parameters"],
+                &input["learning_writes"],
+            )
+        } else {
+            Vec::new()
+        };
         if input["mode"] == "query"
             && input["submission_id"].is_null()
             && rejected["action"]["action"] == "finish"
@@ -502,7 +512,7 @@ fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
                 .take(12)
                 .map(|c| json!({"ref":c["ref"],"label":c["label"],"tag":c["tag"],"name":c["name"]}))
                 .collect::<Vec<_>>();
-            return json!({"message":"本轮是 query 模式，尚未提交。当前唯一问题是提前 finish；只返回下一项真实表单动作或打开可见结果链接。优先向匹配输入框 fill 计划值，必要时选候选，再点击查询或在搜索框 submit。即使已看见合适的结果，也必须获取本轮回执。确实无操作可做时返回 error，不得重复 finish。","parameters":input["parameters"],"current_controls":controls});
+            return json!({"message":"本轮是 query 模式，尚未提交。先实际填写 required_parameter_writes 中的默认字段，再提交。当前不能提前 finish；只返回下一项真实表单动作或打开可见结果链接。优先向匹配输入框 fill 计划值，必要时选候选，再点击查询或在搜索框 submit。即使已看见合适的结果，也必须获取本轮回执。确实无操作可做时返回 error，不得重复 finish。","parameters":input["parameters"],"current_controls":controls,"required_parameter_writes":required_writes});
         }
         let results = input["observation"]["results"]
             .as_array()
@@ -544,7 +554,7 @@ fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
             .take(32)
             .map(|c| json!({"ref":c["ref"],"name":c["name"],"label":c["label"]}))
             .collect::<Vec<_>>();
-        json!({"message":"纠正上次函数调用。fill/select.value 必须使用 parameters 原值；parameter_refs.key 是参数键，value 只能是 parameter_controls 的控件 ref，不能填参数值。mode=query 且尚无 submission_id 时先提交查询或访问已展示的结果链接，不能直接 finish。存在 pending_candidates 时先确认准确候选。finish.facts 按 required_facts 原样覆盖条件；content_refs 和 empty_ref 只引用当前结果，不臆造答案。此阶段只选引用，不比较或推算数值；缺少所需模块时 read 展开完整观察。","required_facts":input["constraints"],"parameter_controls":parameter_controls,"invalid_fact_refs":invalid_facts,"invalid_content_refs":invalid_content,"current_result_examples":examples,"pending_candidates":pending})
+        json!({"message":"纠正上次函数调用。学习时须先实际填写 required_parameter_writes 中的默认字段，再提交，不能仅依赖默认值。fill/select.value 必须使用 parameters 原值；parameter_refs.key 是参数键，value 只能是 parameter_controls 的控件 ref，不能填参数值。mode=query 且尚无 submission_id 时先提交查询或访问已展示的结果链接，不能直接 finish。存在 pending_candidates 时先确认准确候选。finish.facts 按 required_facts 原样覆盖条件；content_refs 和 empty_ref 只引用当前结果，不臆造答案。此阶段只选引用，不比较或推算数值；缺少所需模块时 read 展开完整观察。","required_parameter_writes":required_writes,"required_facts":input["constraints"],"parameter_controls":parameter_controls,"invalid_fact_refs":invalid_facts,"invalid_content_refs":invalid_content,"current_result_examples":examples,"pending_candidates":pending})
     } else if stage == "site_understand" {
         let required = [
             "question",

@@ -88,9 +88,37 @@ pub fn protocol_message(task: &str) -> String {
         message.push_str("parameters、constraints 在函数参数中用 [{\"key\":\"字段名\",\"value\":\"字段值\"}]，空字典用 []，禁止重复 key。原有示例描述内部业务对象，工具参数以 Schema 为准。");
         if task == "site_step" {
             message.push_str("parameter_refs 的 key 是参数名，value 必须是当前 controls.ref，不是参数填写值。本轮可用名称、引用和填写值由 Schema 限定；不需要绑定时填 null。fill/select 直接使用 parameters 的原值，不再转换大小写或改写。");
+            message.push_str("result.action 必须是对象，不能写动作字符串；单步的 ref/value/purpose 必须放在这个 action 对象内，不放在 result 顶层。");
+        }
+        if matches!(task, "site_plan" | "site_step") {
+            message.push_str(&format!(
+                "以下为合法工具参数示例，英文占位符须替换成本轮值，任选对应分支而非同时提交：{}",
+                protocol_examples(task)
+            ));
         }
     }
     message
+}
+
+fn protocol_examples(task: &str) -> Value {
+    match task {
+        "site_plan" => {
+            json!([
+                {"result":{"pages":[{"page_id":"CURRENT_PAGE","applicable":true,"reason":"The detail page matches the requested place","queries":[{"mode":"read","parameters":[],"constraints":[{"key":"CONSTRAINT_KEY","value":"CONSTRAINT_VALUE"}],"requested_outputs":["Requested information"]}]}]}},
+                {"result":{"pages":[{"page_id":"CURRENT_PAGE","applicable":true,"reason":"Use the declared search field","queries":[{"mode":"query","parameters":[{"key":"PARAMETER_KEY","value":"PLANNED_VALUE"}],"constraints":[{"key":"CONSTRAINT_KEY","value":"CONSTRAINT_VALUE"}],"requested_outputs":["Requested information"]}]}]}}
+            ])
+        }
+        "site_step" => json!([
+            {"result":{"action":{"action":"fill","ref":"CURRENT_REF","value":"PLANNED_VALUE"},"parameter_refs":[{"key":"PARAMETER_KEY","value":"CURRENT_REF"}]}},
+            {"result":{"action":{"action":"submit","ref":"CURRENT_REF"},"parameter_refs":null}},
+            {"result":{"action":{"action":"click","ref":"CURRENT_REF","purpose":"submit"},"parameter_refs":null}},
+            {"result":{"action":{"action":"click","ref":"CURRENT_REF","purpose":"choose"},"parameter_refs":null}},
+            {"result":{"action":{"action":"read","ref":null},"parameter_refs":null}},
+            {"result":{"action":{"action":"scroll","value":600},"parameter_refs":null}},
+            {"result":{"action":{"action":"finish"},"facts":[{"field":"CONSTRAINT_KEY","value":"CONSTRAINT_VALUE","ref":"RESULT_REF"}],"content_refs":["RESULT_REF"],"empty":false,"empty_ref":null}}
+        ]),
+        _ => json!([]),
+    }
 }
 
 pub fn format_error(reason: &str) -> Error {

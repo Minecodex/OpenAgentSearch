@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test';
 import {writeFile} from 'node:fs/promises';
 import {assert} from './proof.mjs';
-import {siteFlowVariants,siteFlowModes,siteFlowEmptyTexts,siteAuthEvents,secureSiteFixture} from '../site-fixture.mjs';
+import {siteFlowVariants,siteFlowModes,siteFlowEmptyTexts,siteFlowOutputLabels,siteAuthEvents,secureSiteFixture} from '../site-fixture.mjs';
 import {setup,close,admin,endpoint,project,business,recorded,upstream,server,sleep,sql} from './context.mjs';
 let made,category,tls;
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
@@ -56,6 +56,31 @@ test('warm zero-result variants share the native verifier and a proven empty tri
  }
  const cold=await webpage('Initially empty weather','empty-cold');const result=await trial(cold,'Empty weather',{city:'Empty',date:'2026-11-29'});
  assert.equal(result.result.result.empty,true);assert.equal((await admin(path('pages/'+cold.id))).enabled,true);
+});
+
+test('a planned date matching the initial default is actually written before learning can submit, then new dates replay',async()=>{
+ const page=await webpage('Default date workflow','default-date',{url:upstream+'/site/weather?flow=default-date&initial_date=2026-11-29'});
+ const learned=await trial(page,'Beijing weather flow-default-date');assert.equal(learned.result.verified,true);
+ assert.ok(learned.result.queries[0].actions.some(a=>a.action==='fill'&&a.value==='2026-11-29'),'independent replay includes a real date write');
+ const first=await trace(learned.id);assert.ok(first.payloads.some(p=>p.input?._correction?.required_parameter_writes?.some(w=>w.field==='date')),'premature submission is corrected before executing it');
+ const warm=await trial(page,'Beijing weather',{city:'Beijing',date:'2026-11-30'});
+ assert.equal(warm.result.verified,true);assert.match(warm.result.result.body,/2026-11-30/);
+ assert.equal(warm.result.queries[0].flow.cache_hit,true);assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);
+});
+
+test('free-form output wording does not relearn an identical question or the same text-parameter question pattern',async()=>{
+ const page=await webpage('Stable question workflow','output-wording');
+ const natural=async query=>terminal((await admin(path('trials'),{page_id:page.id,query},'POST',202)).id);
+ try{
+  siteFlowOutputLabels.set(page.id,['Weather','Temperature']);
+  const learned=await natural('Beijing weather');assert.equal(learned.state,'complete');assert.equal(learned.result.verified,true);
+  for(const [query,labels,city] of [['Beijing weather',['Forecast conditions','Degrees'],'Beijing'],['Tokyo weather',['Forecast details','Weather info'],'Tokyo']]){
+   siteFlowOutputLabels.set(page.id,labels);
+   const warm=await natural(query);assert.equal(warm.state,'complete',JSON.stringify(warm.error));assert.equal(warm.result.verified,true);
+   assert.match(warm.result.result.body,new RegExp(city));assert.equal(warm.result.queries[0].flow.cache_hit,true);
+   const history=await trace(warm.id);assert.ok(history.calls.some(c=>c.stage==='site_plan'));assert.equal(history.calls.filter(c=>c.stage==='site_step').length,0);
+  }
+ }finally{siteFlowOutputLabels.delete(page.id);}
 });
 
 test('a timed-out dispatched browser schedules repair after the request deadline without holding the caller open',async()=>{

@@ -122,7 +122,7 @@ impl Run<'_> {
             .flatten()
             .find(|r| {
                 page["_flow_force"] != true
-                    && site_flow::applicable(r, page, parameters, constraints)
+                    && site_flow::applicable(r, page, parameters, constraints, question)
             });
         let sample = json!({"query":question,"parameters":parameters,"constraints":constraints,"mode":page["query_mode"],"requested_outputs":page["requested_outputs"],"region":self.query_context["region"],"current_time":self.query_context["current_time"]});
         if !administration {
@@ -132,7 +132,7 @@ impl Run<'_> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|r| site_flow::applicable(r, page, parameters, constraints))
+                .filter(|r| site_flow::applicable(r, page, parameters, constraints, question))
             {
                 result = self
                     .site_page_attempt(

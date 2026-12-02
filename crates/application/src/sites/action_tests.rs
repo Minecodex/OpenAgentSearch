@@ -172,7 +172,7 @@ async fn execute(reject: &'static str, cached: bool) -> (Result<Value>, Arc<Sour
                 &parameters,
             )
             .unwrap();
-        Some(learner.finish(&json!({"facts":[{"field":"term","value":"New","ref":"doc:row"}],"content_refs":["doc:row"],"empty":false,"empty_ref":null}),&view,&page,&parameters,&constraints).unwrap())
+        Some(learner.finish(&json!({"facts":[{"field":"term","value":"New","ref":"doc:row"}],"content_refs":["doc:row"],"empty":false,"empty_ref":null}),&view,&page,&parameters,&constraints,"Find New").unwrap())
     } else {
         None
     };

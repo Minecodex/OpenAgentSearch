@@ -4,6 +4,44 @@ fn request(task: &str, input: Value) -> Value {
     json!({"tools":[definition(task,&input).unwrap()]})
 }
 #[test]
+fn prompt_wire_examples_pass_the_exact_tools_and_flat_actions_still_fail() {
+    let input = json!({"parameters":{"search":"GDP"},"observation":{"controls":[{"ref":"doc:1","tag":"input","type":"text","allowed_actions":["fill","submit"],"locator":{"path":"input","tag":"input"}}]}});
+    for task in ["site_plan", "site_step"] {
+        let req = request(task, input.clone());
+        let rendered = protocol_examples(task).to_string();
+        let rendered = rendered
+            .replace("CURRENT_PAGE", "page-1")
+            .replace("PARAMETER_KEY", "search")
+            .replace("CONSTRAINT_KEY", "search")
+            .replace("CONSTRAINT_VALUE", "GDP")
+            .replace("PLANNED_VALUE", "GDP")
+            .replace("CURRENT_REF", "doc:1")
+            .replace("RESULT_REF", "doc:result");
+        for example in serde_json::from_str::<Value>(&rendered)
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            assert!(
+                decode(&req, &reply(task, example["result"].clone()), task).is_ok(),
+                "{task}: {example}"
+            );
+        }
+    }
+    let req = request("site_step", input);
+    assert!(
+        decode(
+            &req,
+            &reply(
+                "site_step",
+                json!({"action":"fill","ref":"doc:1","value":"GDP","parameter_refs":null})
+            ),
+            "site_step"
+        )
+        .is_err()
+    );
+}
+#[test]
 fn browser_bindings_use_current_input_refs_and_exact_planned_scalars() {
     let input = json!({"parameters":{"search_term":"gdp","date":"2026-12-03"},"observation":{"controls":[
         {"ref":"doc:1","tag":"input","type":"text","allowed_actions":["fill","submit"],"locator":{"path":"input:first-child","tag":"input"}},
