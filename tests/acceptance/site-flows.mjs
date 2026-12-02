@@ -248,7 +248,9 @@ test('transient learning errors retry, and three unsuccessful repairs switch the
  let state;for(let n=0;n<500;n++){state=await admin(path('pages/'+page.id));if(state.flow.state==='blocked')break;await sleep(100);}
  assert.equal(state.enabled,false);assert.equal(state.flow.state,'blocked');
  const task=await terminal(state.flow.task_id);assert.equal(task.state,'error');
- const exported=await trace(task.id);assert.equal(exported.calls.filter(c=>c.stage==='site_step').length,2,'the first repair attempt replays its cached workflow without a model');
+ const exported=await trace(task.id),modelCalls=exported.calls.filter(c=>c.stage==='site_step').length;
+ if(modelCalls!==2)await writeFile('artifacts/failed-repair-'+task.id+'.json',JSON.stringify(exported,null,2));
+ assert.equal(modelCalls,2,'the first repair attempt replays its cached workflow without a model');
  assert.deepEqual(exported.evidence.sites.filter(n=>n.page_id===page.id&&n.workflow_attempt).map(n=>n.workflow_attempt),[1,2,3]);
 });
 
