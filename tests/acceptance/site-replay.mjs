@@ -8,16 +8,22 @@ let made,category,page,tls,account,member;
 const fields=[{key:'city',label:'City',type:'text',required:true},{key:'date',label:'Date',type:'date',required:true},{key:'metric',label:'Metric',type:'enum',choices:['Temperature','Rain']}];
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
 const input=(name,url,extra={})=>({name,url,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[],...extra});
+async function failureEvidence(id){
+ try{await recorded(id);const exported=await admin('requests/'+id+'/export');exported.fixture_requests=server.requests.map(({method,request_url,received_at})=>({method,request_url,received_at}));await writeFile('artifacts/failed-site-replay-'+id+'.json',JSON.stringify(exported,null,2));}catch{}
+}
 async function task(id,state='complete'){
- for(let n=0;n<500;n++){
-  const value=await admin(path('tasks/'+id));if(value.state===state)return value;
-  if(['error','expired','cancelled'].includes(value.state)){
-   try{await recorded(id);const exported=await admin('requests/'+id+'/export');exported.fixture_requests=server.requests.map(({method,request_url,received_at})=>({method,request_url,received_at}));await writeFile('artifacts/failed-site-replay-'+id+'.json',JSON.stringify(exported,null,2));}catch{}
-   assert.fail(JSON.stringify({id,state:value.state,error:value.error}));
+ const until=Date.now()+310000;let last;
+ while(Date.now()<until){
+  const value=await admin(path('tasks/'+id));last=value;if(value.state===state)return value;
+  if(['complete','error','expired','cancelled'].includes(value.state)){
+   await failureEvidence(id);
+   assert.fail(JSON.stringify({id,expected:state,state:value.state,error:value.error}));
   }
   await sleep(100);
  }
- assert.fail('Site replay task did not reach '+state);
+ try{await admin(path('tasks/'+id),undefined,'DELETE');}catch{}
+ await failureEvidence(id);
+ assert.fail(JSON.stringify({id,expected:state,state:last?.state,reason:'Task did not finish within its five-minute budget and cleanup grace'}));
 }
 async function trial(page,query='Beijing weather'){
  const started=await admin(path('trials'),{page_id:page.id,query,current_time:'2026-11-29T10:00:00+08:00'},'POST',202);
