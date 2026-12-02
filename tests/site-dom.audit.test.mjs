@@ -189,7 +189,7 @@ test('result links are readable references and query-count summaries qualify the
   const page=await fixture(t,`<main><section><p id="summary">Displaying 2 series for gdp.</p></section>
     <section><ul><li><a id="first" href="https://data.example/series/GDP">Gross Domestic Product</a></li>
     <li><a id="second" href="https://data.example/series/REAL">Real output</a></li>
-    <li><a id="private" href="https://data.example/item?token=credential-canary">Private link</a></li></ul></section></main>
+    <li><a id="private" href="https://data.example/item?%74oken=credential-canary">Private link</a></li></ul></section></main>
     <aside><a id="foreign" href="https://example.org/related">Related result</a></aside>`);
   const view=await page.evaluate(()=>oasSiteObserve({}));
   const refs=await page.evaluate(()=>['first','second'].map(id=>oasSiteRef(document.getElementById(id))));

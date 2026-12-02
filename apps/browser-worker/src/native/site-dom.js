@@ -797,7 +797,14 @@ function oasSiteEvidenceRows(args) {
     for(const link of [node,...(node.querySelectorAll?.('a[href]')||[])].filter(node=>node.matches('a[href]'))){
       if(!oasSiteResultNode(link)||!oasSiteReadLink(link))continue;
       const url=new URL(link.href);url.hash='';
-      if(url.username||url.password||[...url.searchParams.keys()].some(key=>/token|password|secret|signature|credential|session|auth|api.?key|access.?key|jwt|saml|^(key|code|sid|state)$/i.test(key)))continue;
+      let privateURL=!!(url.username||url.password);
+      // Firefox content-script URL iterators can cross an Xray boundary.
+      // Decode just query names; malformed encodings fail closed.
+      try{for(const part of url.search.replace(/^\?/,'').split('&')){
+        const key=decodeURIComponent(part.split('=')[0].replace(/\+/g,' ')).normalize('NFKC');
+        if(/token|password|secret|signature|credential|session|auth|api.?key|access.?key|jwt|saml|^(key|code|sid|state)$/i.test(key))privateURL=true;
+      }}catch{privateURL=true;}
+      if(privateURL)continue;
       const label=oasSiteText(link).trim(),value=label+' ('+url.href+')';
       if(!label||seenLinks.has(url.href)||links.length>=100||linkChars+value.length>10000)continue;
       seenLinks.add(url.href);links.push(value);linkChars+=value.length;
