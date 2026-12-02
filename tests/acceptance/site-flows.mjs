@@ -189,6 +189,20 @@ test('free-form output wording does not relearn an identical question or the sam
  }finally{siteFlowOutputLabels.delete(page.id);}
 });
 
+test('business question understanding can rewrite a learned question without invalidating its workflow',async()=>{
+ const {owner,scope,page}=await isolatedWebpage('Original question workflow','original');
+ const query='Beijing weather workflow-original';
+ const learned=await trial(page,query);
+ try{
+  siteFlowOutputLabels.set(page.id,['New wording of current weather information']);
+  const reply=await business(owner,'list',{query,current_time:'2026-11-29T10:00:00+08:00'});
+  const history=await trace(reply.request_id);
+  assert.ok(reply.data.items.length);assert.equal(history.calls.filter(c=>c.stage==='site_step').length,0);
+  assert.ok(history.payloads.some(p=>p.span.stage==='site_plan'&&p.input.query==='Resolved target: '+query),'planning still uses the resolved target question');
+  assert.equal((await admin(scope('pages/')+page.id)).flow.task_id,learned.id,'a rewritten target must not schedule repair for a matching original question');
+ }finally{siteFlowOutputLabels.delete(page.id);}
+});
+
 test('a timed-out dispatched browser schedules repair after the request deadline without holding the caller open',async()=>{
  const page=await webpage('Timeout weather','timeout');const learned=await trial(page);siteFlowModes.set('timeout','slow');
  const reply=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},200);

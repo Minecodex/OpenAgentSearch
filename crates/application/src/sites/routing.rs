@@ -400,7 +400,7 @@ impl Run<'_> {
             .saturating_duration_since(tokio::time::Instant::now());
         let material_deadline = material_deadline(self.total_deadline, remaining, op);
         let jobs=tasks.into_iter().enumerate().map(|(order,(page,parameters,constraints,query))|{
-            let mut child=self.fork();child.deadline=material_deadline;
+            let mut child=self.fork();child.deadline=material_deadline;child.workflow_question=Some(question.to_owned());
             async move {
                 let result=child.site_run_page(&page,&parameters,&constraints,&query,false).await;
                 child.site_note(json!({"page_id":page["id"],"title":page["name"],"parameters":parameters,"status":if result.is_ok(){"complete"}else{"error"},

@@ -245,7 +245,7 @@ impl Learner {
         }
         Ok(
             json!({"version":1,"definition":definition(page),"mode":page["query_mode"],"parameter_keys":parameters.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
-            "constraint_keys":constraints.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],"intent_hash":intent_hash(question,parameters,constraints),"steps":self.steps,"facts":facts,"content":content,
+            "constraint_keys":constraints.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],"question_hash":question_hash(question),"intent_hash":intent_hash(question,parameters,constraints),"steps":self.steps,"facts":facts,"content":content,
             "empty_target":if step["empty"]==true {locator(view,&step["empty_ref"])?}else{Value::Null}}),
         )
     }
@@ -350,8 +350,20 @@ pub fn applicable(
         && recipe["parameter_keys"] == json!(keys(parameters))
         && recipe["constraint_keys"] == json!(keys(constraints))
         && (outputs(&recipe["requested_outputs"]) == outputs(&page["requested_outputs"])
+            || question_hash(question).is_some_and(|hash| recipe["question_hash"] == hash)
             || intent_hash(question, parameters, constraints)
                 .is_some_and(|hash| recipe["intent_hash"] == hash))
+}
+
+fn question_hash(question: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if question.trim().is_empty() {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"site-original-question-v1\0");
+    hash.update(question.as_bytes());
+    Some(hex::encode(hash.finalize()))
 }
 
 // A model's free-form output descriptions can drift for the same request.
@@ -543,6 +555,36 @@ fn result_has_number(node: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identical_original_questions_survive_city_spelling_changes_without_losing_shape_guards() {
+        let page = json!({"id":"page","version":1,"url":"https://example.org/weather","query_mode":"read","fields":[],"requested_outputs":["Weather"]});
+        let view =
+            json!({"results":[{"ref":"city","text":"广州","locator":{"tag":"p","path":"p#city"}}]});
+        let recipe=Learner::default().finish(&json!({"facts":[{"field":"city","value":"广州市","ref":"city"}],"content_refs":["city"],"empty":false}),&view,&page,&json!({}),&json!({"city":"广州市"}),"广州天气").unwrap();
+        let mut next = page.clone();
+        next["requested_outputs"] = json!(["Current forecast"]);
+        assert!(applicable(
+            &recipe,
+            &next,
+            &json!({}),
+            &json!({"city":"广州"}),
+            "广州天气"
+        ));
+        assert!(!applicable(
+            &recipe,
+            &next,
+            &json!({}),
+            &json!({"city":"广州"}),
+            "广州夜间天气"
+        ));
+        assert!(!applicable(
+            &recipe,
+            &next,
+            &json!({}),
+            &json!({"city":"广州","date":"2026-12-03"}),
+            "广州天气"
+        ));
+    }
     #[test]
     fn collection_recipes_rebind_the_table_not_initial_rows_and_never_treat_counts_as_numeric_data()
     {

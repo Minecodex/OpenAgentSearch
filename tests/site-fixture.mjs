@@ -40,7 +40,7 @@ function model(input){
  let data;try{data=JSON.parse(input.messages.find(m=>m.role==='user').content);}catch{return {error:'bad input'};}
  if(system.includes('category_ids=[]')){
   const categories=data.categories.filter(c=>/weather|天气/i.test(c.name));
-  return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query,constraints:{}}]};
+  return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query.includes('workflow-original')?'Resolved target: '+data.query:data.query,constraints:{}}]};
  }
  if(system.includes('逐项判断全部给定网页')){const planned={pages:data.pages.map(p=>{
   if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};

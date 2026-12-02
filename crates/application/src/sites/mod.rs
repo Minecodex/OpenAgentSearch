@@ -650,6 +650,7 @@ impl Engine {
         run.cache_blocked
             .store(true, std::sync::atomic::Ordering::SeqCst);
         run.query_context = json!({"region":input["region"],"current_time":input["current_time"],"local_time":chrono::Local::now().to_rfc3339()});
+        run.workflow_question = input["workflow_question"].as_str().map(str::to_owned);
         let outcome = tokio::time::timeout_at(context.deadline, async {
             let value = run.site_management(kind, &input).await;
             run.site_validate_access(true).await?;

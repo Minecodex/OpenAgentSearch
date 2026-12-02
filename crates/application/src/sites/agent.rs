@@ -284,7 +284,7 @@ impl Run<'_> {
                                     page,
                                     parameters,
                                     constraints,
-                                    question,
+                                    self.workflow_question.as_deref().unwrap_or(question),
                                 )?,
                         )
                     } else {

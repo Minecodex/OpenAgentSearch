@@ -81,6 +81,7 @@ pub(crate) struct Run<'a> {
     pub browsers: Arc<Mutex<Vec<BrowserSlot>>>,
     pub browser_active: Arc<std::sync::atomic::AtomicUsize>,
     pub query_context: Value,
+    pub workflow_question: Option<String>,
     pub parent: Option<String>,
 }
 impl Engine {
@@ -321,6 +322,7 @@ impl<'a> Run<'a> {
             browsers: Arc::new(Mutex::new(Vec::new())),
             browser_active: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             query_context: json!({}),
+            workflow_question: None,
             parent: None,
         }
     }
@@ -411,6 +413,7 @@ impl<'a> Run<'a> {
             browsers: self.browsers.clone(),
             browser_active: self.browser_active.clone(),
             query_context: self.query_context.clone(),
+            workflow_question: self.workflow_question.clone(),
             parent: self.parent.clone(),
         }
     }
