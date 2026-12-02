@@ -47,6 +47,27 @@ test('analysis corrects custom passenger controls to supported native fields wit
  assert.ok(attempts[1].input._correction.invalid_field_refs.some(field=>field.observed_tag==='div'&&field.reason==='unsupported_control_tag'));
 });
 
+test('schema-invalid tool plans preserve valid query groups across one correction without executing the rejected call',async()=>{
+ const result=await trial(page,'Beijing weather tool-schema-repair');
+ const {value}=await replay(result.id),attempts=value.payloads.filter(p=>p.span.stage==='site_plan');
+ assert.equal(attempts.length,2);assert.equal(attempts[0].span.status,'error');assert.equal(attempts[1].span.status,'success');
+ assert.equal(attempts[1].input._correction.retain_groups.length,1);
+ assert.deepEqual(attempts[1].input._correction.retain_groups[0].parameters,attempts[1].output.pages[0].queries[0].parameters);
+ assert.deepEqual(attempts[1].output.pages[0].queries[0].requested_outputs,['Weather','Temperature']);
+ assert.equal(value.calls.filter(c=>c.stage==='site_query').length,1);
+ const started=await admin(path('trials'),{page_id:page.id,query:'Beijing weather tool-schema-drop-valid'},'POST',202);
+ const failed=await task(started.id,'error');assert.equal(failed.error.code,'SITE_MODEL_INVALID');
+ assert.equal(failed.error.details.reason,'retained_query_changed');
+ const {value:rejected}=await replay(failed.id);assert.equal(rejected.calls.filter(c=>c.stage==='site_query').length,0);
+ assert.ok(!JSON.stringify(failed.error).includes('_rejected_result'));
+ const repeated=await admin(path('trials'),{page_id:page.id,query:'Beijing weather tool-schema-repeat-invalid'},'POST',202);
+ const invalid=await task(repeated.id,'error');assert.equal(invalid.error.code,'MODEL_FORMAT_INVALID');
+ assert.ok(!JSON.stringify(invalid.error).includes('_rejected_result'));
+ const {value:attempted}=await replay(invalid.id);
+ assert.equal(attempted.calls.filter(c=>c.stage==='site_plan').length,2);
+ assert.equal(attempted.calls.filter(c=>c.stage==='site_query').length,0);
+});
+
 test('verified trial archives same-submission HTML and MD with passive resources once per parameter group',async()=>{
  siteReplayAssetRequests.length=0;
  const result=await trial(page,'Beijing weather two dates');assert.equal(result.result.queries.length,2);

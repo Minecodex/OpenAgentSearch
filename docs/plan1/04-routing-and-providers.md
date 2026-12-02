@@ -44,7 +44,7 @@ flowchart TD
 | --- | --- | --- |
 | `SearchProvider` | `query, language, time_range, limit → hits`。每项有 URL、标题、简介、上游排名，可带内嵌网页材料 | 接受各业务语言的原始问题。按服务商原生参数判断时间窗口和最大数量。可实现 HTTP 搜索服务、集成来源或浏览器搜索 |
 | `ContentReader` | `url, deadline → Article`。保留请求 URL，能确认时另给最终 URL，并报告内容格式和提取原因 | 声明支持 HTML/Markdown、是否需要动态渲染、跳转与内容上限。HTTP 正文服务和浏览器均输出同一文章模型 |
-| `GenerationModel` | `task, messages, output_schema, budget → structured_output` | 声明模型标识、模板、tokenizer、输入/输出 token 上限和结构化输出能力 |
+| `GenerationModel` | `task, messages, function_tool, budget → validated_tool_result` | 使用当前阶段唯一指定的严格 function tool；输入预算包含工具 Schema，文本 JSON 不作为兜底。声明模型标识、tokenizer、输入/输出 token 上限；接入测试核对实际工具调用能力。[协议](14-model-tools.md) |
 | `BrowserExecutor` | `job, egress, deadlines → hits/article` | 出口为已分配代理或 Pod 默认网络。已执行作业保留同一实例、出口和上下文 |
 
 HTTP 适配器只负责协议映射、超时、体积限制和故障归类。回答来源、是否回退简介、如何组织最终证据由用例负责。增加适配器时提供最小成功、合法空、非成功业务状态、畸形响应、超时和并发取消的测试夹具，均使用合成数据。

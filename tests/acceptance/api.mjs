@@ -1,4 +1,5 @@
 import {parseModelPrompt} from '../prompt-fixture.mjs';
+import {recordedToolResult} from '../model-tools-fixture.mjs';
 import {test,before,after} from 'node:test';
 import {assert,check,prove} from './proof.mjs';
 import {mkdir,writeFile,readFile} from 'node:fs/promises';
@@ -7,12 +8,34 @@ const require=createRequire(new URL('../../web/package.json',import.meta.url));
 import {base,upstream,server,cookie,csrf,setup,close,admin,endpoint,project,business,recorded,q,sql,sleep,blockDiagnostics,editable} from './context.mjs';
 before(setup);after(close);
 
+test('internal model exchanges require the stage function and preserve its wire replay',async()=>{
+ const made=await project({rewrite_count:1});
+ const result=await business(made,'summary',{query:'rainfall measurement'});await recorded(result.request_id);
+ const trace=await admin('requests/'+result.request_id+'/export');
+ const materials=trace.payloads.flatMap(p=>p.replay||[]).filter(m=>m.kind==='model');
+ assert.ok(materials.length>=3);
+ for(const material of materials){
+  const request=material.model_input,call=material.model_output.choices[0].message.tool_calls;
+  assert.equal(request.response_format,undefined);assert.equal(request.parallel_tool_calls,false);
+  assert.equal(request.tools.length,1);assert.equal(request.tools[0].function.strict,true);
+  assert.equal(request.tool_choice.function.name,'oas_'+material.task);
+  assert.equal(call.length,1);assert.equal(call[0].function.name,request.tool_choice.function.name);
+  assert.equal(typeof recordedToolResult(material),'object');
+ }
+ const unsupported=await project({}, {model:await endpoint('model','text-only')});
+ const failed=await business(unsupported,'summary',{query:'rainfall measurement'},502);await recorded(failed.request_id);
+ const failure=await admin('requests/'+failed.request_id+'/export');
+ assert.equal(failed.error.code,'MODEL_FAILED');
+ assert.equal(failure.calls.filter(c=>c.kind==='model').length,2);
+ assert.ok(failure.calls.filter(c=>c.kind==='model').every(c=>c.status==='error'));
+});
+
 test('all-irrelevant known passages return empty while preserving the original model explanation',async()=>{
  const made=await project({}, {model:await endpoint('model','no-evidence-explanation')});
  const result=await business(made,'summary',{query:'rainfall'});assert.equal(result.status,'empty');await recorded(result.request_id);
  const trace=await admin('requests/'+result.request_id+'/export'),span=trace.payloads.find(payload=>payload.span.stage==='synthesis');
  assert.equal(span.output.summary,'');assert.equal(span.diagnostics.normalization,'no_relevant_passages');
- assert.ok(span.replay[0].model_output.choices[0].message.content.includes('There is no relevant evidence'));
+ assert.ok(recordedToolResult(span.replay[0]).summary.includes('There is no relevant evidence'));
  assert.equal(trace.calls.filter(call=>call.stage==='synthesis').length,1);
 });
 
@@ -134,7 +157,7 @@ test('A17 all rewrite context combinations, original offsets, invalid times and 
    if(!context.current_time){assert.match(input.local_time,/^\d{4}-\d\d-\d\dT/);assert.ok(system.includes('服务在请求开始时固定'));}
    for(const[k,v]of Object.entries(context))assert.equal(input[k],v);
   };verify();check('A17.context.'+(context.region?(context.current_time?'both':'region'):(context.current_time?'time':'none')),verify);
-  if(context.current_time)check('A17.midnight_offset',()=>{assert.equal(input.current_time,context.current_time);const reply=JSON.parse(material.model_output.choices[0].message.content);assert.ok(reply.queries[0].includes(context.current_time.slice(0,10)));assert.equal(Date.parse('2026-05-01T00:30:00+08:00'),Date.parse('2026-04-30T16:30:00Z'));});
+  if(context.current_time)check('A17.midnight_offset',()=>{assert.equal(input.current_time,context.current_time);const reply=recordedToolResult(material);assert.ok(reply.queries[0].includes(context.current_time.slice(0,10)));assert.equal(Date.parse('2026-05-01T00:30:00+08:00'),Date.parse('2026-04-30T16:30:00Z'));});
  }
  for(const current_time of ['2026-02-30T00:00:00Z','2026-05-01T00:30:00','invalid']){const result=await business(made,'summary',{query:'rain',current_time},400);check(current_time.includes('2026-05-01')?'A17.offset_required':'A17.invalid_date',()=>assert.equal(result.error.details.field,'current_time'));}
  const disabled=await project({rewrite_count:0});const result=await business(disabled,'summary',{query:'rain',region:'Shanghai',current_time:'2026-05-01T00:30:00+08:00'});await recorded(result.request_id);await prove('A17.rewrite_disabled',async()=>assert.equal((await admin('endpoint-calls?request_id='+result.request_id)).items.filter(c=>c.stage==='rewrite').length,0));

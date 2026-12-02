@@ -202,6 +202,14 @@ test('explicit denial from an external reader stops background work and later re
 
 test('origin Retry-After longer than the job lifetime expires the initial fill without dispatch',()=>prove('P02.retry_after',async()=>{
  const p=await project({cache_enabled:true,reader_pools:[['00000000-0000-4000-8000-000000000002']]});
+ // This case tests the origin's 429 receipt, rather than worker discovery.
+ // Earlier restart/reaping cases can temporarily leave no eligible browser.
+ let readySince=0;
+ await eventually(async()=>{
+  const reader=await admin('endpoints/00000000-0000-4000-8000-000000000002');
+  if(reader.availability!=='available'){readySince=0;return false;}
+  readySince ||= Date.now();return Date.now()-readySince>=400;
+ },20000);
  const url=upstream+'/cache-retry-later';
  const start=Date.now();
  const result=await business(p,'content',{url},502);

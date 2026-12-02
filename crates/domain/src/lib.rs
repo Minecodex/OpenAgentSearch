@@ -5,6 +5,7 @@ pub mod cache;
 pub mod evidence;
 pub mod model;
 mod model_prompt;
+pub mod model_tools;
 pub mod observation;
 pub mod privacy;
 #[cfg(test)]

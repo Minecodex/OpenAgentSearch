@@ -29,7 +29,7 @@ Plan 2 用统一 embedding 与 Qdrant 复用历史问题，保存各来源已经
 | 系统拓扑、执行边界、进程生命周期 | [01 系统架构](plan1/01-system.md) |
 | 三个业务 API 的请求、响应、错误和示例 | [02 业务 HTTP 契约](plan1/02-business-api.md) · [OpenAPI 3.1](plan1/contracts/business.openapi.yaml) |
 | 查询、选材、网页转 Markdown/纯文本、打分与分段总结 | [03 搜索与内容流水线](plan1/03-search-pipeline.md) |
-| 搜索、正文、模型接入点的能力、路由、重试与限额 | [04 调度与适配器](plan1/04-routing-and-providers.md) |
+| 搜索、正文、模型接入点的能力、路由、重试与限额 | [04 调度与适配器](plan1/04-routing-and-providers.md) · [14 模型工具协议](plan1/14-model-tools.md) |
 | 配置项目、签发密钥、持久化、管理 API | [05 控制面与数据模型](plan1/05-control-and-storage.md) · [管理数据字典](plan1/contracts/control-data.md) · [管理与健康 OpenAPI](plan1/contracts/management.openapi.yaml) |
 | 请求记录、材料与引用、调用明细和指标 | [06 请求记录与观测](plan1/06-observability.md) |
 | VPN 代理列表、SOCKS5/HTTPS、浏览器分配与回收 | [07 浏览器与代理池](plan1/07-browser-proxies.md) |

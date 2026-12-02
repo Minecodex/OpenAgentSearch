@@ -4,6 +4,7 @@ import https from 'node:https';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseModelPrompt} from './prompt-fixture.mjs';
+import {toolReply} from './model-tools-fixture.mjs';
 const escape=value=>String(value).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
 const json=(res,value)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
 const expired=new Set();
@@ -35,7 +36,7 @@ function model(input){
   const categories=data.categories.filter(c=>/weather|天气/i.test(c.name));
   return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query,constraints:{}}]};
  }
- if(system.includes('逐项判断全部给定网页'))return {pages:data.pages.map(p=>{
+ if(system.includes('逐项判断全部给定网页')){const planned={pages:data.pages.map(p=>{
   if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
   const unavailable=p.name.includes('Unsupported')||p.fields.some(f=>f.key==='city'&&f.type==='number');
   return {page_id:p.id,applicable:!unavailable,reason:unavailable?'Required station or numeric place identifier was not provided':'Weather form',
@@ -44,8 +45,14 @@ function model(input){
     return {parameters,constraints:{...parameters}};
    })};
  })};
+ if(data.query.includes('tool-schema-')){
+  if(!data._correction||data.query.includes('tool-schema-repeat-invalid'))planned.pages[0].queries.push('requested_outputs');
+  else if(data.query.includes('tool-schema-drop-valid'))planned.pages[0]={...planned.pages[0],applicable:false,reason:'Fixture deliberately drops prior queries',queries:[]};
+  else for(const page of planned.pages)for(const query of page.queries)query.requested_outputs=['Weather','Temperature'];
+ }
+ return planned;}
  if(system.includes('分析给出的真实页面观察')){
-  const fields=data.page.controls.filter(c=>['city','date','metric'].includes(c.name)).map(c=>({key:c.name,label:c.label,type:c.name==='date'?'date':c.tag==='select'?'enum':'text',required:c.required,choices:c.options?.map(o=>o.label)||[],ref:c.ref}));
+  const fields=data.page.controls.filter(c=>['city','date','metric'].includes(c.name)).map(c=>({key:c.name,label:c.label,type:c.name==='date'?'date':c.tag==='select'?'enum':'text',required:c.required===true,choices:c.options?.map(o=>o.label)||[],ref:c.ref}));
   if(data.url.includes('/site/flight-controls')&&!data._correction){const custom=data.page.controls.find(c=>c.tag==='div'&&c.role==='button');if(custom)fields.push({key:'adults',label:'Adults',type:'number',required:false,choices:[],ref:custom.ref});}
   return {title:'Weather forecast',category:{name:'Weather',description:'Weather forecasts for a place and date'},country:'CN',auth_needed:false,fields,result_fields:['Temperature']};
  }
@@ -66,7 +73,7 @@ function model(input){
    const proof=/mode=proof_retry/.test(data.observation.url)&&!data.verification_feedback?results.find(r=>r.text.startsWith('Forecast value:')):condition;
    return {action:{action:'finish'},facts:Object.entries({...data.parameters,...data.constraints}).map(([field,value])=>({field,value,ref:proof.ref})),content_refs:results.filter(r=>/Query conditions:|Forecast value:|No results/i.test(r.text)).map(r=>r.ref),empty:results.some(r=>r.text==='No results'),empty_ref:results.find(r=>r.text==='No results')?.ref||null};
   }
-  if(!Object.keys(data.parameters).length)return {action:{action:'finish'},facts:[],content_refs:results.filter(r=>r.text.includes('Member forecast')).map(r=>r.ref),empty:false};
+  if(!Object.keys(data.parameters).length)return {action:{action:'finish'},facts:[],content_refs:results.filter(r=>r.text.includes('Member forecast')).map(r=>r.ref),empty:false,empty_ref:null};
   const fields=controls.filter(c=>Object.hasOwn(data.parameters,c.name)&&String(c.value)!==String(data.parameters[c.name]));
   if(fields.length)return {actions:fields.map(field=>({action:field.tag==='select'?'select':'fill',ref:field.ref,value:data.parameters[field.name]}))};
   return {action:{action:'click',ref:controls.find(c=>c.name==='forecast-submit')?.ref,purpose:'submit'},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
@@ -83,7 +90,7 @@ export async function siteHandler(req,res,url,input,raw){
   res.writeHead(200,{'Content-Type':'image/png'});res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2l8AAAAASUVORK5CYII=','base64'));return true;
  }
  if(url.pathname==='/v1/chat/completions'){
-  const value=model(input);if(value){json(res,{choices:[{message:{content:JSON.stringify(value)}}],usage:{prompt_tokens:400,completion_tokens:100}});return true;}
+  const value=model(input);if(value){json(res,toolReply(input,value,{prompt_tokens:400,completion_tokens:100}));return true;}
  }
  if(!url.pathname.startsWith('/site/'))return false;
  if(url.pathname==='/site/flight-controls'){

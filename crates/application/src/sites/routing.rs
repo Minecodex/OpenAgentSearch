@@ -28,6 +28,17 @@ fn plan_parameters(page: &Value, query: &Value) -> Result<Value> {
 }
 fn validate_group(page: &Value, query: &Value) -> Result<()> {
     let parameters = plan_parameters(page, query)?;
+    if let Some(outputs) = query.get("requested_outputs").filter(|v| !v.is_null())
+        && !outputs.as_array().is_some_and(|items| {
+            items.len() <= 64
+                && items.iter().all(|v| {
+                    v.as_str()
+                        .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 128)
+                })
+        })
+    {
+        return Err(Error::invalid("requested_outputs"));
+    }
     if !sites::constraints(&query["constraints"])
         || (query_mode(query) == Some("read")
             || parameters.as_object().is_some_and(|p| !p.is_empty()))
@@ -74,12 +85,25 @@ pub(super) fn preserves_groups(output: &Value, retained: &Value) -> bool {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|q| group_identity(&page["page_id"], q).to_string())
+                .map(|q| group_identity(&page["page_id"], q))
         })
-        .collect::<HashSet<_>>();
-    groups
-        .iter()
-        .all(|group| current.contains(&group.to_string()))
+        .collect::<Vec<_>>();
+    groups.iter().all(|group| {
+        current.iter().any(|candidate| {
+            ["page_id", "mode", "parameters", "constraints"]
+                .iter()
+                .all(|key| candidate[*key] == group[*key])
+                && group["requested_outputs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|item| {
+                        candidate["requested_outputs"]
+                            .as_array()
+                            .is_some_and(|outputs| outputs.contains(item))
+                    })
+        })
+    })
 }
 pub(super) fn validate_plan(pages: &[Value], value: &Value) -> Result<()> {
     let plans = value["pages"]
@@ -650,5 +674,34 @@ mod tests {
         assert_eq!(text.matches(heading).count(), 1);
         result["body"] = json!(format!("{heading}\n41 °F"));
         assert_eq!(verified_text(&result).matches(heading).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod preservation_tests {
+    use super::*;
+    #[test]
+    fn corrected_query_can_complete_outputs_without_changing_or_losing_conditions() {
+        let original = json!({"page_id":"weather","mode":"read","parameters":{},"constraints":{"city":"广州","date":"2026-12-02"},"requested_outputs":null});
+        let corrected = |outputs: Value| json!({"pages":[{"page_id":"weather","applicable":true,"queries":[{"mode":"read","parameters":{},"constraints":{"city":"广州","date":"2026-12-02"},"requested_outputs":outputs}]}]});
+        assert!(preserves_groups(
+            &corrected(json!(["天气", "气温"])),
+            &json!([original.clone()])
+        ));
+        let mut retained = original;
+        retained["requested_outputs"] = json!(["天气", "气温"]);
+        assert!(preserves_groups(
+            &corrected(json!(["气温", "天气", "更新时间"])),
+            &json!([retained.clone()])
+        ));
+        assert!(!preserves_groups(
+            &corrected(json!(["天气"])),
+            &json!([retained.clone()])
+        ));
+        for field in ["city", "date"] {
+            let mut changed = corrected(json!(["天气", "气温"]));
+            changed["pages"][0]["queries"][0]["constraints"][field] = json!("changed");
+            assert!(!preserves_groups(&changed, &json!([retained.clone()])));
+        }
     }
 }

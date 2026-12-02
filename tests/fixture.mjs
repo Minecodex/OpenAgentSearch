@@ -1,6 +1,7 @@
 import {searchDocument} from './search-fixtures.mjs';
 import {siteHandler} from './site-fixture.mjs';
 import {parseModelPrompt} from './prompt-fixture.mjs';
+import {toolReply} from './model-tools-fixture.mjs';
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
 export function fixture(port=18780, host='0.0.0.0'){
@@ -76,13 +77,14 @@ export function fixture(port=18780, host='0.0.0.0'){
         output={passages:rows,...(task.mode==='whole_sources'?{summary:relevant.length?(task.language==='zh'?'雨量计记录累积降水，单位为毫米。':'A rain gauge measures accumulated rainfall in millimetres.'):mode==='no-evidence-explanation'?'There is no relevant evidence for this question.':'',citations:relevant.slice(0,1).map(p=>({source_id:p.source_id,segment_id:mode==='invalid-citation'?'invented':p.segment_id}))}:{})};
       }
       else if(task.kind==='segments'){
-        if(mode==='partial-segment'&&task.source_id==='s2'){json({choices:[{message:{content:'{}'}}]});return;}
+        if(mode==='partial-segment'&&task.source_id==='s2'){json(toolReply(input,{}));return;}
         if(mode==='budget-segment'&&task.source_id==='s2')await new Promise(r=>setTimeout(r,5000));
         output={source_id:task.source_id,segment_id:task.segment_id,relevant:mode!=='irrelevant-passages',summary:mode==='verbose-segments'?'Rain gauges record accumulated rainfall in millimetres. '.repeat(12):task.language==='zh'?'雨量计记录累积降水，单位为毫米。':'A rain gauge records rainfall in millimetres.'};
       }
       else if(task.kind==='compress')output={summary:'Rain is measured in millimetres.',citations:task.source.segments.map(s=>({source_id:task.source.id,segment_id:s.references?.[0]||s.id}))};
       else output={summary:task.language==='zh'?'雨量计记录累积降水，单位为毫米。':input.model==='fixture-alternate'?'Rain gauges record accumulated rainfall in millimetres.':'A rain gauge measures accumulated rainfall in millimetres.',citations:[{source_id:task.sources[0].id,segment_id:mode==='invalid-citation'?'invented':task.sources[0].segments[0].references?.[0]||task.sources[0].segments[0].id}]};
-      json({choices:[{message:{role:'assistant',content:JSON.stringify(output)}}],usage:{prompt_tokens:40,completion_tokens:30}});return;
+      if(mode==='text-only'){json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(output)}}]});return;}
+      json(toolReply(input,output));return;
     }
     if(['/search','/v1/search','/v1/tools/search'].includes(url.pathname)){
       const query=input.query||url.searchParams.get('q')||'';
