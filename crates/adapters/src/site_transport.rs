@@ -480,7 +480,11 @@ async fn open(
                 call.background,
             ) {
                 Ok(value) => return Ok(value),
-                Err(e) if e.code == "CAPACITY_EXHAUSTED" => {
+                Err(e)
+                    if e.code == "CAPACITY_EXHAUSTED"
+                        || e.code == "SERVICE_UNAVAILABLE"
+                            && e.details["reason"] == "no_ready_workers" =>
+                {
                     tokio::time::sleep(Duration::from_millis(20)).await
                 }
                 Err(e) => return Err(e),

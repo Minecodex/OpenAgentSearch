@@ -8,6 +8,7 @@ import {toolReply} from './model-tools-fixture.mjs';
 const escape=value=>String(value).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
 const json=(res,value)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
 const expired=new Set();
+const platformModelFailures=new Set();
 export const siteReplayAssetRequests=[];
 export const siteFlowVariants=new Map();
 export const siteAuthEvents=[];
@@ -113,6 +114,9 @@ export async function siteHandler(req,res,url,input,raw){
    const user=input.messages?.find(m=>m.role==='user')?.content||'';
    let task;try{task=JSON.parse(user);}catch{}
    const name=input.tool_choice?.function?.name;
+   if(name==='oas_site_step'&&task?.query?.includes('flow-platform-retry')&&!platformModelFailures.has(task.query)){
+    platformModelFailures.add(task.query);res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'Temporary model backend failure'}}));return true;
+   }
    if(name==='oas_site_step'&&task?.query?.includes('long-model-wait')&&!task.history?.length||name==='oas_site_plan'&&task?.query?.includes('cancel-long-model')){
     await new Promise(resolve=>{const timer=setTimeout(resolve,130000);res.once('close',()=>{clearTimeout(timer);resolve();});});
     if(res.destroyed)return true;

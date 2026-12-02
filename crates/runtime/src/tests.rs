@@ -1,6 +1,22 @@
 use super::*;
 use oas_domain::{BROWSER_SEARCH, Project};
 #[test]
+fn unavailable_browser_capacity_identifies_missing_workers_and_recovers_on_registration() {
+    let scheduler = Scheduler::default();
+    let snap = snapshot();
+    let error = scheduler.browser(&snap, false).err().unwrap();
+    assert_eq!(error.code, "SERVICE_UNAVAILABLE");
+    assert_eq!(error.details["reason"], "no_ready_workers");
+    scheduler.set_workers(vec![WorkerNode {
+        uid: "ready".into(),
+        name: "ready".into(),
+        address: "http://unused".into(),
+        slots: 2,
+        boot_id: "boot".into(),
+    }]);
+    assert!(scheduler.browser(&snap, false).is_ok());
+}
+#[test]
 fn a21_clock_risk_is_shared_and_recovers_at_thirty_minutes_including_browser_reader_exemption() {
     let clock = Arc::new(ManualClock::new(1_000));
     let scheduler = Scheduler::with_clock(2, 2, clock.clone());

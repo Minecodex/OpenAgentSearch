@@ -30,8 +30,15 @@ impl FailureRegistration {
         }
     }
     fn fail(&mut self, error: &Error) {
-        if ["UNAUTHORIZED", "SITE_ACCESS_REVOKED", "CAPACITY_EXHAUSTED"]
-            .contains(&error.code.as_str())
+        if [
+            "UNAUTHORIZED",
+            "SITE_ACCESS_REVOKED",
+            "CAPACITY_EXHAUSTED",
+            "SERVICE_UNAVAILABLE",
+            "SITE_BROWSER_UNAVAILABLE",
+            "SITE_SESSION_BUSY",
+        ]
+        .contains(&error.code.as_str())
             || error.code == "CANCELLED" && tokio::time::Instant::now() < self.deadline
         {
             self.done = true;
@@ -235,6 +242,23 @@ impl Run<'_> {
                     }
                     feedback = error.envelope(self.request, self.lang)["error"].clone();
                     last = error;
+                    if attempt < site_flow::ATTEMPTS
+                        && [
+                            "SERVICE_UNAVAILABLE",
+                            "SITE_BROWSER_UNAVAILABLE",
+                            "SITE_SESSION_BUSY",
+                            "UPSTREAM_UNAVAILABLE",
+                            "UPSTREAM_TIMEOUT",
+                        ]
+                        .contains(&last.code.as_str())
+                    {
+                        self.site_note(json!({"page_id":page["id"],"workflow_retry_delay_ms":attempt*1000,"attempt":attempt,"reason":last.code}));
+                        self.bounded(async {
+                            tokio::time::sleep(Duration::from_secs(attempt as u64)).await;
+                            Ok(())
+                        })
+                        .await?;
+                    }
                 }
             }
         }

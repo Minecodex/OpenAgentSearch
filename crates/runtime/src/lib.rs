@@ -467,7 +467,9 @@ impl Scheduler {
             .cloned()
             .collect::<Vec<_>>();
         if nodes.is_empty() {
-            return Err(Error::unavailable());
+            let mut error = Error::unavailable();
+            error.details = Box::new(json!({"reason":"no_ready_workers"}));
+            return Err(error);
         }
         if background {
             let total = nodes.iter().map(|n| n.slots).sum::<usize>();

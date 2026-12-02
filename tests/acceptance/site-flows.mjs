@@ -1,5 +1,7 @@
 import {test,before,after} from 'node:test';
 import {writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {recordBrowserRuntime} from '../resources.mjs';
 import {assert} from './proof.mjs';
 import {siteFlowVariants,siteFlowModes,siteFlowEmptyTexts,siteFlowOutputLabels,siteAuthEvents,secureSiteFixture} from '../site-fixture.mjs';
 import {setup,close,admin,endpoint,project,business,recorded,upstream,server,sleep,sql} from './context.mjs';
@@ -11,25 +13,71 @@ const edit=(p,extra)=>Object.assign(Object.fromEntries(['name','url','country','
 async function webpage(name,key,extra={}){
  return admin(path('pages'),{name,url:upstream+'/site/weather?flow='+key,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[],...extra},'POST',201);
 }
-async function terminal(id){
+async function terminal(id,scope=path){
  const until=Date.now()+310000;
- while(Date.now()<until){const task=await admin(path('tasks/'+id));if(['complete','error','cancelled','expired'].includes(task.state))return task;await sleep(130);}
+ while(Date.now()<until){const task=await admin(scope('tasks/'+id));if(['complete','error','cancelled','expired'].includes(task.state))return task;await sleep(130);}
  assert.fail('Workflow task did not finish within its total budget');
 }
 async function trial(page,query='Beijing weather',params=conditions,extra={}){
- const task=await admin(path('trials'),{page_id:page.id,query,parameters:params,...extra},'POST',202),done=await terminal(task.id);
+ const scope=suffix=>'projects/'+page.project_id+'/site-'+suffix;
+ const task=await admin(scope('trials'),{page_id:page.id,query,parameters:params,...extra},'POST',202),done=await terminal(task.id,scope);
  if(done.state!=='complete'){
   try{await recorded(task.id);await writeFile('artifacts/failed-flow-'+task.id+'.json',JSON.stringify(await admin('requests/'+task.id+'/export'),null,2));}catch{}
  }
  assert.equal(done.state,'complete',JSON.stringify(done.error));return done;
 }
 async function trace(id){await recorded(id);return admin('requests/'+id+'/export');}
+async function isolatedWebpage(name,key){
+ const owner=await project({name}),scope=suffix=>'projects/'+owner.project.id+'/site-'+suffix;
+ const category=await admin(scope('categories'),{name:'Weather',description:'Weather queries'},'POST',201);
+ const page=await admin(scope('pages'),{name,url:upstream+'/site/weather?flow='+key,category_id:category.id,country:'CN',fields,protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
+ return {owner,scope,page};
+}
 before(async()=>{
  await setup();tls=await secureSiteFixture();made=await project({name:'Executable workflow acceptance'});
  for(let n=0;n<150;n++){if((await admin('diagnostics')).scheduler.ready_workers>=1)break;await sleep(100);}
  category=await admin(path('categories'),{name:'Weather',description:'Weather for a place and date'},'POST',201);
 });
 after(()=>{tls?.closeAllConnections();tls?.close();close();});
+
+test('temporary model backend failures retry with backoff inside the same learning deadline',async()=>{
+ const {page}=await isolatedWebpage('Transient platform weather','platform-retry');
+ const done=await trial(page,'Beijing weather flow-platform-retry');assert.equal(done.result.verified,true);
+ assert.equal(done.result.queries[0].flow.attempts,2);
+ const history=await trace(done.id),queries=history.payloads.filter(p=>p.span.stage==='site_query');
+ assert.equal(queries[0].span.status,'error');
+ assert.ok(queries[1].span.start_offset_ms-queries[0].span.start_offset_ms-queries[0].span.duration_ms>=900,'retry yields to platform recovery before opening a new job');
+});
+
+test('a learning task waits for its configured executor to return without exhausting retry attempts',async()=>{
+ const name=process.env.OAS_TEST_BROWSER;assert.match(name,/^oas-local-[a-f0-9]+-browser$/);
+ const info=JSON.parse(execFileSync('docker',['inspect',name],{encoding:'utf8'}))[0];
+ assert.equal(info.HostConfig.CgroupParent,'/oas-dev-budget');assert.equal(info.Config.Labels['oas.resource-budget'],'bounded');
+ const {owner,scope,page}=await isolatedWebpage('Executor recovery weather','executor-recovery');
+ recordBrowserRuntime(name,'before-executor-restart',{file:process.env.OAS_RUNTIME_FILE,suite:'acceptance/site-flows.mjs'});
+ execFileSync('docker',['stop','--timeout','2',name],{stdio:'pipe'});
+ let restarted=false;
+ try{
+  for(let n=0;;n++){if((await admin('diagnostics')).scheduler.ready_workers===0)break;assert.ok(n<150);await sleep(100);}
+  const started=await admin(scope('trials'),{page_id:page.id,query:'Beijing weather',parameters:conditions},'POST',202);
+  for(let n=0;;n++){const state=(await admin(scope('tasks/'+started.id))).state;if(state==='running')break;assert.equal(state,'pending');assert.ok(n<100);await sleep(50);}
+  await sleep(500);assert.equal((await admin(scope('tasks/'+started.id))).state,'running');
+  execFileSync('docker',['start',name],{stdio:'pipe'});restarted=true;
+  recordBrowserRuntime(name,'after-executor-restart',{file:process.env.OAS_RUNTIME_FILE,suite:'acceptance/site-flows.mjs'});
+  const done=await terminal(started.id,scope);assert.equal(done.state,'complete',JSON.stringify(done.error));assert.equal(done.result.verified,true);
+  assert.equal((await admin(scope('pages/'+page.id))).enabled,true);
+  recordBrowserRuntime(name,'before-business-executor-restart',{file:process.env.OAS_RUNTIME_FILE,suite:'acceptance/site-flows.mjs'});
+  restarted=false;execFileSync('docker',['stop','--timeout','2',name],{stdio:'pipe'});
+  for(let n=0;;n++){if((await admin('diagnostics')).scheduler.ready_workers===0)break;assert.ok(n<150);await sleep(100);}
+  const pending=business(owner,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});pending.catch(()=>{});
+  await sleep(500);assert.equal((await admin(scope('pages/'+page.id))).enabled,true);
+  execFileSync('docker',['start',name],{stdio:'pipe'});restarted=true;
+  recordBrowserRuntime(name,'after-business-executor-restart',{file:process.env.OAS_RUNTIME_FILE,suite:'acceptance/site-flows.mjs'});
+  const result=await pending;assert.ok(result.data.items.length);
+  assert.equal((await trace(result.request_id)).calls.filter(c=>c.stage==='site_step').length,0);
+  assert.equal((await admin(scope('pages/'+page.id))).flow.task_id,started.id,'temporary executor downtime does not schedule webpage repair');
+ }finally{if(!restarted)execFileSync('docker',['start',name],{stdio:'pipe'});}
+});
 
 test('a webpage is unavailable until learned actions independently replay, and new values need no browser model',async()=>{
  const page=await webpage('Reusable weather','reuse');assert.equal(page.enabled,false);assert.equal(page.flow.state,'unverified');
