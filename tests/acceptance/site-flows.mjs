@@ -1,4 +1,4 @@
-import {test,before,after} from 'node:test';
+import {test,before,beforeEach,after} from 'node:test';
 import {writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {recordBrowserRuntime} from '../resources.mjs';
@@ -34,8 +34,12 @@ async function isolatedWebpage(name,key){
  return {owner,scope,page};
 }
 before(async()=>{
- await setup();tls=await secureSiteFixture();made=await project({name:'Executable workflow acceptance'});
+ await setup();tls=await secureSiteFixture();
  for(let n=0;n<150;n++){if((await admin('diagnostics')).scheduler.ready_workers>=1)break;await sleep(100);}
+});
+beforeEach(async()=>{
+ // A business query must not fan out to enabled pages left by earlier cases.
+ made=await project({name:'Executable workflow acceptance'});
  category=await admin(path('categories'),{name:'Weather',description:'Weather for a place and date'},'POST',201);
 });
 after(()=>{tls?.closeAllConnections();tls?.close();close();});
