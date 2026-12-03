@@ -27,12 +27,13 @@ impl Run<'_> {
         candidate: &Value,
         language: Option<&str>,
         command: &Command,
+        directed: bool,
     ) -> Result<SourceResult> {
         let(span,started)=self.begin("source",json!({"candidate_id":candidate["candidate_id"],"source_id":candidate["source_id"],"url":hit.url}));
         let mut child = self.fork();
         child.parent = Some(span.clone());
         let result = child
-            .source_inner(index, hit, candidate, language, command)
+            .source_inner(index, hit, candidate, language, command, directed)
             .await;
         self.end(&span,match &result{Ok(v)if v.loss=>"partial",Ok(_)=>"success",Err(e)if e.code=="CANCELLED"=>"cancelled",Err(_)=>"error"},match &result{Ok(v)=>json!({"source_id":candidate["source_id"],"segments":v.source.as_ref().and_then(|s|s["segments"].as_array()).map_or(0,Vec::len),"reason":v.error.as_ref().map(|e|&e.code)}),Err(e)=>json!({"code":e.code})},started);
         result
@@ -44,6 +45,7 @@ impl Run<'_> {
         candidate: &Value,
         language: Option<&str>,
         command: &Command,
+        directed: bool,
     ) -> Result<SourceResult> {
         let source = candidate["source_id"].as_str().unwrap();
         if tokio::time::Instant::now() >= self.deadline {
@@ -51,7 +53,7 @@ impl Run<'_> {
         }
         let mut page = None;
         let mut kind = "body";
-        if self.snapshot.project.summary_snippets_only {
+        if !directed && self.snapshot.project.summary_snippets_only {
             let text = [hit.title.trim(), hit.snippet.trim()]
                 .into_iter()
                 .filter(|part| !part.is_empty())
@@ -85,6 +87,10 @@ impl Run<'_> {
         }
         let read = if let Some(page) = page {
             Ok(page)
+        } else if directed {
+            return Ok(SourceResult::missing(
+                oas_domain::sites::insufficient_evidence(),
+            ));
         } else {
             self.pool("reader","extract",json!({"url":hit.url,"language":language,"source_id":source,"candidate_id":candidate["candidate_id"]}),command).await.map(|page|{let kind=if page.value["_cache"]==true{"cache_body"}else{"reader_body"};(page.value,page.article.unwrap(),page.call_id,kind)})
         };

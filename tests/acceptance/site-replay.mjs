@@ -105,19 +105,20 @@ test('classified business results reuse the same site material without duplicate
  assert.equal(new Set(originals.map(row=>row.material.material_id)).size,2);
 });
 
-test('a truncated snippet source keeps its exact final projection beside the canonical site page',async()=>{
+test('verified site material reaches synthesis even in snippet mode and retains its bounded projection',async()=>{
  const brief=await project({name:'Site snippet projection',summary_snippets_only:true,body_limit:37});
  const prefix='projects/'+brief.project.id+'/site-';
  const group=await admin(prefix+'categories',{name:'Weather',description:'Weather forecast'},'POST',201);
  const projectedPage=await admin(prefix+'pages',{...input('Projected weather',upstream+'/site/weather?replay=projection'),category_id:group.id},'POST',201);
  await learnWorkflow(brief.project.id,projectedPage);
  const result=await business(brief,'summary',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});
- assert.equal(result.data.sources.length,1);const source=result.data.sources[0];assert.equal(source.kind,'snippet');
+ assert.equal(result.data.sources.length,1);const source=result.data.sources[0];assert.equal(source.kind,'body');
  const {value:exported,entries}=await replay(result.request_id),original=entries.find(row=>row.material.material_role==='site_result')?.material;
  const projection=entries.find(row=>row.material.material_role==='source_projection'&&row.material.source_id===source.id)?.material;
  assert.ok(original&&projection,'canonical page and distinct final projection are retained');
  assert.match(original.markdown,/Forecast value: 12 degrees/);
- assert.equal(projection.text,Array.from([source.title,original.text].join('\n\n')).slice(0,37).join(''));
+ assert.equal(projection.text,Array.from(original.text).slice(0,37).join(''));
+ assert.ok(!exported.calls.some(c=>c.stage==='extract'),'verified material is not fetched a second time');
  const passages=exported.evidence.segments.filter(segment=>segment.source_id===source.id);
  assert.ok(passages.length>0);for(const passage of passages)assert.equal(Array.from(projection.text).slice(passage.start_char,passage.end_char).join(''),passage.text_preview);
  assert.ok(Array.from(projection.text).length<=37);assert.notEqual(projection.text,original.text);

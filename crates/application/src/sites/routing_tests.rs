@@ -310,6 +310,7 @@ async fn explicit_empty_trial_still_requires_submission_and_content_reads_the_fu
             &json!({"source_id":"s1","candidate_id":"c1"}),
             None,
             &command,
+            false,
         )
         .await
         .unwrap()

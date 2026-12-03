@@ -4,6 +4,7 @@ use std::collections::HashSet;
 struct Family<'a> {
     parent: &'a str,
     scope: &'a str,
+    anchors: HashSet<&'a str>,
     records: Vec<&'a Value>,
 }
 
@@ -51,7 +52,11 @@ impl<'a> Extraction<'a> {
                 let Some(scope) = node["date_context"]["scope_ref"].as_str() else {
                     continue;
                 };
-                if families.iter().any(|f: &Family| f.parent == parent) {
+                if let Some(family) = families
+                    .iter_mut()
+                    .find(|f: &&mut Family| f.parent == parent && f.scope == scope)
+                {
+                    family.anchors.insert(path);
                     continue;
                 }
                 let row_filter = recipe["facts"]
@@ -91,6 +96,7 @@ impl<'a> Extraction<'a> {
                     families.push(Family {
                         parent,
                         scope,
+                        anchors: HashSet::from([path]),
                         records,
                     });
                 }
@@ -100,9 +106,13 @@ impl<'a> Extraction<'a> {
         let mut seen = HashSet::new();
         let mut missing_number = false;
         for target in targets {
-            let family = target["path"]
-                .as_str()
-                .and_then(|p| families.iter().find(|f| within_record(p, f.parent)));
+            let family = target["path"].as_str().and_then(|p| {
+                families.iter().find(|f| {
+                    f.anchors.iter().any(|prefix| {
+                        p == *prefix || p.strip_prefix(*prefix).is_some_and(|s| s.starts_with('>'))
+                    })
+                })
+            });
             if let Some(family) = family {
                 for &node in &family.records {
                     if seen.insert(node["ref"].as_str().ok_or_else(failed)?) {

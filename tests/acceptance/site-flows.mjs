@@ -132,12 +132,12 @@ test('a webpage is unavailable until learned actions independently replay, and n
  assert.equal(next.result.queries[0].flow.cache_hit,true);
  const result=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});
  const businessTrace=await trace(result.request_id);assert.equal(businessTrace.calls.filter(c=>c.stage==='site_step').length,0);
- const summary=await business(made,'summary',{query:'Please summarize the Beijing forecast',current_time:'2026-11-29T10:00:00+08:00'});
+ const summary=await business(made,'summary',{query:'Please summarize the weather in Beijing',current_time:'2026-11-29T10:00:00+08:00'});
  const summaryTrace=await trace(summary.request_id);
  assert.equal(summaryTrace.calls.filter(c=>c.stage==='site_step').length,0);
  assert.ok(summaryTrace.evidence.sites.some(row=>row.result?.flow?.cache_hit===true));
  const synthesis=summaryTrace.payloads.find(p=>p.span.stage==='synthesis');
- assert.ok(synthesis);assert.match(JSON.stringify(synthesis.input),/Please summarize the Beijing forecast/);
+ assert.ok(synthesis);assert.match(JSON.stringify(synthesis.input),/Please summarize the weather in Beijing/);
  assert.match(JSON.stringify(synthesis.input),/Forecast value/);
 });
 

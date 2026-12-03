@@ -577,7 +577,7 @@ export interface Part0 {
              */
             search_original_query: boolean;
             /**
-             * @description 综合总结是否直接使用搜索列表标题和简介。开启后跳过正文获取和搜索随附正文，仍评分、按模型上下文总结并保留引用。reader_pools 可为空，单 URL 正文接口仍使用正文池。
+             * @description 普通检索开启后使用标题和简介总结并保留引用。定向站点查询使用当次已核验的正文。reader_pools 可为空，单 URL 正文接口仍使用正文池。
              * @default false
              */
             summary_snippets_only: boolean;
@@ -612,7 +612,7 @@ export interface Part0 {
              */
             search_original_query: boolean;
             /**
-             * @description 综合总结是否直接使用搜索列表标题和简介。开启后跳过正文获取和搜索随附正文，仍评分、按模型上下文总结并保留引用。reader_pools 可为空，单 URL 正文接口仍使用正文池。
+             * @description 普通检索开启后使用标题和简介总结并保留引用。定向站点查询使用当次已核验的正文。reader_pools 可为空，单 URL 正文接口仍使用正文池。
              * @default false
              */
             summary_snippets_only: boolean;
@@ -657,7 +657,7 @@ export interface Part0 {
              */
             search_original_query: boolean;
             /**
-             * @description 综合总结是否直接使用搜索列表标题和简介。开启后跳过正文获取和搜索随附正文，仍评分、按模型上下文总结并保留引用。reader_pools 可为空，单 URL 正文接口仍使用正文池。
+             * @description 普通检索开启后使用标题和简介总结并保留引用。定向站点查询使用当次已核验的正文。reader_pools 可为空，单 URL 正文接口仍使用正文池。
              * @default false
              */
             summary_snippets_only: boolean;

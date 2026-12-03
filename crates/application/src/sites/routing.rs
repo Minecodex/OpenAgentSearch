@@ -44,8 +44,32 @@ pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
             .collect();
         // Keep departure and return dates distinct. Multi-day requests are
         // already split and checked by the planner.
-        let field = if query_mode(query) == Some("read") || values.contains_key("date") {
-            Some("date")
+        let planned_days: Vec<_> = values
+            .keys()
+            .map(String::as_str)
+            .filter(|k| day_key(k))
+            .collect();
+        let offer = page["capabilities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|cap| cap["id"].is_string() && cap["id"] == query["capability_id"]);
+        let offered_days: Vec<_> = offer
+            .into_iter()
+            .flat_map(|cap| cap["checks"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .filter(|k| day_key(k))
+            .collect();
+        let field = if let [key] = planned_days.as_slice() {
+            Some(*key)
+        } else if planned_days.len() > 1 {
+            None
+        } else if query_mode(query) == Some("read") {
+            match offered_days.as_slice() {
+                [] => Some("date"),
+                [key] => Some(*key),
+                _ => return Err(Error::invalid("constraints")),
+            }
         } else if let [field] = date_fields.as_slice() {
             Some(*field)
         } else {
@@ -57,10 +81,14 @@ pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
             {
                 return Err(Error::invalid(field));
             }
-            values.insert(field.into(), json!(day));
+            let field = field.to_owned();
+            values.insert(field, json!(day));
         }
     }
     Ok(Value::Object(values))
+}
+fn day_key(key: &str) -> bool {
+    key == "date" || key.ends_with("_date") || key.ends_with("Date") || key.contains("日期")
 }
 fn validate_group(page: &Value, query: &Value) -> Result<()> {
     let parameters = plan_parameters(page, query)?;
@@ -227,9 +255,9 @@ impl Run<'_> {
                 {
                     offers.retain(|offer| {
                         offer["mode"] != "read"
-                            || offer["checks"]
-                                .as_array()
-                                .is_some_and(|keys| keys.iter().any(|k| k == "date"))
+                            || offer["checks"].as_array().is_some_and(|keys| {
+                                keys.iter().filter_map(Value::as_str).any(day_key)
+                            })
                     });
                     if offers.is_empty() && !allow_learning {
                         return None;

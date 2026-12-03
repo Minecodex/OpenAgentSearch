@@ -340,7 +340,14 @@ impl Run<'_> {
                     (
                         order,
                         child
-                            .source(index, &hit, &candidate, language.as_deref(), command)
+                            .source(
+                                index,
+                                &hit,
+                                &candidate,
+                                language.as_deref(),
+                                command,
+                                directed,
+                            )
                             .await,
                     )
                 }

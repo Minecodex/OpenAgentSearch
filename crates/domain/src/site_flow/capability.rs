@@ -11,6 +11,12 @@ pub fn reference_date(question: &str, clock: &Value) -> Option<String> {
         .to_lowercase()
         .replace("day after tomorrow", "后天")
         .replace("day before yesterday", "前天");
+    static RANGE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?ix)(?:今天|今日|明天|明日|昨天|昨日)(?:起|开始|以来|为止)|(?:未来|过去|最近|连续|接下来)\s*[零一两二三四五六七八九十百\d]+\s*[天日周月年]|\b(?:past|last|next|coming)\s+(?:\d+|two|three|four|five|seven|few|several)\s+(?:days?|weeks?|months?|years?)\b|\b(?:starting|from|through|until|before|after|since)\s+(?:today|tomorrow|yesterday)\b").expect("calendar range expressions")
+    });
+    if RANGE.is_match(&normalized) {
+        return None;
+    }
     let conditions = crate::cache::dates::constraints(&normalized);
     if conditions.len() != 1 {
         return None;
@@ -200,6 +206,8 @@ mod tests {
         );
         for q in [
             "今天和明天",
+            "从今天起三天",
+            "prices over the last three days including today",
             "before today",
             "截至今日",
             "今后天气",

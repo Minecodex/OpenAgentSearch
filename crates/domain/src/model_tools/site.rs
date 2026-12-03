@@ -135,24 +135,50 @@ fn action(input: &Value) -> Value {
     }
     json!({"anyOf":results})
 }
+fn bound_entries(keys: &Value, require_all: bool) -> Value {
+    let mut fields = entries(scalar());
+    let keys = keys.as_array().cloned().unwrap_or_default();
+    fields["maxItems"] = json!(keys.len());
+    if require_all {
+        fields["minItems"] = json!(keys.len());
+    }
+    if !keys.is_empty() {
+        fields["items"]["properties"]["key"] = enumeration(keys);
+    }
+    fields
+}
+
 fn planned_queries(input: &Value) -> Value {
-    let ids = input["pages"]
+    let capabilities = input["pages"]
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|page| page["capabilities"].as_array().into_iter().flatten())
-        .filter_map(|capability| capability["id"].as_str().map(|id| json!(id)))
-        .collect::<Vec<_>>();
-    let mut fields = vec![
+        .flat_map(|page| page["capabilities"].as_array().into_iter().flatten());
+    let mut variants: Vec<_> = capabilities
+        .map(|cap| {
+            object(&[
+                ("capability_id", enumeration(vec![cap["id"].clone()])),
+                ("mode", enumeration(vec![cap["mode"].clone()])),
+                ("parameters", bound_entries(&cap["inputs"], true)),
+                ("constraints", bound_entries(&cap["checks"], false)),
+                ("requested_outputs", array(text())),
+            ])
+        })
+        .collect();
+    let mut open = vec![
         ("mode", choice(&["read", "query"])),
         ("parameters", entries(scalar())),
         ("constraints", entries(scalar())),
         ("requested_outputs", array(text())),
     ];
-    if !ids.is_empty() {
-        fields.push(("capability_id", nullable(enumeration(ids))));
+    if variants.is_empty() {
+        return array(object(&open));
     }
-    array(object(&fields))
+    if input["allow_learning"] == true {
+        open.push(("capability_id", json!({"type":"null"})));
+        variants.push(object(&open));
+    }
+    array(json!({"anyOf":variants}))
 }
 
 pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
