@@ -123,14 +123,15 @@ impl Run<'_> {
         let loaded = self
             .site_io("flow_load", &json!({"page_id":page["id"],"page":page,"parameters":parameters,"constraints":constraints}))
             .await?;
-        let saved = loaded["recipes"]
+        let saved: Vec<_> = loaded["recipes"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|r| {
+            .filter(|r| {
                 page["_flow_force"] != true
                     && site_flow::applicable(r, page, parameters, constraints)
-            });
+            })
+            .collect();
         let clock = self.query_context["current_time"]
             .as_str()
             .or_else(|| self.query_context["local_time"].as_str());
@@ -138,12 +139,7 @@ impl Run<'_> {
         if !administration {
             let mut registration = FailureRegistration::new(self, page, &loaded["version"], sample);
             let mut result = Err(site_flow::failed());
-            for recipe in loaded["recipes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|r| site_flow::applicable(r, page, parameters, constraints))
-            {
+            for recipe in &saved {
                 result = self
                     .site_page_attempt(
                         page,
@@ -178,23 +174,45 @@ impl Run<'_> {
         }
         let mut last = site_flow::failed();
         let mut feedback = Value::Null;
+        let mut rejected = std::collections::BTreeSet::new();
         for attempt in 1..=site_flow::ATTEMPTS {
             self.site_note(json!({"workflow_attempt":attempt,"page_id":page["id"]}));
-            let cached = if attempt == 1 { saved } else { None };
-            let learned = self
-                .site_page_attempt(
-                    page,
-                    parameters,
-                    constraints,
-                    question,
-                    PageExecution {
-                        wait_close: true,
-                        recipe: cached,
-                        learning_feedback: &feedback,
-                        dispatched: None,
-                    },
-                )
-                .await;
+            let mut variants = saved.iter().copied();
+            let mut cached = if attempt == 1 { variants.next() } else { None };
+            let learned = loop {
+                let outcome = self
+                    .site_page_attempt(
+                        page,
+                        parameters,
+                        constraints,
+                        question,
+                        PageExecution {
+                            wait_close: true,
+                            recipe: cached,
+                            learning_feedback: &feedback,
+                            dispatched: None,
+                        },
+                    )
+                    .await;
+                if let Some(recipe) = cached
+                    && outcome.as_ref().is_err_and(|e| {
+                        matches!(
+                            e.code.as_str(),
+                            "SITE_FLOW_INVALID"
+                                | "SITE_CONDITION_MISMATCH"
+                                | "SITE_RESULT_UNVERIFIED"
+                                | "SITE_STALE_RESULT"
+                        )
+                    })
+                {
+                    rejected.insert(site_flow::program_id(recipe));
+                    if let Some(next) = variants.next() {
+                        cached = Some(next);
+                        continue;
+                    }
+                }
+                break outcome;
+            };
             let result = match learned {
                 Ok(mut result) if cached.is_some() => {
                     result["_flow_recipe"] = cached.cloned().unwrap();
@@ -233,6 +251,9 @@ impl Run<'_> {
             match result {
                 Ok(mut result) => {
                     result["flow"] = json!({"cache_hit":cached.is_some(),"version":loaded["version"],"attempts":attempt,"replay_verified":true});
+                    if cached.is_none() && !rejected.is_empty() {
+                        result["_superseded_programs"] = json!(rejected);
+                    }
                     return Ok(result);
                 }
                 Err(error) => {

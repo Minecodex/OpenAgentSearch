@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub struct FlowPublication<'a> {
     pub recipes: &'a Value,
+    pub superseded: &'a Value,
     pub sample: &'a Value,
     pub access: &'a Value,
     pub result: &'a Value,
@@ -115,6 +116,7 @@ impl Repository {
     ) -> Result<Value> {
         let FlowPublication {
             recipes,
+            superseded,
             sample,
             access,
             result,
@@ -158,6 +160,12 @@ impl Repository {
             .is_string()
             .then(|| input["capability_id"].as_str())
             .flatten();
+        let obsolete: std::collections::HashSet<_> = superseded
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
         let mut seen = std::collections::HashSet::new();
         let retained: Vec<_> = recipes
             .as_array()
@@ -168,7 +176,10 @@ impl Repository {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|r| replaced.is_none_or(|old| site_flow::capability_id(r) != old)),
+                    .filter(|r| {
+                        replaced.is_none_or(|old| site_flow::capability_id(r) != old)
+                            && !obsolete.contains(site_flow::program_id(r).as_str())
+                    }),
             )
             .filter(|r| r["definition"] == definition && seen.insert(site_flow::program_id(r)))
             .take(16)

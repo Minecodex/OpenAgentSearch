@@ -20,6 +20,7 @@ pub(super) async fn finish(
         let result = execution.response["data"].clone();
         let publication = FlowPublication {
             recipes: &workflow["recipes"],
+            superseded: &workflow["superseded"],
             sample: &workflow["sample"],
             access: &result["_access"],
             result: &result,

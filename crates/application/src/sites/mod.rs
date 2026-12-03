@@ -470,12 +470,18 @@ impl Run<'_> {
                         }
                     }
                     self.site_validate_access(true).await?;
-                    publication = json!({"recipes":recipes,"sample":input,
+                    let superseded: std::collections::BTreeSet<_> = results
+                        .iter()
+                        .flat_map(|r| r["_superseded_programs"].as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .collect();
+                    publication = json!({"recipes":recipes,"sample":input,"superseded":superseded,
                         "attempts":results.iter().filter_map(|r|r["flow"]["attempts"].as_u64()).max().unwrap_or(1)});
                 }
                 for result in &mut results {
                     if let Some(object) = result.as_object_mut() {
                         object.remove("_flow_recipe");
+                        object.remove("_superseded_programs");
                     }
                 }
                 let Some(mut result) = results.iter().find(|r| r["verified"] == true).cloned()

@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test';
 import {assert} from './proof.mjs';
 import {setup,close,admin,project,upstream,sleep,recorded} from './context.mjs';
-import {siteFlowOutputLabels} from '../site-fixture.mjs';
+import {siteFlowOutputLabels,siteFlowModes} from '../site-fixture.mjs';
 
 let made,category;
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
@@ -41,7 +41,14 @@ test('a paraphrased trial uses the learned operation, resolves the omitted local
   const plan=warm.record.payloads.find(p=>p.span.stage==='site_plan');
   assert.equal(plan.replay[0].model_input.tool_choice.function.name,'oas_query_page');
   assert.ok(plan.input.pages[0].capabilities.some(c=>c.id===plan.output.pages[0].queries[0].capability_id));
- }finally{siteFlowOutputLabels.delete(page.id);}
+  siteFlowModes.set('daily-forecast','evening');
+  const evening=await run('今天天气');
+  assert.equal(evening.run.flow.cache_hit,true);assert.equal(evening.run.verified,true);
+  assert.equal(evening.record.calls.filter(c=>c.stage==='site_step').length,0);
+  assert.equal(evening.record.calls.filter(c=>c.stage==='site_query').length,1);
+  assert.match(evening.run.result.body,/12月1日夜间/);assert.match(evening.run.result.body,/19°C/);
+  assert.match(evening.run.result.body,/2026-12-01 18:00/);assert.doesNotMatch(evening.run.result.body,/2日白天|30°C/);
+ }finally{siteFlowOutputLabels.delete(page.id);siteFlowModes.delete('daily-forecast');}
 });
 
 test('Firefox verifies scoped dates, recovers from an unrelated time note and rejects another month beside a fresh module',async()=>{

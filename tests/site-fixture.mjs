@@ -100,6 +100,7 @@ function model(input){
    const detached=data.observation.url.includes('detached=1');
    if(detached&&data.observation.observation_window==='date_context')return {action:{action:'read'}};
    const content=forecasts.map(r=>r.ref);
+   if(data.observation.url.includes('capability=1'))content.push(place.ref);
    if(stamp&&!data.observation.url.includes('mode=overnight')&&(!detached||!data.verification_feedback))content.push(stamp.ref);
    return {action:{action:'finish'},facts:[{field:'city',value:'广州',ref:place.ref},{field:'date',value:'2026-12-01',ref:forecasts[0].ref}],content_refs:content,empty:false,empty_ref:null};
   }
@@ -209,9 +210,12 @@ export async function siteHandler(req,res,url,input,raw){
   const overnight=url.searchParams.get('mode')==='overnight';
   const date=url.searchParams.get('mode')==='stale'?'2026-11-01':overnight?'2026-11-30':'2026-12-01';
   const stamp='<p>07:30更新 | 数据来源 中央气象台</p>',detached=url.searchParams.has('detached');
-  const body=`<main><div class="crumbs"><a>全国</a> &gt; <a>广东</a> &gt; <a>广州</a></div>
+  let body=`<main><div class="crumbs"><a>全国</a> &gt; <a>广东</a> &gt; <a>广州</a></div>
    <div><input type="hidden" name="forecast_internal_update_time" value="${date} 07:30"><ul>${overnight?'<li><h1>30日夜间</h1><p>多云 17°C</p></li>':''}<li><h1>1日白天</h1><p>多云 26°C</p></li>${overnight?'':'<li><h1>1日夜间</h1><p>多云 17°C</p></li>'}</ul>${detached?'':stamp}</div>${detached?stamp:''}
    <aside><h1>周边地区 2026-12-01 07:30更新</h1><p>Nearby forecasts</p></aside></main>`;
+  if(url.searchParams.has('capability')&&siteFlowModes.get('daily-forecast')==='evening'){
+   body=body.replaceAll('07:30','18:00').replace(/<ul>.*?<\/ul>/s,'<ul><li><h1>1日夜间</h1><p>多云 19°C</p></li><li><h1>2日白天</h1><p>晴 30°C</p></li></ul>');
+  }
   res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<html><head><title>广州今日天气</title></head><body>'+body+'</body></html>');return true;
  }
  if(url.pathname==='/site/result'){

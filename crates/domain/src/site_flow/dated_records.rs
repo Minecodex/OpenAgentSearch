@@ -67,7 +67,10 @@ pub(super) fn operation(recipe: &Value) -> Option<Value> {
             }) {
                 return None;
             }
-        } else {
+        } else if !other_facts
+            .iter()
+            .any(|f| same_locator(target, &f["target"]))
+        {
             other_content.push(target);
         }
     }
@@ -157,6 +160,18 @@ impl<'a> Extraction<'a> {
         let mut seen = HashSet::new();
         let mut missing_number = false;
         for target in targets {
+            if !families.is_empty()
+                && recipe["facts"].as_array().into_iter().flatten().any(|f| {
+                    f["field"]
+                        .as_str()
+                        .is_some_and(|k| k != "date" && constraints.get(k).is_some())
+                        && same_locator(target, &f["target"])
+                })
+            {
+                // The response already carries this identity as a verified
+                // fact. A breadcrumb is not a dated forecast record.
+                continue;
+            }
             let family = target["path"].as_str().and_then(|p| {
                 families.iter().find(|f| {
                     f.anchors.iter().any(|prefix| {
@@ -230,6 +245,16 @@ mod tests {
             .unwrap()
             .push(json!({"tag":"p","path":"aside#other"}));
         assert_ne!(capability_id(&a), capability_id(&extra));
+        let mut old = a.clone();
+        let city = json!({"tag":"div","path":"main>div#place"});
+        old["facts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"field":"city","target":city}));
+        let mut duplicate = old.clone();
+        duplicate["content"].as_array_mut().unwrap().push(city);
+        assert_eq!(capability_id(&old), capability_id(&duplicate));
+        assert_ne!(program_id(&old), program_id(&duplicate));
     }
 
     #[test]
