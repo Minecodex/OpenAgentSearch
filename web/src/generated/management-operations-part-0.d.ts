@@ -2,6 +2,7 @@ import type { paths } from "./management-paths";
 import type { webhooks } from "./management-webhooks";
 import type { components } from "./management-components";
 import type { $defs } from "./management-$defs";
+import type { WithRequired } from "./management-WithRequired";
 export interface Part0 {
     getSiteLoginAssist: {
         parameters: {

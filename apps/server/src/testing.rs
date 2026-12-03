@@ -133,6 +133,8 @@ async fn inner(
                 json!({"query":"weather","language":language,"count":1}),
             ),
         };
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_millis(endpoint.timeout_ms);
         app.engine
             .test(
                 endpoint,
@@ -143,12 +145,7 @@ async fn inner(
                     request_id: request.into(),
                     ui_language: language.into(),
                     cancel: cancel.clone(),
-                    deadline: tokio::time::Instant::now()
-                        + std::time::Duration::from_secs(match operation {
-                            "list" => 15,
-                            "content" => 15,
-                            _ => 45,
-                        }),
+                    deadline,
                 },
             )
             .await

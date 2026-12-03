@@ -125,7 +125,7 @@ async function run(command) {
   }
   if(command.op==='search_results') {
     const startedAt=Date.now(),submittedAt=args.submitted_at||startedAt;
-    const expires=Math.min(command.expires,submittedAt+7000);
+    const expires=command.expires;
     const readiness=oasSearchReadiness(submittedAt,expires,startedAt);
     const finish=value=>({...value,cards:value.cards.map(card=>({...card,engine:args.engine,url:value.location})),driver:'native_messaging'});
     while(Date.now()<expires-100) {
@@ -193,6 +193,6 @@ async function run(command) {
   throw Error('INVALID_ACTION');
 }
 nativePort.onMessage.addListener(command=>{
-  command.expires=Date.now()+Math.max(1,Math.min(command.timeout_ms,45000));
+  command.expires=Date.now()+Math.max(1,command.timeout_ms);
   run(command).then(result=>nativePort.postMessage({id:command.id,result}),error=>nativePort.postMessage({id:command.id,error:error.message,details:{source_status:error.source_status,source_url:error.source_url,retry_after_ms:error.retry_after_ms}}));
 });

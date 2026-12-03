@@ -82,6 +82,7 @@ pub(crate) struct Run<'a> {
     pub browser_active: Arc<std::sync::atomic::AtomicUsize>,
     pub query_context: Value,
     pub workflow_question: Option<String>,
+    pub project_request: bool,
     pub parent: Option<String>,
 }
 impl Engine {
@@ -93,6 +94,7 @@ impl Engine {
         context: ExecutionContext,
     ) -> Execution {
         let mut run = Run::new(self, &snapshot, &context);
+        run.project_request = true;
         if snapshot.project.cache_enabled && self.cache.is_some() {
             let mut safe = serde_json::to_value(&command).unwrap();
             let original = safe.clone();
@@ -145,7 +147,11 @@ impl Engine {
             let _permit = if self.background {
                 None
             } else {
-                Some(self.scheduler.admission(&run.cancel).await?)
+                Some(
+                    self.scheduler
+                        .admission_until(&run.cancel, run.total_deadline)
+                        .await?,
+                )
             };
             run.end(
                 &span,
@@ -323,10 +329,18 @@ impl<'a> Run<'a> {
             browser_active: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             query_context: json!({}),
             workflow_question: None,
+            project_request: false,
             parent: None,
         }
     }
     pub(crate) async fn finish(self, mut response: Value) -> Execution {
+        if self.project_request
+            && response["error"].is_null()
+            && tokio::time::Instant::now() >= self.total_deadline
+        {
+            self.cancel.cancel();
+            response = Error::timeout().envelope(self.request, self.lang);
+        }
         let rewrite_fallback = self.journal.lock().unwrap().rewrite_fallback.clone();
         if let Some(reason) = rewrite_fallback.filter(|_| response["error"].is_null()) {
             if response["status"] == "success" {
@@ -414,6 +428,7 @@ impl<'a> Run<'a> {
             browser_active: self.browser_active.clone(),
             query_context: self.query_context.clone(),
             workflow_question: self.workflow_question.clone(),
+            project_request: self.project_request,
             parent: self.parent.clone(),
         }
     }

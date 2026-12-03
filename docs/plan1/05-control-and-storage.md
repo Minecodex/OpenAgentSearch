@@ -6,6 +6,8 @@ Plan 3 的分类、网页、网站账号及管理任务支持公共和项目专�
 
 管理员用同源会话配置项目、接入点和 VPN 代理资源。业务 Key 只授予相应项目的三个搜索操作。PostgreSQL 分表保存配置、凭据、请求记录和统计。租约由 Rust 调度器持有，持久版本用于判定迟到写入是否仍有效。
 
+项目配置包含 `list_timeout_ms`、`summary_timeout_ms`、`content_timeout_ms`，默认分别为 15000、45000、15000 毫秒，控制业务接口和检索调试的完整请求。新项目省略时使用默认值，更新项目省略时保留现值；已有项目通过迁移补齐默认值。配置范围为 100–3600000 毫秒，管理台按秒输入并保存为毫秒。更新遵守项目乐观版本校验，在途请求沿用启动时的配置快照。
+
 ## 管理 API 清单
 
 路径均相对于 `/admin/v1`。列表采用 `{items,next_cursor}`，常规响应复用 `request_id/status/data/warnings/error` 外壳。创建资源用 201。配置更新用 `expected_version`，不匹配返回 `409 VERSION_CONFLICT`。[管理数据字典与请求样例](contracts/control-data.md)

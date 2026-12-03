@@ -172,7 +172,6 @@ impl Run<'_> {
         let mut minimum = 0;
         let mut last = Error::unavailable();
         let mut queued = Instant::now();
-        let wait_until = tokio::time::Instant::now() + Duration::from_secs(3);
         let language = command.language.as_deref().unwrap_or_default();
         let query = input["query"].as_str().unwrap_or("");
         loop {
@@ -194,9 +193,6 @@ impl Run<'_> {
                 self.engine.scheduler.choose(self.snapshot, selection)
             else {
                 if self.engine.scheduler.eligible(self.snapshot, selection) {
-                    if tokio::time::Instant::now() >= wait_until {
-                        return Err(oas_runtime::capacity());
-                    }
                     self.bounded(async {
                         tokio::time::sleep(Duration::from_millis(10)).await;
                         Ok(())
@@ -573,13 +569,17 @@ impl Run<'_> {
             }),
         );
         let now = tokio::time::Instant::now();
-        let endpoint_deadline = window
-            .deadline
-            .min(now + Duration::from_millis(endpoint.timeout_ms));
+        let endpoint_deadline = if self.project_request {
+            window.deadline
+        } else {
+            window
+                .deadline
+                .min(now + Duration::from_millis(endpoint.timeout_ms))
+        };
         let google = task == "search"
             && session.is_some_and(|s| s["diagnostics"]["search_engine"] == "google");
         let available = endpoint_deadline.saturating_duration_since(now);
-        let remaining = if google {
+        let remaining = if google && !self.project_request {
             google_budget(available)
         } else {
             available

@@ -72,7 +72,9 @@
 | A08.global_queue_full | 全局等待队列满后拒绝新增等待 | rust |
 | A08.model_fairness | 模型队列在请求之间轮转 | rust |
 | A08.parallel_limit | 单请求模型并行上限可核对 | rust |
-| A08.synthesis_reserve | 取文与段摘要为最终综合预留预算 | rust |
+| A08.shared_deadline | 各处理步骤共用请求总截止，到期报错并保留已完成证据 | rust, docker |
+| A08.project_timeouts | 项目超时默认值、持久化、更新和隔离 | docker |
+| A20.project_timeouts | 项目总超时按秒编辑并支持双语主题 | docker |
 | A08.total_deadline | 慢上游不重置全局截止时间 | rust |
 | A08.unsent_rpm | 未实际发送的预留不消耗 RPM | rust |
 | A09.auth_failure | 代理认证失败可区分 | rust, docker |
@@ -235,7 +237,7 @@
 | A23.engine.proxy.google | 代理可达选择 Google | docker |
 | A23.frozen_sample | 已开始作业固定样本、后续作业用新样本 | docker |
 | A23.google_empty_terminal | Google 明确返回空结果时只记录一次调用 | docker |
-| A23.google_timeout_fallback | Google 搜索超时时给同一请求保留百度尝试预算 | docker |
+| A23.google_shared_deadline | Google 搜索等待使用项目总时限，不按固定节点时段提前截断 | docker |
 | A23.measured_peer | 同池已测成员可承接 | rust |
 | A23.probe_cardinality | 每轮两 VPN 加默认网络恰好三次检测 | rust |
 | A23.reader_independent | 正文不依赖 Google 探测结果 | docker |

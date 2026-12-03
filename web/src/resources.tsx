@@ -93,6 +93,9 @@ function defaults(kind: string): Entity {
       source_limit: 4,
       body_limit: 40000,
       summary_limit: 1200,
+      list_timeout_ms: 15000,
+      summary_timeout_ms: 45000,
+      content_timeout_ms: 15000,
       rewrite_count: 1,
       search_original_query: true,
       summary_snippets_only: false,
@@ -607,6 +610,8 @@ function Detail({
     );
   };
   const human = (key: string, value: any): ReactNode => {
+    if (["list_timeout_ms", "summary_timeout_ms", "content_timeout_ms"].includes(key))
+      return `${value / 1000} s`;
     if (key === "options") {
       const captions: Entity = {
         engines: t("搜索引擎", "Search engines"),
@@ -708,13 +713,16 @@ function Detail({
     reader_pools: t("正文池", "Reader pools"),
     model_endpoint_id: t("生成模型", "Model"),
     browser_proxy_pool_id: t("浏览器代理池", "Browser proxy pool"),
-    timeout_ms: t("超时（毫秒）", "Timeout (ms)"),
+    timeout_ms: t("能力测试超时（毫秒）", "Capability test timeout (ms)"),
     max_concurrency: t("最大并发", "Max concurrency"),
     rpm: t("每分钟上限", "Requests per minute"),
     search_limit: t("搜索数量上限", "Search limit"),
     source_limit: t("总结来源上限", "Source limit"),
     body_limit: t("正文字数上限", "Article character limit"),
     summary_limit: t("总结字数上限", "Summary character limit"),
+    list_timeout_ms: t("列表总超时", "List request timeout"),
+    summary_timeout_ms: t("综合总超时", "Summary request timeout"),
+    content_timeout_ms: t("正文总超时", "Content request timeout"),
     rewrite_count: t("额外查询数", "Extra queries"),
     search_original_query: t("原问题参与搜索", "Search original query"),
     summary_snippets_only: t("直接使用搜索列表总结", "Summarize search results only"),
@@ -808,9 +816,10 @@ function ResourceEditor({
   done: (r: Entity) => void;
 }) {
   const { t, resources } = useApp();
-  const [baseline, setBaseline] = useState<Entity>(initial);
+  const initialDraft = kind === "projects" ? { ...defaults(kind), ...initial } : initial;
+  const [baseline, setBaseline] = useState<Entity>(initialDraft);
   const [reloadRequested, setReloadRequested] = useState(false);
-  const [draft, setDraft] = useState<Entity>(structuredClone(initial));
+  const [draft, setDraft] = useState<Entity>(structuredClone(initialDraft));
   const [secret, setSecret] = useState(""),
     [username, setUsername] = useState(""),
     [action, setAction] = useState("keep");
@@ -969,6 +978,29 @@ function ResourceEditor({
                 />
               </div>
               <h3 className="form-section">
+                {t("请求总超时", "Request timeouts")}
+              </h3>
+              <div className="form-grid">
+                {([
+                  ["list_timeout_ms", t("列表总超时（秒）", "List timeout (seconds)")],
+                  ["summary_timeout_ms", t("综合总超时（秒）", "Summary timeout (seconds)")],
+                  ["content_timeout_ms", t("正文总超时（秒）", "Content timeout (seconds)")],
+                ] as const).map(([key, label]) => (
+                  <Field
+                    key={key}
+                    label={label}
+                    type="number"
+                    step={0.001}
+                    value={draft[key] / 1000}
+                    change={value => set(key, Math.round(Number(value) * 1000))}
+                    required
+                  />
+                ))}
+              </div>
+              <Description>
+                {t("可配置 0.1–3600 秒。排队及所有处理步骤共用总时间，到期返回超时错误。", "Configure 0.1–3600 seconds. Queueing and all processing steps share this deadline. Expiry returns a timeout error.")}
+              </Description>
+              <h3 className="form-section">
                 {t("限制与总结策略", "Limits and synthesis")}
               </h3>
               <Switch
@@ -1076,7 +1108,8 @@ function ResourceEditor({
                 <Field
                   type="number"
                   step={0.001}
-                  label={t("单次超时（秒）", "Attempt timeout (seconds)")}
+                  label={t("能力测试超时（秒）", "Capability test timeout (seconds)")}
+                  hint={t("业务请求采用项目总超时，此设置用于单独测试接入点。", "Business requests use the project deadline. This setting applies to standalone capability tests.")}
                   value={draft.timeout_ms / 1000}
                   change={(v) =>
                     set("timeout_ms", Math.round(Number(v) * 1000))

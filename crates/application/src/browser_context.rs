@@ -19,7 +19,6 @@ impl Run<'_> {
         &self,
         search: bool,
     ) -> Result<(WorkerNode, Option<Value>, Option<Value>, Lease)> {
-        let queued = Instant::now();
         let _foreground = self.engine.scheduler.browser_waiter(self.engine.background);
         loop {
             if self.browser_blocked.load(Ordering::SeqCst) {
@@ -33,16 +32,7 @@ impl Run<'_> {
                 self.engine.background,
             ) {
                 Ok(allocation) => return Ok(allocation),
-                Err(error) if error.code == "CAPACITY_EXHAUSTED" => {
-                    // A sibling owns a real lease and will release it on completion.
-                    // Wait for that work inside the shared stage deadline instead of
-                    // failing a one-slot request while its own first query is active.
-                    if self.browser_active.load(Ordering::SeqCst) == 0
-                        && queued.elapsed() >= Duration::from_secs(3)
-                    {
-                        return Err(error);
-                    }
-                }
+                Err(error) if error.code == "CAPACITY_EXHAUSTED" => {}
                 Err(error) => return Err(error),
             }
             self.bounded(async {

@@ -184,6 +184,10 @@ export function Snapshot({ data }: { data: Entity }) {
             project.body_limit + " / " + project.summary_limit,
           ],
           [t("额外改写数量", "Additional queries"), project.rewrite_count],
+          [
+            t("列表 / 综合 / 正文总超时", "List / summary / content request timeouts"),
+            `${(project.list_timeout_ms ?? 15000) / 1000} / ${(project.summary_timeout_ms ?? 45000) / 1000} / ${(project.content_timeout_ms ?? 15000) / 1000} s`,
+          ],
           [t("原问题参与搜索", "Search original query"), (project.search_original_query ?? true) ? t("是", "Yes") : t("否", "No")],
           [
             t("总结材料", "Summary material"),

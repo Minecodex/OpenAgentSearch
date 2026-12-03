@@ -370,6 +370,32 @@ test('rewrite details distinguish successful model transport from duplicate unus
  }
 });
 
+test('project request timeouts display seconds and persist all three limits in both themes and languages',async()=>prove('A20.project_timeouts',async()=>{
+ for(const [language,theme,width]of [['zh','light',1440],['en','dark',390]]){
+  const made=await project({name:'Timeout UI '+language+' '+crypto.randomUUID().slice(0,8)});
+  const page=await login(width,theme,true);
+  await page.context().addInitScript(({language,theme})=>{localStorage.setItem('oas-language',language);localStorage.setItem('oas-theme',theme);},{language,theme});
+  await page.goto(base+'/projects');
+  const searchLabel=language==='zh'?'按名称查找':'Find by name',editLabel=language==='zh'?'编辑':'Edit';
+  await page.getByLabel(searchLabel,{exact:true}).fill(made.project.name);
+  const card=page.locator('.project-card').filter({hasText:made.project.name});
+  await card.getByRole('button',{name:editLabel,exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  const labels=language==='zh'?['列表总超时（秒）','综合总超时（秒）','正文总超时（秒）']:['List timeout (seconds)','Summary timeout (seconds)','Content timeout (seconds)'];
+  for(const [index,value]of ['15','45','15'].entries())assert.equal(await dialog.getByLabel(labels[index],{exact:true}).inputValue(),value);
+  for(const label of labels)await dialog.getByLabel(label,{exact:true}).fill('120');
+  const response=page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname==='/admin/v1/projects/'+made.project.id);
+  await dialog.getByRole('button',{name:language==='zh'?'保存':'Save',exact:true}).click();
+  const saved=await response;assert.equal(saved.status(),200);const body=(await saved.json()).data;
+  assert.equal(body.list_timeout_ms,120000);assert.equal(body.summary_timeout_ms,120000);assert.equal(body.content_timeout_ms,120000);
+  await page.reload();await page.getByLabel(searchLabel,{exact:true}).fill(made.project.name);
+  await page.locator('.project-card').filter({hasText:made.project.name}).getByRole('button',{name:editLabel,exact:true}).click();
+  for(const label of labels)assert.equal(await page.getByRole('dialog').getByLabel(label,{exact:true}).inputValue(),'120');
+  await page.screenshot({path:'artifacts/project-timeout-ui-'+language+'.png',fullPage:true});
+  await page.context().close();
+ }
+}));
+
 test('A26 HTML layout, captured images/fonts and rendered Markdown remain usable offline and another request cannot read the material',async()=>{
  const exported=await admin('requests/'+content.request_id+'/export');const material=exported.payloads.flatMap(s=>s.replay).find(m=>m.kind==='webpage'&&m.layout_state);const layout=await admin('requests/'+content.request_id+'/replay/'+material.material_id+'/layout');assert.ok(layout.srcdoc.includes('grid-template-columns'));assert.ok(layout.srcdoc.includes('data:image/'));assert.ok(layout.srcdoc.includes('@font-face'));check('A26.archived_layout_assets',()=>{assert.ok(layout.srcdoc.includes('grid-template-columns'));assert.ok(layout.srcdoc.includes('data:image/'));assert.ok(layout.srcdoc.includes('data:font/'));});const modelExchange=await admin('requests/'+summary.request_id+'/export');check('A26.model_exchange',()=>assert.ok(modelExchange.payloads.flatMap(s=>s.replay).some(m=>m.kind==='model'&&m.model_input.messages&&m.model_output.choices)));
  await prove('A26.wrong_request',async()=>{await admin('requests/'+summary.request_id+'/replay/'+material.material_id+'/layout',undefined,'GET',404);});

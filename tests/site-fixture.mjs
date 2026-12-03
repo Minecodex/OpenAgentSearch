@@ -122,6 +122,10 @@ export async function siteHandler(req,res,url,input,raw){
    const user=input.messages?.find(m=>m.role==='user')?.content||'';
    let task;try{task=JSON.parse(user);}catch{}
    const name=input.tool_choice?.function?.name;
+   if(name==='oas_site_understand'&&task?.query?.includes('project-timeout-understand')){
+    await new Promise(resolve=>{const timer=setTimeout(resolve,6500);res.once('close',()=>{clearTimeout(timer);resolve();});});
+    if(res.destroyed)return true;
+   }
    if(name==='oas_site_plan'&&task?.query?.includes('flow-plan-')){
     const key='plan:'+task.query,always=/flow-plan-(down|denied)/.test(task.query);
     if(always||!platformModelFailures.has(key)){

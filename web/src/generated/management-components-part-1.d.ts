@@ -2,6 +2,7 @@ import type { paths } from "./management-paths";
 import type { webhooks } from "./management-webhooks";
 import type { $defs } from "./management-$defs";
 import type { operations } from "./management-operations";
+import type { WithRequired } from "./management-WithRequired";
 export interface Part1 {
     responses: {
         /** @description 全局唯一的保留设置，应用于随后新建的请求、所属材料及统计贡献，既有记录按创建时固定的到期时间处理。 */

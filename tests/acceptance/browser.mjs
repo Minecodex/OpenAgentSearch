@@ -202,8 +202,9 @@ test('two healthy weighted exits remain bounded when both proxy leases are held'
   while(Date.now()-started<12000&&server.requests.slice(before).filter(r=>r.path==='/hold-article').length<2)await sleep(25);
   const one=server.requests.slice(before).find(r=>r.request_url==='/hold-article?one');check('A10.weighted_choice',()=>assert.equal(one?.egress,'socks'));
   check('A10.shared_proxy_limit',()=>assert.deepEqual(server.requests.slice(before).filter(r=>r.path==='/hold-article').map(r=>r.egress).sort(),['https','socks']));
-  const beforeThird=await admin('diagnostics');const third=await business(made,'content',{url:upstream+'/article'},429);thirdId=third.request_id;
-  check('A10.both_saturated',()=>assert.equal(third.error.code,'CAPACITY_EXHAUSTED'));
+  const overflow=await project({reader_pools:made.project.reader_pools,browser_proxy_pool_id:made.project.browser_proxy_pool_id,content_timeout_ms:1000});
+  const beforeThird=await admin('diagnostics');const third=await business(overflow,'content',{url:upstream+'/article'},504);thirdId=third.request_id;
+  check('A10.both_saturated',()=>assert.equal(third.error.code,'DEADLINE_EXCEEDED'));
   const after=await admin('diagnostics');check('A10.atomic_lease',()=>{assert.equal(after.scheduler.active_leases['proxy:'+high.id],1);assert.equal(after.scheduler.active_leases['proxy:'+low.id],1);assert.equal(after.scheduler.active_leases['worker:local-worker'],beforeThird.scheduler.active_leases['worker:local-worker']);});
  }catch(error){primaryError=error;throw error;}finally{for(const release of server.held||[])release();server.held=[];const results=await Promise.allSettled([first,...(second?[second]:[])]);for(const release of server.held||[])release();server.held=[];if(results.some(r=>r.status==='rejected')){await writeFile('artifacts/failed-weighted-'+ids[0]+'.json',JSON.stringify(server.requests.slice(before).map(({authorization,...row})=>row),null,2));for(const id of second?ids:[ids[0]])try{await recorded(id);await writeFile('artifacts/failed-browser-'+id+'.json',JSON.stringify(await admin('requests/'+id+'/export'),null,2));}catch(error){console.error('Could not capture failed request',id,error.message);}console.error(docker('logs','--tail','50',owned('OAS_TEST_BROWSER')));}if(!primaryError)for(const result of results)assert.equal(result.status,'fulfilled',String(result.reason));}
  if(thirdId)await recorded(thirdId);
@@ -265,7 +266,7 @@ test('Firefox capability tests and ordinary searches switch engines within the s
    assert.equal(delivered.length,1);assert.equal(delivered[0].browser_job.search_engine,'google');assert.equal(delivered[0].status,'success');assert.ok(delayed.data.items.length);
    server.googleBehavior='slow';
    const slow=await business(project,'list',{query:'slow initial engine'});const timed=await attempts(slow.request_id);
-   check('A23.google_timeout_fallback',()=>{verifySwitch(timed,'UPSTREAM_TIMEOUT');assert.ok(slow.data.items.length);});
+   check('A23.google_shared_deadline',()=>{assert.equal(timed.length,1);assert.equal(timed[0].browser_job.search_engine,'google');assert.equal(timed[0].status,'success');assert.ok(slow.data.items.length);});
    sql('DELETE FROM browser_engine_health;');
    server.googleBehavior='empty';
    const empty=await business(project,'list',{query:'known empty'});const one=await attempts(empty.request_id);

@@ -2,6 +2,7 @@ import type { paths } from "./management-paths";
 import type { webhooks } from "./management-webhooks";
 import type { $defs } from "./management-$defs";
 import type { operations } from "./management-operations";
+import type { WithRequired } from "./management-WithRequired";
 export interface Part0 {
     schemas: {
         SiteAssistChallenge: {
@@ -474,6 +475,7 @@ export interface Part0 {
             /** @enum {string} */
             adapter: "http_search" | "integrated_search" | "browser_search" | "http_reader" | "browser_reader" | "chat_model";
             base_url?: string | null;
+            /** @description 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。 */
             timeout_ms: number;
             max_concurrency: number;
             rpm: number;
@@ -492,6 +494,7 @@ export interface Part0 {
             /** @enum {string} */
             adapter: "http_search" | "integrated_search" | "browser_search" | "http_reader" | "browser_reader" | "chat_model";
             base_url?: string | null;
+            /** @description 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。 */
             timeout_ms: number;
             max_concurrency: number;
             rpm: number;
@@ -527,6 +530,7 @@ export interface Part0 {
             /** @enum {string} */
             adapter: "http_search" | "integrated_search" | "browser_search" | "http_reader" | "browser_reader" | "chat_model";
             base_url?: string | null;
+            /** @description 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。 */
             timeout_ms: number;
             max_concurrency: number;
             rpm: number;
@@ -551,6 +555,21 @@ export interface Part0 {
             source_limit?: number;
             body_limit?: number;
             summary_limit?: number;
+            /**
+             * @description 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+             * @default 15000
+             */
+            list_timeout_ms: number;
+            /**
+             * @description 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+             * @default 45000
+             */
+            summary_timeout_ms: number;
+            /**
+             * @description 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+             * @default 15000
+             */
+            content_timeout_ms: number;
             rewrite_count?: number;
             /**
              * @description 综合总结是否搜索原问题。关闭时 rewrite_count 至少为 1；原问题仍用于评分和总结，普通列表不受影响。
@@ -580,6 +599,12 @@ export interface Part0 {
             source_limit: number;
             body_limit: number;
             summary_limit: number;
+            /** @description 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。 */
+            list_timeout_ms?: number;
+            /** @description 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。 */
+            summary_timeout_ms?: number;
+            /** @description 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。 */
+            content_timeout_ms?: number;
             rewrite_count: number;
             /**
              * @description 综合总结是否搜索原问题。关闭时 rewrite_count 至少为 1；原问题仍用于评分和总结，普通列表不受影响。
@@ -610,6 +635,21 @@ export interface Part0 {
             source_limit: number;
             body_limit: number;
             summary_limit: number;
+            /**
+             * @description 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+             * @default 15000
+             */
+            list_timeout_ms: number;
+            /**
+             * @description 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+             * @default 45000
+             */
+            summary_timeout_ms: number;
+            /**
+             * @description 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+             * @default 15000
+             */
+            content_timeout_ms: number;
             rewrite_count: number;
             /**
              * @description 综合总结是否搜索原问题，省略时为 true。关闭时只检索 Q1 起的改写查询，原问题仍作为评分及总结依据。
@@ -634,7 +674,7 @@ export interface Part0 {
             id: string;
             version: number;
         } & unknown;
-        ProjectView: components["schemas"]["ProjectFields"];
+        ProjectView: WithRequired<components["schemas"]["ProjectFields"], "list_timeout_ms" | "summary_timeout_ms" | "content_timeout_ms">;
         /** @description 执行时保存的项目，历史快照可以包含当时的语言设置。 */
         RecordedProject: {
             default_language?: string;
@@ -764,6 +804,7 @@ export interface Part0 {
                 kind: "search" | "reader" | "model";
                 adapter: string;
                 provider?: components["schemas"]["EndpointProvider"] | null;
+                /** @description 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。 */
                 timeout_ms: number;
                 max_concurrency: number;
                 rpm: number;

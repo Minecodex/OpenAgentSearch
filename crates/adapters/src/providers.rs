@@ -68,8 +68,9 @@ impl Providers {
     pub fn new(repo: Repository, key: String) -> Result<Self> {
         let client = Client::builder()
             .no_proxy()
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(45))
+            .timeout(Duration::from_millis(
+                oas_domain::request_timeouts::MAX_MS + oas_domain::request_timeouts::JOB_GRACE_MS,
+            ))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| Error::internal())?;
@@ -94,7 +95,7 @@ impl Providers {
             .client
             .post(format!("{}/internal/jobs", node.trim_end_matches('/')))
             .timeout(Duration::from_millis(
-                command.deadline_ms.saturating_add(1000).min(45000),
+                command.deadline_ms.saturating_add(1000),
             ))
             .bearer_auth(&self.worker_key)
             .json(command)
@@ -463,6 +464,9 @@ impl Transport for Providers {
             dispatch,
         } = invocation;
         let input = &prepared.input;
+        let mut effective = e.clone();
+        effective.timeout_ms = timeout.as_millis() as u64 + 1;
+        let e = &effective;
         let result = if e.browser() {
             let session = session.ok_or_else(Error::unavailable)?;
             let command = WorkerCommand {
@@ -471,9 +475,7 @@ impl Transport for Providers {
                 owner: self.owner.clone(),
                 pod_uid: session["node"]["uid"].as_str().unwrap().into(),
                 action: task.into(),
-                // Reserve control-channel time to deliver the worker's terminal receipt.
-                deadline_ms: (timeout - (timeout / 10).min(Duration::from_millis(250))).as_millis()
-                    as u64,
+                deadline_ms: timeout.as_millis() as u64,
                 url: input["url"].as_str().map(str::to_owned),
                 query: input["query"].as_str().map(str::to_owned),
                 language: input["language"].as_str().map(str::to_owned),
@@ -545,8 +547,7 @@ impl Transport for Providers {
             action: "open".into(),
             deadline_ms: deadline
                 .saturating_duration_since(tokio::time::Instant::now())
-                .as_millis()
-                .min(45_000) as u64,
+                .as_millis() as u64,
             url: None,
             query: None,
             language: None,

@@ -2,7 +2,7 @@ use crate::engine::{Run, protocol, terminal};
 use futures::{StreamExt, stream};
 use oas_domain::{Command, Error, Hit, Result, canonical_url, success};
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 impl Run<'_> {
     fn result_identity(&self, hit: &Hit, directed: bool) -> String {
@@ -55,7 +55,7 @@ impl Run<'_> {
         }
         let question = command.query.as_deref().unwrap().trim();
         let language = command.language.clone();
-        let sites = self.site_search(command, op).await?;
+        let sites = self.site_search(command).await?;
         let directed = sites.is_some();
         let (hits, mut loss, engine_answer, search_cards) = if let Some(results) = sites {
             (results.hits, results.partial, None, Vec::new())
@@ -78,9 +78,7 @@ impl Run<'_> {
             }
                 if self.snapshot.project.rewrite_count > 0 {
                     let input = json!({"query":question,"language":language,"rewrite_count":self.snapshot.project.rewrite_count});
-                    let mut rewriting = self.fork();
-                    rewriting.deadline = tokio::time::Instant::now()
-                        + (self.total_deadline - tokio::time::Instant::now()) / 6;
+                    let rewriting = self.fork();
                     match rewriting.model("rewrite", &input).await {
                         Ok(output) => {
                             let (accepted, entries) = crate::rewrite::accepted(
@@ -283,9 +281,7 @@ impl Run<'_> {
             json!({"candidate_id":format!("c{}",i+1),"url":hit.url,"title":hit.title,"snippet_preview":hit.snippet,"hits":matches,"relevant":null,"score":null,"score_batch_id":null,"score_call_id":null,"selected":false,"selection_reason":null,"source_id":null,"material":null,"reader_call_ids":[]})
         }).collect::<Vec<_>>();
         self.evidence("candidates", json!(candidates));
-        let mut scoring = self.fork();
-        scoring.deadline =
-            tokio::time::Instant::now() + (self.total_deadline - tokio::time::Instant::now()) / 3;
+        let scoring = self.fork();
         loss |= scoring.score(question, &mut candidates).await?;
         let mut selected = (0..candidates.len())
             .filter(|i| candidates[*i]["relevant"] == true)
@@ -332,11 +328,6 @@ impl Run<'_> {
             )
             .await;
         }
-        let remaining = self
-            .total_deadline
-            .saturating_duration_since(tokio::time::Instant::now());
-        let reserve = Duration::from_millis(self.model_endpoint()?.timeout_ms).min(remaining / 3);
-        self.deadline = self.total_deadline - reserve;
         let jobs = selected
             .into_iter()
             .enumerate()
@@ -455,13 +446,8 @@ impl Run<'_> {
                     json!(synthesis).to_string(),
                 )
                 .await?;
-            let remaining = self
-                .total_deadline
-                .saturating_duration_since(tokio::time::Instant::now());
-            let compression_deadline =
-                self.total_deadline - Duration::from_millis(model.timeout_ms).min(remaining / 2);
             synthesis = self
-                .compress(&synthesis, question, compression_deadline, round)
+                .compress(&synthesis, question, self.total_deadline, round)
                 .await?;
             if self
                 .token_count(

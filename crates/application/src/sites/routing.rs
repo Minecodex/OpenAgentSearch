@@ -206,11 +206,7 @@ impl Run<'_> {
         }
         journal.evidence["sites"].as_array_mut().unwrap().push(note);
     }
-    pub(crate) async fn site_search(
-        &mut self,
-        command: &Command,
-        op: &str,
-    ) -> Result<Option<SiteResults>> {
+    pub(crate) async fn site_search(&mut self, command: &Command) -> Result<Option<SiteResults>> {
         if self.engine.background {
             return Ok(None);
         }
@@ -243,12 +239,7 @@ impl Run<'_> {
             .site_io("geo", &json!({"address":command.region}))
             .await?;
         self.site_note(json!({"caller_location":address}));
-        let mut understanding = self.fork();
-        understanding.deadline = tokio::time::Instant::now()
-            + self
-                .total_deadline
-                .saturating_duration_since(tokio::time::Instant::now())
-                / 3;
+        let understanding = self.fork();
         let understood = understanding
             .site_json(
                 "site_understand",
@@ -395,10 +386,7 @@ impl Run<'_> {
             dedup.insert(key.to_string())
         });
         let total = tasks.len();
-        let remaining = self
-            .total_deadline
-            .saturating_duration_since(tokio::time::Instant::now());
-        let material_deadline = material_deadline(self.total_deadline, remaining, op);
+        let material_deadline = self.total_deadline;
         let jobs=tasks.into_iter().enumerate().map(|(order,(page,parameters,constraints,query))|{
             let mut child=self.fork();child.deadline=material_deadline;child.workflow_question=Some(question.to_owned());
             async move {
@@ -599,20 +587,6 @@ impl Run<'_> {
         }
     }
 }
-fn material_deadline(
-    total: tokio::time::Instant,
-    remaining: Duration,
-    op: &str,
-) -> tokio::time::Instant {
-    if op == "summary" {
-        total - remaining / 3
-    } else {
-        // Delivery rechecks grants after all material futures complete. Leave
-        // time for those database round trips even when a sibling consumes its
-        // material budget; its failure must not discard verified fast sources.
-        total - Duration::from_secs(1).min(remaining / 4)
-    }
-}
 fn verified_text(result: &Value) -> String {
     let body = result["body"].as_str().unwrap_or("");
     let mut seen = HashSet::new();
@@ -652,22 +626,6 @@ mod tests {
         );
         result["facts"][0]["year_from_submission"] = json!(false);
         assert!(!verified_text(&result).contains("2026-12-01"));
-    }
-    #[test]
-    fn list_material_reserves_authorization_time_without_extending_delivery() {
-        let now = tokio::time::Instant::now();
-        let total = now + Duration::from_secs(15);
-        let cutoff = material_deadline(total, Duration::from_secs(15), "list");
-        assert!(now + Duration::from_millis(13500) < cutoff);
-        assert_eq!(total - cutoff, Duration::from_secs(1));
-        assert_eq!(
-            total - material_deadline(total, Duration::from_millis(200), "list"),
-            Duration::from_millis(50)
-        );
-        assert_eq!(
-            total - material_deadline(total, Duration::from_secs(15), "summary"),
-            Duration::from_secs(5)
-        );
     }
     #[test]
     fn verified_material_keeps_location_and_answers_together_without_duplicate_headers() {

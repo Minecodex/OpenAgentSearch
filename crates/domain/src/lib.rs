@@ -181,6 +181,12 @@ pub struct Project {
     pub body_limit: usize,
     #[serde(default = "summary_limit")]
     pub summary_limit: usize,
+    #[serde(default = "request_timeouts::short")]
+    pub list_timeout_ms: u64,
+    #[serde(default = "request_timeouts::summary")]
+    pub summary_timeout_ms: u64,
+    #[serde(default = "request_timeouts::short")]
+    pub content_timeout_ms: u64,
     #[serde(default = "one")]
     pub rewrite_count: usize,
     #[serde(default = "enabled")]
@@ -200,6 +206,7 @@ pub struct Project {
     #[serde(default)]
     pub version: i64,
 }
+pub mod request_timeouts;
 fn ten() -> usize {
     10
 }

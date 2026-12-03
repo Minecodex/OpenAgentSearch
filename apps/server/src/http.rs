@@ -436,12 +436,6 @@ pub async fn execute(
             scheduler: app.scheduler.clone(),
             request: run_id.clone(),
         };
-        let deadline = arrival.monotonic
-            + std::time::Duration::from_secs(match operation.as_str() {
-                "list" => 15,
-                "content" => 15,
-                _ => 45,
-            });
         let draft = RequestStart {
             id: run_id.clone(),
             project: if project.is_empty() {
@@ -458,10 +452,10 @@ pub async fn execute(
             retention_version: 1,
             snapshot: serde_json::Value::Null,
         };
-        let prepared = tokio::time::timeout_at(deadline, app.repo.prepare(draft, key.as_deref()))
-            .await
-            .map_err(|_| Error::timeout())?;
-        let (mut snapshot, start) = prepared?;
+        let (mut snapshot, start, deadline) = app
+            .repo
+            .prepare_request(draft, key.as_deref(), arrival.monotonic)
+            .await?;
         let nodes = app.scheduler.workers();
         for endpoint in &mut snapshot.endpoints {
             if endpoint.browser() {

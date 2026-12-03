@@ -132,6 +132,15 @@ pub fn validate_project(p: &Project) -> Result<()> {
     if p.name.trim().is_empty() {
         return Err(Error::invalid("name"));
     }
+    for (field, value) in [
+        ("list_timeout_ms", p.list_timeout_ms),
+        ("summary_timeout_ms", p.summary_timeout_ms),
+        ("content_timeout_ms", p.content_timeout_ms),
+    ] {
+        if !(100..=crate::request_timeouts::MAX_MS).contains(&value) {
+            return Err(Error::invalid(field));
+        }
+    }
     if p.search_limit == 0
         || p.search_limit > 10
         || p.source_limit == 0

@@ -2,6 +2,7 @@ import type { webhooks } from "./management-webhooks";
 import type { components } from "./management-components";
 import type { $defs } from "./management-$defs";
 import type { operations } from "./management-operations";
+import type { WithRequired } from "./management-WithRequired";
 export interface paths {
     "/admin/v1/projects/{project}/site-tasks/{task}/assist": {
         parameters: {

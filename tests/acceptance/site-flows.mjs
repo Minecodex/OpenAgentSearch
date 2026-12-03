@@ -225,7 +225,7 @@ test('business question understanding can rewrite a learned question without inv
 test('a timed-out dispatched browser schedules repair after the request deadline without holding the caller open',async()=>{
  const page=await webpage('Timeout weather','timeout');const learned=await trial(page);siteFlowModes.set('timeout','slow');
  const reply=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},504);
- assert.equal(reply.error.code,'STAGE_BUDGET_EXCEEDED','the only source timed out; repair must not turn this response into a false success');
+ assert.equal(reply.error.code,'DEADLINE_EXCEEDED','the request exhausted its shared total deadline');
  const history=await trace(reply.request_id);assert.equal(history.calls.filter(c=>c.stage==='site_step').length,0);
  let source;for(let n=0;n<150;n++){source=await admin(path('pages/'+page.id));if(source.flow.task_id&&source.flow.task_id!==learned.id)break;await sleep(100);}
  assert.notEqual(source.flow.task_id,learned.id,'timeout registration outlives the original stage budget');

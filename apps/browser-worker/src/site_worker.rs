@@ -255,13 +255,17 @@ async fn handle(
             request.input["job_ttl_ms"]
                 .as_u64()
                 .unwrap_or(request.deadline_ms)
-                .clamp(1, sites::TASK_JOB_TTL_MS)
+                .clamp(
+                    1,
+                    oas_domain::request_timeouts::MAX_MS
+                        + oas_domain::request_timeouts::JOB_GRACE_MS,
+                )
         };
         app.registry
             .site_deadline(&request.job_id, &request.owner, Duration::from_millis(ttl))
             .await;
     }
-    let deadline = Duration::from_millis(request.deadline_ms.clamp(1, 45000));
+    let deadline = Duration::from_millis(request.deadline_ms.max(1));
     let result = if action == "close" {
         perform(&app, &request).await
     } else {
@@ -345,7 +349,7 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
             .call(
                 "site_open",
                 json!({"url":url,"auth":manual,"isolated":public,"archive":!manual && request.input["archive"] == true}),
-                Duration::from_millis(request.deadline_ms.min(30000)),
+                Duration::from_millis(request.deadline_ms),
             )
             .await?;
         let job = Job {
@@ -389,7 +393,7 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
     if job.owner != request.owner {
         bail!("SITE_OWNER_CHANGED");
     }
-    let timeout = Duration::from_millis(request.deadline_ms.min(45000));
+    let timeout = Duration::from_millis(request.deadline_ms);
     if request.action == "pointer_release" {
         if !job.manual {
             bail!("SITE_ACTION_FORBIDDEN");
@@ -446,11 +450,7 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
             None
         };
         let clean = if job.public {
-            match job
-                .browser
-                .call("site_reset", json!({}), Duration::from_secs(2))
-                .await
-            {
+            match job.browser.call("site_reset", json!({}), timeout).await {
                 Ok(_) => true,
                 Err(error) => {
                     tracing::warn!(%error,"anonymous browser cleanup failed");

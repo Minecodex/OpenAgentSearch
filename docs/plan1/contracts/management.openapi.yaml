@@ -1748,7 +1748,7 @@ components:
           anyOf:
           - {type: string, format: uri}
           - {type: 'null'}
-        timeout_ms: {type: integer, minimum: 1}
+        timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
         max_concurrency: {type: integer, minimum: 1}
         rpm: {type: integer, minimum: 1}
         options: {type: object, additionalProperties: true}
@@ -1778,7 +1778,7 @@ components:
           anyOf:
           - {type: string, format: uri}
           - {type: 'null'}
-        timeout_ms: {type: integer, minimum: 1}
+        timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
         max_concurrency: {type: integer, minimum: 1}
         rpm: {type: integer, minimum: 1}
         options: {type: object, additionalProperties: true}
@@ -1818,7 +1818,7 @@ components:
           anyOf:
           - {type: string, format: uri}
           - {type: 'null'}
-        timeout_ms: {type: integer, minimum: 1}
+        timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
         max_concurrency: {type: integer, minimum: 1}
         rpm: {type: integer, minimum: 1}
         options: {type: object, additionalProperties: true}
@@ -1885,6 +1885,27 @@ components:
         source_limit: {type: integer, minimum: 1, maximum: 10}
         body_limit: {type: integer, minimum: 1}
         summary_limit: {type: integer, minimum: 1}
+        list_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: List request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        summary_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 45000
+          description: 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Summary request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        content_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Content request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
         rewrite_count: {type: integer, minimum: 0, maximum: 3}
         search_original_query:
           type: boolean
@@ -1935,6 +1956,24 @@ components:
         source_limit: {type: integer, minimum: 1, maximum: 10}
         body_limit: {type: integer, minimum: 1}
         summary_limit: {type: integer, minimum: 1}
+        list_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          description: 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。
+          x-description-en: List request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field preserves the current value.
+        summary_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          description: 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。
+          x-description-en: Summary request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field preserves the current value.
+        content_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          description: 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。
+          x-description-en: Content request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field preserves the current value.
         rewrite_count: {type: integer, minimum: 0, maximum: 3}
         search_original_query:
           type: boolean
@@ -1987,6 +2026,27 @@ components:
         source_limit: {type: integer, minimum: 1, maximum: 10}
         body_limit: {type: integer, minimum: 1}
         summary_limit: {type: integer, minimum: 1}
+        list_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: List request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        summary_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 45000
+          description: 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Summary request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        content_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Content request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
         rewrite_count: {type: integer, minimum: 0, maximum: 3}
         search_original_query:
           type: boolean
@@ -2009,6 +2069,7 @@ components:
         search_limit, source_limit, body_limit, summary_limit, rewrite_count, allow_snippets, id, version]
     ProjectView:
       allOf: [{$ref: '#/components/schemas/ProjectFields'}]
+      required: [list_timeout_ms, summary_timeout_ms, content_timeout_ms]
       unevaluatedProperties: false
     RecordedProject:
       description: 执行时保存的项目，历史快照可以包含当时的语言设置。
@@ -2204,7 +2265,7 @@ components:
               kind: {enum: [search, reader, model]}
               adapter: {type: string}
               provider: {anyOf: [{$ref: '#/components/schemas/EndpointProvider'}, {type: 'null'}]}
-              timeout_ms: {type: integer, minimum: 1}
+              timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
               max_concurrency: {type: integer, minimum: 1}
               rpm: {type: integer, minimum: 1}
             additionalProperties: false

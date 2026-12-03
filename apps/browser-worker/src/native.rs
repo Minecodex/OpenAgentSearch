@@ -268,7 +268,7 @@ impl Browser {
                 std::process::Stdio::null()
             });
         let process = BrowserProcess::spawn(&mut command)?;
-        let connection = tokio::time::timeout(Duration::from_secs(12), async {
+        let connection = async {
             loop {
                 let (mut connection, _) = listener.accept().await?;
                 let hello =
@@ -278,9 +278,8 @@ impl Browser {
                     return Ok::<_, anyhow::Error>(connection);
                 }
             }
-        })
-        .await
-        .context("native host connection timed out")??;
+        }
+        .await?;
         let (mut read, mut write) = connection.into_split();
         let (tx, mut rx) = mpsc::channel::<Value>(16);
         let replies: Replies = Arc::new(Mutex::new(HashMap::new()));
@@ -372,7 +371,10 @@ impl Browser {
             id,
             replies: self.replies.clone(),
         };
-        self.tx.send(json!({"id":id,"op":op,"args":args,"timeout_ms":timeout.as_millis().min(45000) as u64})).await.context("native host disconnected")?;
+        self.tx
+            .send(json!({"id":id,"op":op,"args":args,"timeout_ms":timeout.as_millis() as u64}))
+            .await
+            .context("native host disconnected")?;
         let value = tokio::time::timeout(timeout, rx)
             .await
             .map_err(|_| anyhow::anyhow!("UPSTREAM_TIMEOUT"))?

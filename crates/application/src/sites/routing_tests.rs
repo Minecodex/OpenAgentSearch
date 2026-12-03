@@ -370,7 +370,7 @@ async fn route_categories(
     };
     let mut run = Run::new(&engine, &snap, &context);
     let command: Command = serde_json::from_value(json!({"query":"Forecast","count":1})).unwrap();
-    let outcome = run.site_search(&command, "list").await.map(|r| r.is_some());
+    let outcome = run.site_search(&command).await.map(|r| r.is_some());
     (outcome, transport)
 }
 #[tokio::test]
@@ -625,7 +625,7 @@ async fn worker_deadlines_keep_local_scope_and_caller_cancellation_remains_termi
 }
 
 #[tokio::test]
-async fn a_slow_source_leaves_time_to_authorize_and_deliver_the_verified_sibling() {
+async fn an_unfinished_source_obeys_the_total_deadline_and_keeps_verified_sibling_evidence() {
     let transport = Arc::new(DocumentSource {
         twin: true,
         delayed_delivery: true,
@@ -657,16 +657,16 @@ async fn a_slow_source_leaves_time_to_authorize_and_deliver_the_verified_sibling
             .load(std::sync::atomic::Ordering::SeqCst)
     );
     assert_eq!(
-        execution.response["status"], "partial",
+        execution.response["error"]["code"], "DEADLINE_EXCEEDED",
         "{}",
         execution.response
     );
-    let items = execution.response["data"]["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
+    assert!(execution.response["data"].is_null());
     assert!(
-        items[0]["snippet"]
-            .as_str()
+        execution.evidence["sites"]
+            .as_array()
             .unwrap()
-            .contains("public-page")
+            .iter()
+            .any(|note| note["status"] == "complete" && note["result"]["verified"] == true)
     );
 }
