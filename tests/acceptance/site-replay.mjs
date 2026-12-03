@@ -25,8 +25,8 @@ async function task(id,state='complete'){
  await failureEvidence(id);
  assert.fail(JSON.stringify({id,expected:state,state:last?.state,reason:'Task did not finish within its five-minute budget and cleanup grace'}));
 }
-async function trial(page,query='Beijing weather'){
- const started=await admin(path('trials'),{page_id:page.id,query,current_time:'2026-11-29T10:00:00+08:00'},'POST',202);
+async function trial(page,query='Beijing weather',extra={}){
+ const started=await admin(path('trials'),{page_id:page.id,query,current_time:'2026-11-29T10:00:00+08:00',...extra},'POST',202);
  return task(started.id);
 }
 async function replay(id){
@@ -76,7 +76,8 @@ test('schema-invalid tool plans preserve valid query groups across one correctio
 
 test('verified trial archives same-submission HTML and MD with passive resources once per parameter group',async()=>{
  siteReplayAssetRequests.length=0;
- const result=await trial(page,'Beijing weather two dates');assert.equal(result.result.queries.length,2);
+ const result=await trial(page,'Beijing weather two dates',{relearn:true});assert.equal(result.result.queries.length,2);
+ assert.ok(result.result.queries.every(q=>q.flow.cache_hit===false&&q.flow.replay_verified));
  const {entries}=await replay(result.id);assert.equal(entries.length,2);
  const calls=new Set(),dates=new Set();
  for(const {payload,material} of entries){
@@ -92,6 +93,12 @@ test('verified trial archives same-submission HTML and MD with passive resources
  assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='style'&&r.case==='trial').length,4,'two groups each navigate once for learning and once for independent replay; archiving never refetches');
  assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='image'&&r.case==='trial').length,4);
  const wire=JSON.stringify(result.result);assert.ok(!wire.includes('srcdoc')&&!wire.includes('archive_body')&&!wire.includes('<!DOCTYPE'),'private archival transport is not returned in the task result');
+ siteReplayAssetRequests.length=0;
+ const warm=await trial(page,'Show me the Beijing weather for two dates');
+ assert.equal(warm.result.queries.length,2);assert.ok(warm.result.queries.every(q=>q.flow.cache_hit===true&&q.verified));
+ const repeated=await replay(warm.id);assert.equal(repeated.entries.length,2);
+ assert.ok(!repeated.value.calls.some(call=>call.stage==='site_step'));
+ for(const kind of ['style','image'])assert.equal(siteReplayAssetRequests.filter(r=>r.kind===kind&&r.case==='trial').length,2);
 });
 
 test('classified business results reuse the same site material without duplicate source replay',async()=>{
