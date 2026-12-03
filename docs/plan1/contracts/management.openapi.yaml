@@ -992,6 +992,35 @@ paths:
         '404': {$ref: '#/components/responses/Failure', description: 请求或材料不可见，或该材料没有可读布局。}
         '410': {$ref: '#/components/responses/Failure', description: 已核验归属并确认请求及布局均已达到创建时固定的到期时刻。}
         default: {$ref: '#/components/responses/Failure'}
+  /admin/v1/requests/{id}/replay/{material_id}/document:
+    get:
+      operationId: getReplayDocument
+      summary: 将当次已归档的 HTML 转为网页 Markdown 和纯文本
+      description: 按请求、材料、保留期及当前站点授权读取。只转换已保存的 HTML，不重新访问网站。结果描述页面正文，独立于核验摘录和来源分段的字符坐标。
+      security:
+      - AdminSession: []
+      parameters:
+      - {$ref: '#/components/parameters/RecordId'}
+      - {in: path, name: material_id, required: true, schema: {type: string, minLength: 1}}
+      responses:
+        '200':
+          description: 从保存的 HTML 派生的页面正文。
+          content:
+            application/json:
+              schema:
+                allOf:
+                - {$ref: '#/components/schemas/AdminEnvelope'}
+                - properties:
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required: [markdown, text]
+                      properties:
+                        markdown: {type: string}
+                        text: {type: string}
+        '403': {$ref: '#/components/responses/Failure', description: 站点材料访问权限已撤销。}
+        '404': {$ref: '#/components/responses/Failure', description: 请求、HTML 材料不可见或已过期。}
+        default: {$ref: '#/components/responses/Failure'}
   /admin/v1/requests/{id}/export:
     get:
       operationId: getExport

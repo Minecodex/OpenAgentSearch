@@ -27,6 +27,8 @@ export type MaterialPage = {
     callIds: ReadonlySet<string>;
     parameters?: Entity;
     constraints?: Entity;
+    verified?: boolean;
+    submissionFields?: Entity[];
     reason?: string;
     replay: Entity[];
     historical?: HistoricalSiteMaterial;
@@ -201,6 +203,9 @@ function siteMaterialPages(spans: Entity[], calls: Entity[], details: Entity[], 
         callIds,
         parameters: input.parameters || saved?.parameters,
         constraints: input.constraints || saved?.constraints,
+        verified: typeof detail?.output?.verified === "boolean" ? detail.output.verified :
+          result ? true : saved?.verified === false ? false : undefined,
+        submissionFields: rows(result?.submission?.submitted_fields),
         reason: [detail?.output?.error, saved?.error?.message, saved?.error, related[0]?.error_code].find(nonblank),
         replay, historical,
       },

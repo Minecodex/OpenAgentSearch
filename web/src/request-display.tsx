@@ -62,6 +62,8 @@ export function testOutcome(value: string | null | undefined, t: Translate) {
     SEARCH_RESULTS_UNAVAILABLE: t("无法读取搜索结果页", "Search results could not be read"),
     STAGE_BUDGET_EXCEEDED: t("阶段处理时限已用尽", "Stage time budget exhausted"),
     DEADLINE_EXCEEDED: t("请求总时限已用尽", "Request deadline exceeded"),
+    MODEL_FORMAT_INVALID: t("模型返回的工具调用格式有误", "Invalid model tool call format"),
+    SITE_MODEL_INVALID: t("模型输出未通过网页查询校验", "The model output failed site query validation"),
     ACCESS_DENIED: t("目标网页拒绝访问", "The page denied access"),
     site_archive_budget: t("网页快照超出归档限额，已保留核验正文", "The page snapshot exceeded the archive limit. Verified text was saved."),
     site_archive_byte_limit: t("网页快照超出大小限额，已保留核验正文", "The page snapshot exceeded the size limit. Verified text was saved."),
@@ -72,7 +74,6 @@ export function testOutcome(value: string | null | undefined, t: Translate) {
     MODEL_FAILED: t("模型未完成处理", "Model processing failed"),
     QUERY_REWRITE_FAILED: t("未生成可用的改写查询", "No usable rewritten query"),
     MODEL_CONTEXT_EXCEEDED: t("材料超出模型上下文上限", "Materials exceed model context"),
-    MODEL_FORMAT_INVALID: t("模型返回格式不符合要求", "Invalid model response format"),
     PROXY_UNAVAILABLE: t("暂无可用代理出口", "No proxy egress available"),
     PROXY_CONNECTION_FAILED: t("代理连接失败", "Proxy connection failed"),
     SEARCH_FAILED: t("未能取得搜索结果", "Search failed"),
@@ -80,7 +81,7 @@ export function testOutcome(value: string | null | undefined, t: Translate) {
     SERVICE_UNAVAILABLE: t("暂无可用接入点", "No available endpoint"),
     RISK_CONTROL: t("上游触发风控", "Upstream risk control"),
   };
-  return value ? outcomes[value] || value : t("未记录", "Not recorded");
+  return value ? (Object.hasOwn(outcomes, value) ? outcomes[value] : value) : t("未记录", "Not recorded");
 }
 export function resultPreview(record: Entity, t: Translate, response?: Entity) {
   return record.origin?.endsWith("_test")

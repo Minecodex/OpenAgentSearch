@@ -1237,6 +1237,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/requests/{id}/replay/{material_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 将当次已归档的 HTML 转为网页 Markdown 和纯文本
+         * @description 按请求、材料、保留期及当前站点授权读取。只转换已保存的 HTML，不重新访问网站。结果描述页面正文，独立于核验摘录和来源分段的字符坐标。
+         */
+        get: operations["getReplayDocument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/requests/{id}/export": {
         parameters: {
             query?: never;

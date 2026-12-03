@@ -519,6 +519,39 @@ export interface Part1 {
             default: components["responses"]["Failure"];
         };
     };
+    getReplayDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["RecordId"];
+                material_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 从保存的 HTML 派生的页面正文。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: {
+                            markdown: string;
+                            text: string;
+                        };
+                    };
+                };
+            };
+            /** @description 站点材料访问权限已撤销。 */
+            403: components["responses"]["Failure"];
+            /** @description 请求、HTML 材料不可见或已过期。 */
+            404: components["responses"]["Failure"];
+            default: components["responses"]["Failure"];
+        };
+    };
     getExport: {
         parameters: {
             query?: never;

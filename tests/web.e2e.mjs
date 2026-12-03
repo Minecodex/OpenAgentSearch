@@ -37,10 +37,15 @@ test('Atlas signs in, executes real synthesis, drills into persisted evidence an
   const downloaded=p.waitForEvent('download');await p.getByRole('button',{name:'导出 Markdown',exact:true}).click();const report=await downloaded;const markdown=readFileSync(await report.path(),'utf8');assert.ok(markdown.includes('## 请求参数'));assert.ok(markdown.includes('## 配置快照'));assert.ok(markdown.includes('候选证据'));
   await p.locator('.water-row[data-stage=score]').first().click();const stage=p.locator('.stage-inspect');
   await stage.getByRole('tab',{name:'模型输入',exact:true}).waitFor();
-  assert.ok((await stage.locator('.model-replay').innerText()).includes('messages'));
+  const replay=stage.getByRole('region',{name:'历史回放'});
+  assert.equal(await replay.locator('pre').count(),0);
+  await replay.getByText('原始模型请求',{exact:true}).click();
+  assert.ok((await replay.locator('pre').innerText()).includes('messages'));
   assert.equal(await p.getByRole('dialog').count(),0);
   await stage.getByRole('tab',{name:'模型输出',exact:true}).click();
-  assert.ok((await stage.locator('.model-replay').innerText()).includes('choices'));
+  assert.equal(await replay.locator('pre').count(),0);
+  await replay.getByText('原始模型响应',{exact:true}).click();
+  assert.ok((await replay.locator('pre').innerText()).includes('choices'));
 
   assert.equal(await p.getByRole('dialog').count(),0);
   await p.getByRole('button',{name:'返回',exact:true}).click();await p.locator('.summary-result').waitFor();

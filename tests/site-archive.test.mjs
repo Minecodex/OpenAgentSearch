@@ -33,6 +33,16 @@ async function fixture(t) {
   return {page, requests};
 }
 
+test('ordinary reader captures sibling panels, public links and labels while excluding hidden/form data', async t => {
+  const {page}=await fixture(t);
+  const result=await page.evaluate(async()=>{
+    document.body.insertAdjacentHTML('beforeend','<article>Second report</article><section><span>Humidity</span><em>52%</em><div style="display:none">Hidden reader canary</div></section>');
+    return (await window.receive({op:'article'})).body;
+  });
+  for(const value of ["Today's verified result","Second report","Humidity","52%"])assert.ok(result.includes(value),value);
+  assert.doesNotMatch(result,/private-(field|note|edit|metadata|hidden|script)|Hidden reader canary/);
+});
+
 function capture(page, mode) {
   return page.evaluate(async mode => {
     const report = document.querySelector('#report');

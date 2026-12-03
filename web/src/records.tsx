@@ -62,6 +62,8 @@ import {
 import { MarkdownView, Result } from "./search";
 import { requestReport } from "./report";
 import { StageData, useStageLabel, StagePresentation } from "./stages";
+import { TraceDisclosure } from "./trace-values";
+import { isSiteStage } from "./trace-site-stage";
 import { ExecutionOverview, CandidateSheet } from "./trace-details";
 export function Records() {
   const { t, projects, pageHistory, language } = useApp();
@@ -878,10 +880,14 @@ export function Trace() {
                         evidenceLoading={evidence.isLoading}
                         openCandidate={(candidate) => update({ candidate })}
                       />
-                      <ArchivedMaterials requestId={id} materials={(span.data.replay || []).map((m:Entity)=>({
+                      {isSiteStage(active.stage) && span.data.replay?.length && span.data.replay.every((m:Entity) => m.kind === "model") ?
+                        <TraceDisclosure key={active.span_id} title={t("模型调用详情", "Model call details")}>
+                          <ArchivedMaterials requestId={id} materials={span.data.replay}/>
+                        </TraceDisclosure> :
+                        <ArchivedMaterials requestId={id} materials={(span.data.replay || []).map((m:Entity)=>({
                         ...m,title:(evidence.data?.candidates||[]).find((c:Entity)=>
                           c.url===m.url || (m.source_id && c.source_id===m.source_id))?.title || m.title,
-                      }))}/>
+                      }))}/>}
 
                     </>
                   )}

@@ -26,6 +26,17 @@ use oas_domain::{Endpoint, Result, Snapshot, WorkerNode};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+/// Convert a saved HTML snapshot only when its page document is requested.
+/// This uses the same bounded parser as business content, outside the query
+/// deadline and without changing the evidence used for scoring or citations.
+pub async fn archived_document(html: String, url: Option<String>) -> Result<Value> {
+    cpu::run(&CancellationToken::new(), move || {
+        let article = oas_domain::article::Article::html_at(&html, url.as_deref())?;
+        Ok(serde_json::json!({"markdown":article.markdown_text(),"text":article.text()}))
+    })
+    .await
+}
+
 pub struct PreparedInvocation {
     pub input: Value,
     pub model_request: Option<Value>,

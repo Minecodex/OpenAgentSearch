@@ -29,6 +29,10 @@ pub fn router() -> Router<App> {
         .route("/requests/{id}/spans/{span}", get(span))
         .route("/requests/{id}/export", get(export))
         .route("/requests/{id}/replay/{material}/layout", get(layout))
+        .route(
+            "/requests/{id}/replay/{material}/document",
+            get(page_document),
+        )
         .route("/requests/{id}", get(detail))
         .route("/requests", get(requests))
         .route("/endpoint-calls", get(calls))
@@ -364,6 +368,13 @@ async fn layout(
     h: HeaderMap,
 ) -> axum::response::Response {
     response(app.repo.layout(&rid, &material).await, &h, 200)
+}
+async fn page_document(
+    State(app): State<App>,
+    Path((request, material)): Path<(String, String)>,
+    h: HeaderMap,
+) -> axum::response::Response {
+    response(app.repo.page_document(&request, &material).await, &h, 200)
 }
 async fn export(
     State(app): State<App>,

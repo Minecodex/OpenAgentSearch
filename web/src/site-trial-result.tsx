@@ -3,6 +3,8 @@ import { useApp } from "./state";
 import { MarkdownView } from "./search";
 import { Empty, Facts, Notice, Status } from "./ui";
 import type { SitePage } from "./site-types";
+import { RawPayload, TraceFieldValues } from "./trace-values";
+import { ActionList } from "./trace-browser-action";
 
 function display(value: unknown): string {
   if (value == null || value === "") return "—";
@@ -43,12 +45,11 @@ export function SiteTrialResult({ value, page, id, submittedQuery }: { value: an
           <Facts items={[
             [t("提交方式", "Submission method"), run.result?.submission?.kind === "navigation" ? t("访问结果链接", "Open result link") : run.result?.submission ? t("提交查询", "Submit query") : "—"],
             [t("实际表单值", "Actual form values"), (run.result?.submission?.submitted_fields || []).filter((field: any) => field.name).map((field: any) => `${field.label || field.name}: ${display(field.display_value ?? field.value)}`).join(" · ") || "—"],
-            [t("结果约束", "Result constraints"), display(run.constraints)],
           ]} />
-          {!!run.actions?.length && <ol className="site-action-list">{run.actions.map((action: any, actionIndex: number) => <li key={actionIndex}>
-            <b>{action.label || action.purpose || action.action}</b>{action.value !== undefined && <span> · {display(action.value)}</span>}
-          </li>)}</ol>}
-          <pre className="json">{JSON.stringify(run, null, 2)}</pre>
+          {!!Object.keys(run.constraints || {}).length && <section><h4>{t("结果约束", "Result constraints")}</h4>
+            <TraceFieldValues value={run.constraints} fields={page.fields}/></section>}
+          {!!run.actions?.length && <ActionList value={run.actions}/>}
+          <RawPayload title={t("原始核验记录", "Raw verification record")} value={run}/>
         </div>
       </details>
     </article>)}
