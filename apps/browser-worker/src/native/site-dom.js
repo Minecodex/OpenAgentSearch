@@ -817,14 +817,14 @@ function oasSiteEvidenceRows(args) {
       seenLinks.add(url.href);links.push(value);linkChars+=value.length;
     }
   }
-  const records=content.map((node,index)=>{
+  const recordTexts=content.map((node,index)=>{
     const text=oasSiteText(node).trim(),context=contexts[index];
     if(!context)return text;
     // Only expand the day label on this record using its own validated date.
     return text.replace(/^(\d{1,2})日(?=白天|夜间|夜晚)/, (label,day)=>
       Number(day)===Number(context.date.slice(8))?Number(context.date.slice(5,7))+'月'+Number(day)+'日':label);
   });
-  const body=[...dates,...records,...links].join('\n\n');
+  const body=[...dates,...recordTexts,...links].join('\n\n');
   return {document_id:oasDocument,revision:oasSiteRevision,url:location.href,title:document.title,
     facts:proved,mismatches,empty:!!args.empty,body:body.slice(0,100000),truncated:body.length>100000,media_type:'text/plain',
     collection_rows:grouped.size,filtered_row_count:filtered.length,rejected_rows:filtered.slice(0,8).map(row=>({ref:oasSiteRef(row.node),fields:row.fields}))};
