@@ -253,7 +253,7 @@ test('historical site trial displays saved verified text without a layout reques
    await pages.first().waitFor();
    assert.equal(await pages.count(),4);
    assert.equal(await pages.first().getAttribute('aria-selected'),'true');
-   assert.match(await pages.first().innerText(),/Guangzhou forecast.*day.*1/s);
+   assert.match(await pages.first().innerText(),/Guangzhou forecast.*Day 1/s);
    const preview=p.getByRole('region',{name:'Historical replay'});
    await preview.getByText('saved radar').waitFor();
    assert.match(await preview.innerText(),/no historical layout was captured/i);
@@ -467,7 +467,7 @@ test('a layout 404 supersedes a successful detail response held from before expi
    await refocus(p);
    await oldStarted.promise;
    expired=true;
-   await p.getByRole('tab',{name:/Guangzhou forecast.*day=2/}).click();
+   await p.getByRole('tab',{name:/Guangzhou forecast.*Day 2/}).click();
    await p.getByRole('alert').filter({hasText:'This archived layout is missing'}).waitFor();
 
    const oldSuccess=p.waitForResponse(response=>isDetail(response)&&response.ok());
@@ -542,7 +542,7 @@ for (const variant of ['legacy','modern','segments']) test(`a classified ${varia
    assert.match(await snippet.innerText(),/Final search snippet/);
    assert.equal(await p.locator('.stage-inspect iframe').count(),0);
    assert.doesNotMatch(await p.locator('.stage-inspect').innerText(),/Complete archived forecast|Unretained candidate preview|Tail beyond saved body limit/);
-   await p.getByRole('tab',{name:/Guangzhou forecast.*day=2/}).click();
+   await p.getByRole('tab',{name:/Guangzhou forecast.*Day 2/}).click();
    const full=p.getByRole('region',{name:'Historical replay'});
    await full.getByText(variant==='legacy'?'Old tomorrow text':'Complete archived forecast').waitFor();
    assert.doesNotMatch(await full.innerText(),/Retained title|Body limit/);
@@ -572,9 +572,91 @@ test('synthesis strategy and passage labels are localized while raw model exchan
    assert.ok(text.includes('总结方式')&&text.includes('原文一次性总结')&&text.includes('段落分析结果'));
    assert.ok(!text.includes('whole_sources'));
    await p.getByRole('tab',{name:'模型输入',exact:true}).waitFor();
-   assert.ok((await p.locator('.model-replay').innerText()).includes('messages'));
+   const replay=p.getByRole('region',{name:'历史回放'});
+   assert.equal(await replay.locator('pre').count(),0);
+   await replay.getByText('rainfall',{exact:true}).waitFor();
+   await replay.getByText('原始模型请求',{exact:true}).click();
+   assert.match(await replay.locator('pre').innerText(),/messages/);
    await p.getByRole('tab',{name:'模型输出',exact:true}).click();
-   assert.ok((await p.locator('.model-replay').innerText()).includes('choices'));
+   assert.equal(await replay.locator('pre').count(),0);
+   await replay.getByText('记录降水。',{exact:true}).waitFor();
+   await replay.getByText('原始模型响应',{exact:true}).click();
+   assert.match(await replay.locator('pre').innerText(),/choices/);
+ }finally{await context.close();}
+});
+
+function modelTraceFixture() {
+ const record=structuredClone(fixture.record),payloads={},calls=[];
+ record.spans=[];
+ function add(id,stage,input,output,status='success',wireResult=output){
+   const span={span_id:id,stage,status,start_offset_ms:record.spans.length*10,duration_ms:8,parent_id:null};
+   const name='oas_'+stage;
+   record.spans.push(span);
+   payloads[id]={span,input,output,diagnostics:{call_id:id},replay:[{
+     kind:'model',state:'complete',material_id:'material-'+id,call_id:id,task:stage,
+     model_input:{model:'Model',messages:[{role:'user',content:JSON.stringify(input)}],
+       tools:[{type:'function',function:{name,parameters:{additionalProperties:false}}}]},
+     model_output:{choices:[{finish_reason:status==='error'?'length':'tool_calls',message:{tool_calls:[{
+       type:'function',function:{name,arguments:JSON.stringify({result:wireResult})}}]}}]},
+   }]};
+   calls.push({...fixture.calls[0],span_id:id,call_id:id,stage,status,kind:'model',endpoint_name:'Model'});
+ }
+ const search={id:'forecast',name:'城市预报',url:'https://forecast.example/',fields:[{key:'zip',label:'目的地邮编',required:true,type:'text'}]};
+ const input={query:'查两地的气温',region:'广州',pages:[search,{id:'news',name:'天气新闻',url:'https://news.example/'}]};
+ const group=zip=>({mode:'query',parameters:{zip},constraints:{date:'2026-12-04'},requested_outputs:['最高气温']});
+ const output={pages:[{page_id:'news',applicable:false,reason:'只提供新闻',queries:[]},
+   {page_id:'forecast',applicable:true,reason:'可按邮编查预报',queries:[group('10001'),group('94103')]}]};
+ add('plan','site_plan',input,output);
+ const browser={query:input.query,page_title:search.name,parameters:{zip:'10001'},observation:{
+   controls:[{ref:'doc:4',label:'输入邮编',type:'text'}],results:[{ref:'doc:8',text:'最高气温为 21°C'}]}};
+ add('fill','site_step',browser,{actions:[{action:'fill',ref:'doc:4',value:'10001'}],parameter_refs:{zip:'doc:4'}});
+ add('finish','site_step',browser,{action:{action:'finish'},facts:[{field:'date',value:'2026-12-04',ref:'old:8'}],content_refs:['doc:8','old:8']});
+ add('bad','site_plan',input,{code:'MODEL_FORMAT_INVALID'},'error');
+ return {record,payloads,calls,evidence:{sites:[],candidates:[]}};
+}
+
+test('page planning shows per-site decisions and every parameter group before raw model data',async()=>{
+ const {page:p,context}=await pageFor('zh','light',1440,{...modelTraceFixture(),search:'?stage=plan'});
+ try{
+   const panel=p.getByRole('region',{name:'阶段详情'}), selected=panel.locator('.trace-decision').filter({hasText:'可按邮编查预报'});
+   await selected.getByText('已选用').waitFor();
+   assert.match(await selected.innerText(),/城市预报/);
+   assert.equal(await selected.getByText('目的地邮编',{exact:true}).count(),2);
+   assert.deepEqual(await selected.locator('.trace-query-group').allInnerTexts().then(groups=>groups.map(v=>v.match(/10001|94103/)[0])),['10001','94103']);
+   const excluded=panel.locator('.trace-decision').filter({hasText:'天气新闻'});
+   assert.match(await excluded.innerText(),/不适用[\s\S]*只提供新闻/);
+   assert.doesNotMatch(await panel.innerText(),/additionalProperties|page_id|\[object Object\]/);
+   await panel.getByText('模型调用详情',{exact:true}).click();
+   const replay=panel.getByRole('region',{name:'历史回放'});
+   await replay.getByText('目的地邮编',{exact:true}).waitFor();
+   await replay.getByRole('tab',{name:'模型输出',exact:true}).click();
+   await replay.getByText('判断适用',{exact:true}).waitFor();
+   assert.equal(await replay.locator('pre').count(),0);
+   await replay.getByText('原始模型响应',{exact:true}).click();
+   assert.match(await replay.locator('pre').innerText(),/oas_site_plan/);
+ }finally{await context.close();}
+});
+
+test('browser action references resolve to the chosen control and result only in their own observation',async()=>{
+ const {page:p,context}=await pageFor('en','dark',390,{...modelTraceFixture(),search:'?stage=fill'});
+ try{
+   const panel=p.getByRole('region',{name:'Stage details'});
+   const action=panel.locator('.trace-action-row');
+   await action.getByText('Fill',{exact:true}).waitFor();
+   assert.match(await action.innerText(),/输入邮编[\s\S]*10001/);
+   assert.equal(await panel.locator('pre').count(),0);
+   await panel.getByRole('tablist',{name:'Stage executions'}).getByRole('tab').nth(1).click();
+   await panel.getByText('Extract results',{exact:true}).waitFor();
+   assert.equal(await panel.getByText('最高气温为 21°C',{exact:true}).count(),1);
+   await panel.getByText('No content recorded for this reference').waitFor();
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await stage(p,'site_plan');
+   await panel.getByRole('tablist',{name:'Stage executions'}).getByRole('tab').last().click();
+   await panel.getByText('MODEL_FORMAT_INVALID',{exact:true}).waitFor();
+   assert.equal(await panel.getByText('Selected',{exact:true}).count(),0);
+   await panel.getByText('Model call details',{exact:true}).click();
+   await panel.getByRole('tab',{name:'Model output',exact:true}).click();
+   await panel.getByText('The model output was truncated.').waitFor();
  }finally{await context.close();}
 });
 

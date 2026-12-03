@@ -10,11 +10,14 @@ import { retryRequestRead, useRequestRead } from "./request-access";
 import { testOutcome } from "./request-display";
 import { traceValue } from "./trace-labels";
 import { MarkdownView } from "./search";
+import { traceLabel } from "./trace-labels";
+import { pairs, str } from "./trace-payload";
+import { TraceFacts } from "./trace-values";
+import { QueryConditions } from "./trace-site-plan";
 
-function siteParameters(parameters?: Entity) {
-  return Object.entries(parameters || {}).map(([key, value]) =>
-    `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`
-  ).join(" · ");
+function parameterCaption(parameters: unknown, t: (zh:string, en:string)=>string) {
+  return pairs(parameters).filter(([, v]) => typeof v === "string" || typeof v === "number")
+    .map(([key, value]) => traceLabel(key, t) + " " + value).join(" · ");
 }
 
 export function WebMaterials({requestId, pages, activeSpanId, calls, record, evidence, siteDetail, select, openCandidate, openCall}: {
@@ -80,18 +83,24 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
     </button>)}</div>}
   </>;
   return <ExecutionTabs kind="page" label={t("网页材料", "Webpage materials")} items={pages.map(page => {
-    const parameters = page.site && siteParameters(page.site.parameters);
+    const parameters = page.site && parameterCaption(page.site.parameters, t);
     const title = page.title || t("网页材料", "Webpage material");
     return {id:page.id, title: parameters ? `${title} · ${parameters}` : title, status:page.status, duration:page.duration};
   })} value={page.id} change={id => {const next=pages.find(page => page.id===id);if(next)select(preferredMaterialSpan(next).span_id);}}>
     <div className="web-material-page">
       <h3 className="web-material-title">{page.title || t("网页材料", "Webpage material")}</h3>
       <p className="source-address">{page.url}</p>
-      {page.site ? <Facts items={[
+      {page.site ? <div className="trace-reading"><TraceFacts items={[
         [t("材料结果", "Material result"), <Status value={page.status}/>],
-        ...(siteParameters(page.site.parameters) ? [[t("查询参数", "Query parameters"), siteParameters(page.site.parameters)] as [string, string]] : []),
-        ...(siteParameters(page.site.constraints) ? [[t("结果约束", "Result constraints"), siteParameters(page.site.constraints)] as [string, string]] : []),
-      ]}/> : <Facts items={[
+        [t("核验结果", "Verification result"), page.site.verified === true ? t("已核验", "Verified") :
+          page.site.verified === false ? t("未通过", "Not verified") : null],
+      ]}/>
+        <QueryConditions group={{parameters:page.site.parameters,constraints:page.site.constraints}}/>
+        {!!page.site.submissionFields?.length && <section><h4>{t("实际提交的表单值", "Submitted form values")}</h4>
+          <TraceFacts items={page.site.submissionFields.map(f => [str(f.label) || str(f.name),
+            f.type === "password" ? t("已隐藏", "Hidden") : String(f.display_value ?? f.value ?? "—")])}/>
+        </section>}
+      </div> : <Facts items={[
         [t("材料结果", "Material result"), <Status value={page.status}/>],
         [t("最终采用", "Final material"), kind === "search_snippet" ? t("搜索简介", "Search snippet") :
           kind ? traceValue("material",kind,t) : root ? t("未取得可用材料", "No usable material") : t("正在读取", "Loading")],

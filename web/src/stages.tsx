@@ -1,54 +1,16 @@
 import { CacheLookupStage, CacheReadStage } from "./cache-trace";
 import { recordedSearchHits } from "./cache-trace-model";
-import { traceFields, traceValue } from "./trace-labels";
+import { StageData, RawPayload } from "./trace-values";
+import { SiteStage, isSiteStage } from "./trace-site-stage";
+import { TraceAnswer } from "./trace-answer";
 import { rewriteView } from "./rewrite-view";
 import { testOutcome } from "./request-display";
-import { useDiagnosticLabel } from "./call-details";
 import { CandidateTable } from "./candidate-table";
 import { RequestParameters } from "./request-parameters";
-import { DataTable } from "./ui";
 import type { Entity } from "./api";
 import { useApp } from "./state";
 import { Facts } from "./ui";
 import { MarkdownView, SearchCards, SearchResultRows } from "./search";
-const labels: Record<string, [string, string]> = {
-  ...traceFields,
-  query: ["问题", "Query"],
-  url: ["网页地址", "Page URL"],
-  language: ["业务语言", "Language"],
-  time_range: ["时间范围", "Time range"],
-  count: ["结果上限", "Result limit"],
-  title: ["标题", "Title"],
-  snippet: ["搜索简介", "Snippet"],
-  text: ["正文", "Article"],
-  body: ["原始正文", "Original article"],
-  source_id: ["来源", "Source"],
-  segment_id: ["段落", "Passage"],
-  candidate_id: ["候选", "Candidate"],
-  batch_id: ["评分批次", "Score batch"],
-  relevant: ["相关", "Relevant"],
-  score: ["评分", "Score"],
-  summary: ["总结", "Summary"],
-  project_version: ["项目版本", "Project version"],
-  raw_candidates: ["原始候选数", "Raw candidates"],
-  unique_candidates: ["去重候选数", "Unique candidates"],
-  rewrite_count: ["额外改写数", "Additional queries"],
-  region: ["调用地区", "Caller region"],
-  current_time: ["调用时间", "Caller time"],
-  max_chars: ["字数上限", "Character limit"],
-  queries: ["改写问题", "Query variants"],
-  hits: ["搜索结果", "Search results"],
-  scores: ["候选评分", "Candidate scores"],
-  candidates: ["候选列表", "Candidates"],
-  sources: ["证据来源", "Evidence sources"],
-  segments: ["分段材料", "Passages"],
-  citations: ["引用", "Citations"],
-  code: ["结果原因", "Result reason"],
-  media_type: ["原文格式", "Original format"],
-  final_url: ["最终地址", "Final URL"],
-  archive_body: ["完整网页", "Full webpage"],
-  layout: ["布局归档", "Archived layout"],
-};
 const stages: Record<string, [string, string]> = {
   admit: ["请求准入", "Admission"],
   rewrite: ["问题改写", "Query rewriting"],
@@ -74,90 +36,7 @@ export function useStageLabel() {
   const { t } = useApp();
   return (value: string) => (stages[value] ? t(...stages[value]) : value);
 }
-export function StageData({value, field = ""}: {value: unknown; field?: string}) {
-  const {t}=useApp();
-  const diagnostic=useDiagnosticLabel();
-  const label=(key:string)=>labels[key]?t(...labels[key]):key;
-  const scalar=(value:unknown,key=field)=>{
-    const formatted=traceValue(key,value,t);
-    if(typeof value==="string" && ["code","reason","material_reason"].includes(key)){
-      const friendly=diagnostic(value);
-      return friendly!==value?friendly:testOutcome(formatted,t);
-    }
-    return formatted;
-  };
-  if (value == null) return <p>—</p>;
-  if (typeof value !== "object")
-    return <p className="article">{scalar(value)}</p>;
-  if (Array.isArray(value)) {
-    if (!value.length) return <p>{t("没有条目", "No entries")}</p>;
-    if (value.every((v) => typeof v !== "object" || v == null))
-      return (
-        <ol>
-          {value.map((v, i) => (
-            <li key={i}>{scalar(v)}</li>
-          ))}
-        </ol>
-      );
-    const keys = [...new Set(value.flatMap((v) => Object.keys(v || {})))]
-      .filter(
-        (k) =>
-          !k.startsWith("_") &&
-          value.some((v) => v[k] == null || typeof v[k] !== "object"),
-      )
-      .slice(0, 8);
-    return (
-      <div className="table-scroll">
-        <DataTable>
-          <DataTable.Header>
-            {keys.map((k) => (
-              <DataTable.Column key={k}>{label(k)}</DataTable.Column>
-            ))}
-          </DataTable.Header>
-          <DataTable.Body>
-            {value.map((v, i) => (
-              <DataTable.Row key={i}>
-                {keys.map((k) => (
-                  <DataTable.Cell
-                    key={k}
-                    style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                  >
-                    {scalar(v?.[k],k)}
-                  </DataTable.Cell>
-                ))}
-              </DataTable.Row>
-            ))}
-          </DataTable.Body>
-        </DataTable>
-      </div>
-    );
-  }
-  const fields = Object.entries(value as Entity).filter(
-    ([k]) => !k.startsWith("_"),
-  );
-  return (
-    <>
-      <Facts
-        items={fields
-          .filter(([, v]) => v == null || typeof v !== "object")
-          .map(([k, v]) => [
-            label(k),
-            <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-              {scalar(v,k)}
-            </span>,
-          ])}
-      />
-      {fields
-        .filter(([, v]) => v != null && typeof v === "object")
-        .map(([k, v]) => (
-          <details key={k} className="source-card" open={k==="passages" || k==="citations"}>
-            <summary>{label(k)}</summary>
-            <StageData value={v} field={k} />
-          </details>
-        ))}
-    </>
-  );
-}
+export { StageData } from "./trace-values";
 export function StagePresentation({
   span,
   evidence,
@@ -173,6 +52,13 @@ export function StagePresentation({
 }) {
   const { t } = useApp();
   const stage = span.span?.stage;
+  const rawPayload = <RawPayload title={t("原始执行载荷", "Raw execution payload")}
+    value={{ input: span.input, output: span.output }}/>;
+  if (isSiteStage(stage)) return <>
+    <SiteStage stage={stage} input={span.input} output={span.output} diagnostics={span.diagnostics}
+      failed={span.span?.status === "error"}/>
+    {rawPayload}
+  </>;
   const rewrite = stage === "rewrite" ? rewriteView(span,evidence,record) : null;
   if (stage === "admit" && record.snapshot?.project)
     return (
@@ -259,6 +145,7 @@ export function StagePresentation({
             {span.input?.source_id} · {span.input?.segment_id}
           </h3>
           <MarkdownView text={span.output?.summary || ""} />
+          {Array.isArray(span.output?.passages) && <StageData value={span.output.passages}/>}
         </>
       )}
       {stage === "dedup" && evidence.candidates?.length > 0 && (
@@ -295,16 +182,12 @@ export function StagePresentation({
           <h3>{t("实际输入", "Actual input")}</h3>
           <StageData value={span.input} />
           <h3>{t("实际输出", "Actual output")}</h3>
-          <StageData value={span.output} />
+          {["synthesis", "compress", "cache_summary"].includes(stage) ?
+            <TraceAnswer value={span.output} input={span.input}/> : <StageData value={span.output}/>}
         </>
       )}
 
-      <details>
-        <summary>{t("原始执行载荷", "Raw execution payload")}</summary>
-        <pre className="code-box">
-          {JSON.stringify({ input: span.input, output: span.output }, null, 2)}
-        </pre>
-      </details>
+      {rawPayload}
     </>
   );
 }

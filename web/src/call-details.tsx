@@ -46,7 +46,7 @@ export function useDiagnosticLabel() {
       "Target response was incomplete",
     ],
   };
-  return (value: string) => (labels[value] ? t(...labels[value]) : value);
+  return (value: string) => (Object.hasOwn(labels, value) ? t(...labels[value]) : value);
 }
 export function Phases({
   phases,

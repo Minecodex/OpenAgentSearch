@@ -1,6 +1,7 @@
 import { useApp } from "./state";
 import { Notice } from "./ui";
 import type { SiteTask } from "./site-types";
+import { TraceFieldValues } from "./trace-values";
 
 export function SiteTrialDiagnostics({ error }: { error: SiteTask["error"] }) {
   const { t } = useApp();
@@ -19,8 +20,8 @@ export function SiteTrialDiagnostics({ error }: { error: SiteTask["error"] }) {
     {groups.map((group: any, index: number) => <div key={index}>
       {groups.length > 1 && <h3>{t("查询", "Query")} {index + 1}</h3>}
       <dl className="field-map">
-        <div><dt>{t("计划参数", "Planned parameters")}</dt><dd>{JSON.stringify(group.parameters || {})}</dd></div>
-        <div><dt>{t("结果约束", "Result constraints")}</dt><dd>{JSON.stringify(group.constraints || {})}</dd></div>
+        <div><dt>{t("计划参数", "Planned parameters")}</dt><dd><TraceFieldValues value={group.parameters}/></dd></div>
+        <div><dt>{t("结果约束", "Result constraints")}</dt><dd><TraceFieldValues value={group.constraints}/></dd></div>
       </dl>
       <ul>
         {(group.error?.details?.mismatches || []).map((failure: any, item: number) => <li key={item}>

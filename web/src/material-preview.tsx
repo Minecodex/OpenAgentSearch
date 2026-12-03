@@ -7,6 +7,7 @@ import { MarkdownView } from "./search";
 import { testOutcome } from "./request-display";
 import type { HistoricalSiteMaterial } from "./trace-model";
 import { isRequestAccessDenied, useRequestRead } from "./request-access";
+import { ModelExchange } from "./trace-model-exchange";
 
 export function MaterialPreview({
   requestId,
@@ -21,7 +22,7 @@ export function MaterialPreview({
   const readRequest = useRequestRead(requestId);
   const canReadLayout = !historical && !!m.material_id && !!m.layout_state && m.layout_state !== "unavailable";
   const [format, setFormat] = useState(
-    m.kind === "model" ? "model_input" : canReadLayout ? "layout" : "preview",
+    canReadLayout ? "layout" : "preview",
   );
   const layout = useQuery({
     queryKey: ["layout", requestId, m.material_id],
@@ -54,10 +55,7 @@ export function MaterialPreview({
         </p>
       )}
       {m.kind === "model" ? (
-        <ViewTabs label={t("模型往返", "Model exchange")} value={format} change={setFormat}
-          items={[["model_input",t("模型输入","Model input")],["model_output",t("模型输出","Model output")]]}>
-          <pre className="code-box model-replay">{JSON.stringify(m[format],null,2)}</pre>
-        </ViewTabs>
+        <ModelExchange material={m}/>
       ) : (
         <>
           <ViewTabs
