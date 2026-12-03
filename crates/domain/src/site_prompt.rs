@@ -132,6 +132,7 @@ pub fn messages(task: &str, input: &Value) -> Result<Value> {
         "site_plan" | "site_understand" => concat!(
             "实际表单参数与结果约束分开。parameters 可按控件语言规范化，constraints 保留原问题的名称语言或明确代码。",
             "今天、当前等意图按提供的时间解析；需要日期约束时使用 YYYY-MM-DD。只保存查询前给定的精确条件，不把气温、价格等待查答案或只读指令放进 constraints。",
+            "capabilities 是本网页已经实机验证的操作。结合 mode、inputs、checks 和 outputs 的含义选择本页的 capability_id，按本次问题填参数并保留全部约束。同义问法、输出顺序、地点或日期值变化时仍选择同一能力。reference_date 是本次请求中明确的单日条件，读取按日的记录时以 date 或语义对应的日期字段核验。多日、多段行程逐组安排。不同面板或未覆盖的功能不能借用旧操作。allow_learning=true 时新功能可返回 capability_id=null 供试查学习；正式查询没有合适操作时将该页设为不适用。",
             "地理条件按 city/country 等字段拆分，保留明确的消歧条件，不把组合搜索串当成一个结果字段。",
             "有表单参数时至少保留一个能在结果页或其查询回显核验的约束；自由搜索词不要求每条结果逐字包含。"
         ),
@@ -141,6 +142,7 @@ pub fn messages(task: &str, input: &Value) -> Result<Value> {
             "结果若有 collection_hint，可直接把该结果表引用放入 content_refs，原生执行器会展开全部当前数据行、保留表头并逐行核验，不需要模型逐行枚举引用或计算余票。facts 仍引用独立条件回显、标题或表头，不能拿整个集合的混合文字证明条件。集合未通过时按反馈 read 展开，再选择正确的具体行。",
             "观察若为 date_context 窗口，已保留匹配日期的主记录及身份、表头和空态；result_outline 只表示其他模块，不能直接作为完整证据。已有主结果覆盖所需信息时立即 finish；确需其他模块时 read 或 scroll，下一轮将提供完整结果观察。",
             "finish.facts 的 field/value 必须逐项原样覆盖 constraints，气温或价格等待查答案不能改成输入条件。输出通过 content_refs 返回，不添加 Schema 之外的 observations 字段。",
+            "学习本网页能复用的完整记录提取方法。选择同一结果区内可核验的完整记录或表格，保留结果日期、时段、可见字段与链接。如何组织答案由后续综合阶段根据用户问题决定。",
             "提交时按函数 Schema 提供 parameter_refs，value 必须是当前输入控件 ref，不能填入参数值；导航到已观察的结果链接时可省略。实际表单值由执行器记录。",
             "若 form_changed_since_submit=true 且尚无响应，应检查候选选择并重新提交。连续两次 read 都无响应、页面不变时，检查字段或返回 error，不空等。",
             "当前、最新或指定日期的事实须保留该结果自身的数据日期和时间；date_context 会由执行器并入正文，其他模块日期、网站时钟和调用方时间不能替代。无 date_context 时保留页面可见的 Updated、观测日期等完整标签行，禁止补造。",

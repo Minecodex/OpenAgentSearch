@@ -1,7 +1,7 @@
 //! Cache identities and versioned data. No transport or persistence decisions.
 use crate::{Command, Error, Hit, Project, Result};
 #[path = "cache_dates.rs"]
-mod dates;
+pub(crate) mod dates;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

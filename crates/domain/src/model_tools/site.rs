@@ -135,6 +135,26 @@ fn action(input: &Value) -> Value {
     }
     json!({"anyOf":results})
 }
+fn planned_queries(input: &Value) -> Value {
+    let ids = input["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|page| page["capabilities"].as_array().into_iter().flatten())
+        .filter_map(|capability| capability["id"].as_str().map(|id| json!(id)))
+        .collect::<Vec<_>>();
+    let mut fields = vec![
+        ("mode", choice(&["read", "query"])),
+        ("parameters", entries(scalar())),
+        ("constraints", entries(scalar())),
+        ("requested_outputs", array(text())),
+    ];
+    if !ids.is_empty() {
+        fields.push(("capability_id", nullable(enumeration(ids))));
+    }
+    array(object(&fields))
+}
+
 pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
     let success = match task {
         "site_understand" => object(&[
@@ -160,15 +180,7 @@ pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
                 ("page_id", text()),
                 ("applicable", boolean()),
                 ("reason", text()),
-                (
-                    "queries",
-                    array(object(&[
-                        ("mode", choice(&["read", "query"])),
-                        ("parameters", entries(scalar())),
-                        ("constraints", entries(scalar())),
-                        ("requested_outputs", array(text())),
-                    ])),
-                ),
+                ("queries", planned_queries(input)),
             ])),
         )]),
         "site_analyze" => object(&[
@@ -266,7 +278,7 @@ pub(super) fn query_candidates(value: &Value) -> Value {
             let mode=q["mode"].as_str().filter(|m|["read","query"].contains(m))?;
             let mut parameters=q["parameters"].clone();let mut constraints=q["constraints"].clone();
             map(&mut parameters).ok()?;map(&mut constraints).ok()?;
-            Some(json!({"mode":mode,"parameters":parameters,"constraints":constraints,"requested_outputs":q["requested_outputs"]}))
+            Some(json!({"mode":mode,"parameters":parameters,"constraints":constraints,"requested_outputs":q["requested_outputs"],"capability_id":q["capability_id"]}))
         }).collect::<Vec<_>>();
         Some(json!({"page_id":id,"applicable":true,"queries":queries}))
     }).collect::<Vec<_>>();

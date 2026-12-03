@@ -132,6 +132,13 @@ test('a webpage is unavailable until learned actions independently replay, and n
  assert.equal(next.result.queries[0].flow.cache_hit,true);
  const result=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});
  const businessTrace=await trace(result.request_id);assert.equal(businessTrace.calls.filter(c=>c.stage==='site_step').length,0);
+ const summary=await business(made,'summary',{query:'Please summarize the Beijing forecast',current_time:'2026-11-29T10:00:00+08:00'});
+ const summaryTrace=await trace(summary.request_id);
+ assert.equal(summaryTrace.calls.filter(c=>c.stage==='site_step').length,0);
+ assert.ok(summaryTrace.evidence.sites.some(row=>row.result?.flow?.cache_hit===true));
+ const synthesis=summaryTrace.payloads.find(p=>p.span.stage==='synthesis');
+ assert.ok(synthesis);assert.match(JSON.stringify(synthesis.input),/Please summarize the Beijing forecast/);
+ assert.match(JSON.stringify(synthesis.input),/Forecast value/);
 });
 
 test('a cached table extraction follows changing row counts, filters conflicting rows and rejects a wholly wrong result',async()=>{
@@ -165,7 +172,7 @@ test('observed result-link references deliver names and current URLs and replay 
  const page=await admin(path('pages'),{name:'Series query',url:upstream+'/site/link-flow?flow=link-values',category_id:category.id,country:'CN',fields:[{key:'term',label:'Search',type:'text',required:true}],protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
  const learned=await trial(page,'Search gdp',{term:'gdp'},{constraints:{search_term:'GDP'}});
  assert.equal(learned.result.verified,true);assert.ok(learned.result.result.body.includes('/site/series/gdp-1'));
- const warm=await trial(page,'Search cpi',{term:'cpi'},{constraints:{search_term:'cpi'}});
+ const warm=await trial(page,'Which series cover inflation? Use the CPI search.',{term:'cpi'},{constraints:{search_term:'cpi'},requested_outputs:['current series links and names']});
  assert.equal(warm.result.verified,true);assert.equal(warm.result.queries[0].flow.cache_hit,true);
  assert.ok(warm.result.result.body.includes('/site/series/cpi-1'));assert.ok(!warm.result.result.body.includes('/site/series/gdp-'));
  assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);

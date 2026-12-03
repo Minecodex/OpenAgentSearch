@@ -150,24 +150,27 @@ impl Repository {
             return Err(site_flow::failed());
         }
         crate::sites::check_grants(&mut tx, owner, access, true).await?;
-        let retained = body["_flow"]["recipes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|old| {
-                old["definition"] == site_flow::definition(&body)
-                    && !recipes.as_array().unwrap().contains(old)
-            })
-            .take(16 - recipes.as_array().unwrap().len())
-            .cloned()
-            .collect::<Vec<_>>();
-        let retained = recipes
+        let definition = site_flow::definition(&body);
+        let replaced = input["_repair_reason"]
+            .is_string()
+            .then(|| input["capability_id"].as_str())
+            .flatten();
+        let mut seen = std::collections::HashSet::new();
+        let retained: Vec<_> = recipes
             .as_array()
             .unwrap()
             .iter()
+            .chain(
+                body["_flow"]["recipes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| replaced.is_none_or(|old| site_flow::capability_id(r) != old)),
+            )
+            .filter(|r| r["definition"] == definition && seen.insert(site_flow::capability_id(r)))
+            .take(16)
             .cloned()
-            .chain(retained)
-            .collect::<Vec<_>>();
+            .collect();
         body["_flow"]["state"] = json!("ready");
         body["_flow"]["recipes"] = json!(retained);
         body["_flow"]["sample"] = sample.clone();

@@ -18,6 +18,10 @@ impl Run<'_> {
         let call = id();
         if let Some(detail) = self.journal.lock().unwrap().span(&span) {
             detail["diagnostics"]["call_id"] = json!(call);
+            if let Some(recipe) = execution.recipe {
+                detail["diagnostics"]["capability_id"] =
+                    json!(oas_domain::site_flow::capability_id(recipe));
+            }
             detail["diagnostics"]["workflow_execution"] =
                 json!(if page["target_url"].is_string() {
                     "direct_read"
@@ -278,14 +282,7 @@ impl Run<'_> {
                             learner
                                 .take()
                                 .ok_or_else(oas_domain::site_flow::failed)?
-                                .finish(
-                                    &step,
-                                    &observation,
-                                    page,
-                                    parameters,
-                                    constraints,
-                                    self.workflow_question.as_deref().unwrap_or(question),
-                                )?,
+                                .finish(&step, &observation, page, parameters, constraints)?,
                         )
                     } else {
                         None

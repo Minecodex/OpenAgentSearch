@@ -138,7 +138,7 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
         return match call.snapshot.site_execution {
             oas_domain::SiteExecution::Business => providers.repo.effective_site_catalog(pid).await,
             oas_domain::SiteExecution::Administration { .. } => {
-                providers.repo.site_catalog(pid).await
+                providers.repo.execution_site_catalog(pid, false).await
             }
         };
     }

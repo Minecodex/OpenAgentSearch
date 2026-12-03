@@ -213,7 +213,7 @@ fn calendar_key(raw: &str) -> String {
     }
     literal
 }
-pub(super) fn constraints(text: &str) -> BTreeSet<String> {
+pub(crate) fn constraints(text: &str) -> BTreeSet<String> {
     let spans = releases(text);
     DATE.find_iter(text)
         .filter(|m| {

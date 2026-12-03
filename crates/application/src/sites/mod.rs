@@ -387,6 +387,17 @@ impl Run<'_> {
                         .unwrap_or_else(|| parameters.clone());
                     let mut source = page.clone();
                     source["query_mode"] = json!(input["mode"].as_str().unwrap_or("query"));
+                    source["capability_id"] = input["capability_id"].clone();
+                    source["reference_date"] = json!(oas_domain::site_flow::reference_date(
+                        input["query"].as_str().unwrap_or(""),
+                        &self.query_context
+                    ));
+                    let constraints = routing::query_constraints(
+                        &source,
+                        &json!({
+                            "mode":source["query_mode"],"parameters":parameters,"constraints":constraints
+                        }),
+                    )?;
                     source["requested_outputs"] =
                         input.get("requested_outputs").cloned().unwrap_or(json!([]));
                     vec![(source, parameters, constraints)]
@@ -650,7 +661,6 @@ impl Engine {
         run.cache_blocked
             .store(true, std::sync::atomic::Ordering::SeqCst);
         run.query_context = json!({"region":input["region"],"current_time":input["current_time"],"local_time":chrono::Local::now().to_rfc3339()});
-        run.workflow_question = input["workflow_question"].as_str().map(str::to_owned);
         let outcome = tokio::time::timeout_at(context.deadline, async {
             let value = run.site_management(kind, &input).await;
             run.site_validate_access(true).await?;

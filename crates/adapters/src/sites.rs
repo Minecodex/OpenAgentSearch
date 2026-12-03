@@ -191,12 +191,24 @@ impl Repository {
         ))
     }
     pub async fn site_catalog(&self, project_id: Option<Uuid>) -> Result<Value> {
-        self.read_site_catalog(project_id, false).await
+        self.read_site_catalog(project_id, false, false).await
     }
     pub async fn effective_site_catalog(&self, project_id: Option<Uuid>) -> Result<Value> {
-        self.read_site_catalog(project_id, true).await
+        self.execution_site_catalog(project_id, true).await
     }
-    async fn read_site_catalog(&self, pid: Option<Uuid>, effective: bool) -> Result<Value> {
+    pub async fn execution_site_catalog(
+        &self,
+        owner: Option<Uuid>,
+        include_public: bool,
+    ) -> Result<Value> {
+        self.read_site_catalog(owner, include_public, true).await
+    }
+    async fn read_site_catalog(
+        &self,
+        pid: Option<Uuid>,
+        effective: bool,
+        execution: bool,
+    ) -> Result<Value> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         project(&mut tx, pid).await?;
         let resources=sqlx::query("SELECT kind,body FROM site_resources WHERE (project_id IS NULL OR project_id=$1) AND NOT archived ORDER BY created_at,id")
@@ -245,6 +257,9 @@ impl Repository {
             page["verified_at"] = session
                 .map(|s| json!(s.get::<Option<DateTime<Utc>>, _>("verified_at")))
                 .unwrap_or(Value::Null);
+            if execution {
+                page["capabilities"] = json!(oas_domain::site_flow::capabilities(page));
+            }
             crate::site_flows::view(page);
         }
         tx.commit().await.map_err(db)?;

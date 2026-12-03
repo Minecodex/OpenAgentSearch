@@ -26,8 +26,45 @@ fn plan_parameters(page: &Value, query: &Value) -> Result<Value> {
         _ => Err(Error::invalid("mode")),
     }
 }
+pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
+    let mut values = query["constraints"]
+        .as_object()
+        .cloned()
+        .ok_or_else(|| Error::invalid("constraints"))?;
+    if let Some(inherited) = page["target_constraints"].as_object() {
+        values.extend(inherited.clone());
+    }
+    if let Some(day) = page["reference_date"].as_str() {
+        let date_fields: Vec<_> = page["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|field| field["type"] == "date")
+            .filter_map(|f| f["key"].as_str())
+            .collect();
+        // Keep departure and return dates distinct. Multi-day requests are
+        // already split and checked by the planner.
+        let field = if query_mode(query) == Some("read") || values.contains_key("date") {
+            Some("date")
+        } else if let [field] = date_fields.as_slice() {
+            Some(*field)
+        } else {
+            None
+        };
+        if let Some(field) = field {
+            if values.get(field).is_some_and(|v| v != day)
+                || query["parameters"].get(field).is_some_and(|v| v != day)
+            {
+                return Err(Error::invalid(field));
+            }
+            values.insert(field.into(), json!(day));
+        }
+    }
+    Ok(Value::Object(values))
+}
 fn validate_group(page: &Value, query: &Value) -> Result<()> {
     let parameters = plan_parameters(page, query)?;
+    let constraints = query_constraints(page, query)?;
     if let Some(outputs) = query.get("requested_outputs").filter(|v| !v.is_null())
         && !outputs.as_array().is_some_and(|items| {
             items.len() <= 64
@@ -39,19 +76,31 @@ fn validate_group(page: &Value, query: &Value) -> Result<()> {
     {
         return Err(Error::invalid("requested_outputs"));
     }
-    if !sites::constraints(&query["constraints"])
+    if !sites::constraints(&constraints)
         || (query_mode(query) == Some("read")
             || parameters.as_object().is_some_and(|p| !p.is_empty()))
-            && query["constraints"]
-                .as_object()
-                .is_some_and(|c| c.is_empty())
+            && constraints.as_object().is_some_and(|c| c.is_empty())
     {
         return Err(Error::invalid("constraints"));
+    }
+    let offers = page["capabilities"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if let Some(id) = query["capability_id"].as_str() {
+        let mode = json!(query_mode(query));
+        if !offers.iter().any(|cap| {
+            cap["id"] == id && oas_domain::site_flow::accepts(cap, &mode, &parameters, &constraints)
+        }) {
+            return Err(Error::invalid("capability_id"));
+        }
+    } else if !offers.is_empty() && page["allow_learning"] == false {
+        return Err(Error::invalid("capability_id"));
     }
     Ok(())
 }
 fn group_identity(page_id: &Value, query: &Value) -> Value {
-    let mut identity = json!({"page_id":page_id,"mode":query_mode(query),"parameters":query["parameters"],"constraints":query["constraints"],"requested_outputs":query["requested_outputs"]});
+    let mut identity = json!({"page_id":page_id,"mode":query_mode(query),"parameters":query["parameters"],"constraints":query["constraints"],"requested_outputs":query["requested_outputs"],"capability_id":query["capability_id"]});
     identity.sort_all_objects();
     identity
 }
@@ -90,9 +139,15 @@ pub(super) fn preserves_groups(output: &Value, retained: &Value) -> bool {
         .collect::<Vec<_>>();
     groups.iter().all(|group| {
         current.iter().any(|candidate| {
-            ["page_id", "mode", "parameters", "constraints"]
-                .iter()
-                .all(|key| candidate[*key] == group[*key])
+            [
+                "page_id",
+                "mode",
+                "parameters",
+                "constraints",
+                "capability_id",
+            ]
+            .iter()
+            .all(|key| candidate[*key] == group[*key])
                 && group["requested_outputs"]
                     .as_array()
                     .into_iter()
@@ -150,13 +205,46 @@ impl Run<'_> {
         question: &str,
         target: &Value,
     ) -> Result<Vec<Query>> {
+        let day = target["reference_date"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| oas_domain::site_flow::reference_date(question, &self.query_context));
+        let allow_learning = matches!(
+            self.snapshot.site_execution,
+            oas_domain::SiteExecution::Administration { .. }
+        );
+        let pages: Vec<_> = pages
+            .iter()
+            .cloned()
+            .filter_map(|mut page| {
+                page["reference_date"] = json!(day);
+                page["target_constraints"] = target["constraints"].clone();
+                page["allow_learning"] = json!(allow_learning);
+                if day.is_some()
+                    && let Some(offers) = page["capabilities"]
+                        .as_array_mut()
+                        .filter(|o| !o.is_empty())
+                {
+                    offers.retain(|offer| {
+                        offer["mode"] != "read"
+                            || offer["checks"]
+                                .as_array()
+                                .is_some_and(|keys| keys.iter().any(|k| k == "date"))
+                    });
+                    if offers.is_empty() && !allow_learning {
+                        return None;
+                    }
+                }
+                Some(page)
+            })
+            .collect();
         let mut tasks = Vec::new();
         let mut start = 0;
         while start < pages.len() {
             let mut end = (start + 16).min(pages.len());
             let input = loop {
-                let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"]})).collect::<Vec<_>>();
-                let input = json!({"query":question,"target":target,"pages":descriptors});
+                let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"],"capabilities":p["capabilities"],"reference_date":day,"target_constraints":target["constraints"],"allow_learning":allow_learning})).collect::<Vec<_>>();
+                let input = json!({"query":question,"target":target,"pages":descriptors,"reference_date":day,"allow_learning":allow_learning});
                 if self
                     .request_fits(self.model_endpoint()?, "site_plan", &input)
                     .await?
@@ -184,11 +272,17 @@ impl Run<'_> {
                 );
                 for query in planned["queries"].as_array().unwrap() {
                     let parameters = plan_parameters(page, query)?;
-                    let mut constraints = query["constraints"].clone();
-                    if let Some(values) = target["constraints"].as_object() {
-                        constraints.as_object_mut().unwrap().extend(values.clone());
-                    }
+                    let constraints = query_constraints(page, query)?;
                     let mut source = page.clone();
+                    if let Some(id) = query["capability_id"].as_str() {
+                        source["capability_id"] = json!(id);
+                    } else if allow_learning
+                        && page["capabilities"]
+                            .as_array()
+                            .is_some_and(|offers| !offers.is_empty())
+                    {
+                        source["_flow_force"] = json!(true);
+                    }
                     source["query_mode"] = json!(query_mode(query));
                     source["requested_outputs"] =
                         json!(oas_domain::site_flow::outputs(&query["requested_outputs"]));
@@ -299,6 +393,10 @@ impl Run<'_> {
         let mut uncovered = 0;
         for target in understood["targets"].as_array().unwrap() {
             let mut target = target.clone();
+            if let Some(day) = oas_domain::site_flow::reference_date(question, &self.query_context)
+            {
+                target["reference_date"] = json!(day);
+            }
             let location = if target["location"]
                 .as_str()
                 .is_some_and(|s| !s.trim().is_empty())
@@ -381,14 +479,20 @@ impl Run<'_> {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let mut dedup = HashSet::new();
         tasks.retain(|(p, parameters, constraints, _)| {
-            let mut key = json!([p["id"], p["query_mode"], parameters, constraints]);
+            let mut key = json!([
+                p["id"],
+                p["capability_id"],
+                p["query_mode"],
+                parameters,
+                constraints
+            ]);
             key.sort_all_objects();
             dedup.insert(key.to_string())
         });
         let total = tasks.len();
         let material_deadline = self.total_deadline;
         let jobs=tasks.into_iter().enumerate().map(|(order,(page,parameters,constraints,query))|{
-            let mut child=self.fork();child.deadline=material_deadline;child.workflow_question=Some(question.to_owned());
+            let mut child=self.fork();child.deadline=material_deadline;
             async move {
                 let result=child.site_run_page(&page,&parameters,&constraints,&query,false).await;
                 child.site_note(json!({"page_id":page["id"],"title":page["name"],"parameters":parameters,"status":if result.is_ok(){"complete"}else{"error"},

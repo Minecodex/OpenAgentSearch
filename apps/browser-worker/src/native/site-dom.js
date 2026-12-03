@@ -794,8 +794,9 @@ function oasSiteEvidenceRows(args) {
     if(!oasSiteVisible(node)||!oasSiteEmptyText(oasSiteText(node)))throw Error('SITE_RESULT_UNVERIFIED');
     if(!content.some(selected=>selected===node||selected.contains(node)))content.push(node);
   }
-  const dates=[...new Set(proved.filter(fact=>fact.date_context).map(fact=>{
-    const context=fact.date_context,date=[context.date,context.time].filter(Boolean).join(' ');
+  const contexts=content.map(node=>args.read?oasSiteDateContext(node):undefined);
+  const dates=[...new Set([...proved.map(fact=>fact.date_context),...contexts].filter(Boolean).map(context=>{
+    const date=[context.date,context.time].filter(Boolean).join(' ');
     return context.source_date?date+'\nSource timestamp: '+[context.source_date,context.source_time].filter(Boolean).join(' '):date;
   }))];
   const links=[],seenLinks=new Set();let linkChars=0;
@@ -816,7 +817,14 @@ function oasSiteEvidenceRows(args) {
       seenLinks.add(url.href);links.push(value);linkChars+=value.length;
     }
   }
-  const body=[...dates,...content.map(n=>oasSiteText(n).trim()),...links].join('\n\n');
+  const records=content.map((node,index)=>{
+    const text=oasSiteText(node).trim(),context=contexts[index];
+    if(!context)return text;
+    // Only expand the day label on this record using its own validated date.
+    return text.replace(/^(\d{1,2})日(?=白天|夜间|夜晚)/, (label,day)=>
+      Number(day)===Number(context.date.slice(8))?Number(context.date.slice(5,7))+'月'+Number(day)+'日':label);
+  });
+  const body=[...dates,...records,...links].join('\n\n');
   return {document_id:oasDocument,revision:oasSiteRevision,url:location.href,title:document.title,
     facts:proved,mismatches,empty:!!args.empty,body:body.slice(0,100000),truncated:body.length>100000,media_type:'text/plain',
     collection_rows:grouped.size,filtered_row_count:filtered.length,rejected_rows:filtered.slice(0,8).map(row=>({ref:oasSiteRef(row.node),fields:row.fields}))};

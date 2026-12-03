@@ -43,7 +43,7 @@ function model(input){
   return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query.includes('workflow-original')?'Resolved target: '+data.query:data.query,constraints:{}}]};
  }
  if(system.includes('逐项判断全部给定网页')){const planned={pages:data.pages.map(p=>{
-  if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
+  if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:data.query==='今天天气'?{city:'广州'}:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
   const unavailable=p.name.includes('Unsupported')||p.fields.some(f=>f.key==='city'&&f.type==='number');
   return {page_id:p.id,applicable:!unavailable,reason:unavailable?'Required station or numeric place identifier was not provided':'Weather form',
    queries:unavailable?[]:(/two dates/i.test(data.query)?['2026-11-29','2026-11-30']:['2026-11-29']).map(date=>{
@@ -52,6 +52,17 @@ function model(input){
    })};
  })};
  for(const page of planned.pages)if(siteFlowOutputLabels.has(page.page_id))for(const query of page.queries)query.requested_outputs=siteFlowOutputLabels.get(page.page_id);
+ if(data.pages.some(page=>page.capabilities?.length)){
+  for(const result of planned.pages){
+   const page=data.pages.find(page=>page.id===result.page_id);
+   for(const query of result.queries){
+    const capability=page.capabilities?.find(cap=>cap.mode===(query.mode||'query')
+      && Object.keys(query.parameters).sort().join() === [...cap.inputs].sort().join()
+      && Object.keys(query.constraints).every(key=>cap.checks.includes(key)));
+    query.capability_id=capability?.id??null;
+   }
+  }
+ }
  if(data.query.includes('tool-schema-')){
   if(!data._correction||data.query.includes('tool-schema-repeat-invalid'))planned.pages[0].queries.push('requested_outputs');
   else if(data.query.includes('tool-schema-drop-valid'))planned.pages[0]={...planned.pages[0],applicable:false,reason:'Fixture deliberately drops prior queries',queries:[]};

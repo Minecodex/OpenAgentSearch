@@ -6,6 +6,7 @@ import { cancelSiteTask, startSiteTask, useSiteTask } from "./site-task";
 import { SiteTrialResult } from "./site-trial-result";
 import { SiteTrialDiagnostics } from "./site-trial-diagnostics";
 import { Link } from "react-router-dom";
+import { localTimestamp } from "./date-time";
 
 export function SiteTrial({ project, page, close }: {
   project: string; page: SitePage; close: () => void; saved: () => void;
@@ -31,7 +32,7 @@ export function SiteTrial({ project, page, close }: {
       const next = await startSiteTask(project, "trials", {
         page_id: page.id, query, relearn,
         ...(region ? { region } : {}),
-        current_time: new Date().toISOString(),
+        current_time: localTimestamp(),
       });
       setId(next.id);
     } catch (e) { setError(e); }

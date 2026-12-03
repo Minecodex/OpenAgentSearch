@@ -1,6 +1,7 @@
 import {test,before,after} from 'node:test';
 import {assert} from './proof.mjs';
 import {setup,close,admin,project,upstream,sleep,recorded} from './context.mjs';
+import {siteFlowOutputLabels} from '../site-fixture.mjs';
 
 let made,category;
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
@@ -13,6 +14,33 @@ before(async()=>{
  category=await admin(path('categories'),{name:'Weather',description:'City weather'},'POST',201);
 });
 after(close);
+
+test('a paraphrased trial uses the learned operation, resolves the omitted local date and extracts both current periods',async()=>{
+ const page=await admin(path('pages'),{name:'日期预报查询',url:upstream+'/site/date-context?capability=1',category_id:category.id,country:'CN',fields:[],protected:false},'POST',201);
+ const run=async query=>{
+  let task=await admin(path('trials'),{page_id:page.id,query,region:'中国广东广州',current_time:'2026-12-01T00:15:00+08:00'},'POST',202);
+  for(let n=0;n<300&&['pending','running'].includes(task.state);n++){await sleep(100);task=await admin(path('tasks/')+task.id);}
+  assert.equal(task.state,'complete',JSON.stringify(task.error));
+  await recorded(task.id);
+  return {run:task.result.queries[0],record:await admin('requests/'+task.id+'/export')};
+ };
+ try{
+  const cold=await run('今天天气怎么样');
+  assert.ok(cold.record.calls.some(c=>c.stage==='site_step'));
+  assert.equal(cold.run.flow.cache_hit,false);
+  siteFlowOutputLabels.set(page.id,['天气预报概况','白天和夜里的温度']);
+  const warm=await run('今天天气');
+  assert.equal(warm.run.flow.cache_hit,true);
+  assert.equal(warm.record.calls.filter(c=>c.stage==='site_step').length,0);
+  assert.equal(warm.record.calls.filter(c=>c.stage==='site_query').length,1);
+  assert.equal(warm.run.constraints.date,'2026-12-01');
+  assert.equal(warm.run.result.facts.find(f=>f.field==='date').date_context.date,'2026-12-01');
+  assert.match(warm.run.result.body,/2026-12-01 07:30/);
+  assert.match(warm.run.result.body,/12月1日白天/);assert.match(warm.run.result.body,/12月1日夜间/);
+  const plan=warm.record.payloads.find(p=>p.span.stage==='site_plan');
+  assert.ok(plan.input.pages[0].capabilities.some(c=>c.id===plan.output.pages[0].queries[0].capability_id));
+ }finally{siteFlowOutputLabels.delete(page.id);}
+});
 
 test('Firefox verifies scoped dates, recovers from an unrelated time note and rejects another month beside a fresh module',async()=>{
  for(const scenario of [{suffix:'',stale:false},{suffix:'?detached=1',stale:false,detached:true},{suffix:'?mode=overnight',stale:false,overnight:true},{suffix:'?mode=stale',stale:true}]){

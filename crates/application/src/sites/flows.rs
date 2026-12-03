@@ -95,7 +95,6 @@ impl Run<'_> {
         question: &str,
         wait_close: bool,
     ) -> Result<Value> {
-        let pattern = self.workflow_question.as_deref().unwrap_or(question);
         let administration = matches!(
             self.snapshot.site_execution,
             SiteExecution::Administration { .. }
@@ -130,9 +129,12 @@ impl Run<'_> {
             .flatten()
             .find(|r| {
                 page["_flow_force"] != true
-                    && site_flow::applicable(r, page, parameters, constraints, pattern)
+                    && site_flow::applicable(r, page, parameters, constraints)
             });
-        let sample = json!({"query":question,"workflow_question":self.workflow_question,"parameters":parameters,"constraints":constraints,"mode":page["query_mode"],"requested_outputs":page["requested_outputs"],"region":self.query_context["region"],"current_time":self.query_context["current_time"]});
+        let clock = self.query_context["current_time"]
+            .as_str()
+            .or_else(|| self.query_context["local_time"].as_str());
+        let sample = json!({"query":question,"parameters":parameters,"constraints":constraints,"mode":page["query_mode"],"capability_id":page["capability_id"],"requested_outputs":page["requested_outputs"],"region":self.query_context["region"],"current_time":clock});
         if !administration {
             let mut registration = FailureRegistration::new(self, page, &loaded["version"], sample);
             let mut result = Err(site_flow::failed());
@@ -140,7 +142,7 @@ impl Run<'_> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|r| site_flow::applicable(r, page, parameters, constraints, pattern))
+                .filter(|r| site_flow::applicable(r, page, parameters, constraints))
             {
                 result = self
                     .site_page_attempt(
