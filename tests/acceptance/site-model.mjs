@@ -9,7 +9,7 @@ let previous;
 const models=[];
 const settings=()=>admin('site-settings');
 async function select(id){const current=await settings();return admin('site-settings',{expected_version:current.version,model_endpoint_id:id},'PUT');}
-async function model(mode=''){const made=await endpoint('model',mode);models.push(made);return made;}
+async function model(mode='',extra={}){const made=await endpoint('model',mode,extra);models.push(made);return made;}
 const probe=model=>admin('endpoints/'+model.id+'/test',{});
 before(async()=>{await setup();previous=await settings();await select(null);});
 after(async()=>{
@@ -53,13 +53,14 @@ test('a successful in-flight test cannot select an edited or archived model',asy
 });
 
 test('the production model list refreshes its badge after a passing test and supports explicit selection',async()=>{
- await select(null);const a=await model(),b=await model();
+ await select(null);const group='Site model UI '+crypto.randomUUID().slice(0,8),a=await model('',{name:group+' A'}),b=await model('',{name:group+' B'});
  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
  try{
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   await context.addCookies([{name:'oas_admin_session',value:cookie.split('=')[1],url:base,httpOnly:true,sameSite:'Strict'}]);
   const page=await context.newPage();await page.goto(base+'/endpoints');
   await page.getByRole('button',{name:'模型',exact:true}).click();
+  await page.getByRole('searchbox',{name:'按名称查找'}).fill(group);
   const first=page.getByRole('row').filter({hasText:a.name}),second=page.getByRole('row').filter({hasText:b.name});
   await first.getByRole('button',{name:'测试',exact:true}).click();
   await first.getByText('站点分析模型',{exact:true}).waitFor();

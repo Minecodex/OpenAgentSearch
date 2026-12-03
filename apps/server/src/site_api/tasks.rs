@@ -10,8 +10,9 @@ mod assist;
 
 #[derive(Default)]
 pub struct Jobs {
-    active: Mutex<HashMap<String, CancellationToken>>,
+    pub(super) active: Mutex<HashMap<String, CancellationToken>>,
     assist: Mutex<HashMap<String, std::sync::Arc<Mutex<assist::Flow>>>>,
+    pub(super) repair_active: std::sync::atomic::AtomicBool,
 }
 pub fn router() -> Router<App> {
     Router::new()
@@ -60,7 +61,10 @@ async fn start(
 ) -> axum::response::Response {
     let result=async {
         let input=parse(&body)?;
-        oas_domain::validation::allowed_fields(&input,&["page_id","url","account_id","query","parameters","constraints","region","current_time"])?;
+        oas_domain::validation::allowed_fields(&input,&["page_id","url","account_id","query","parameters","constraints","region","current_time","mode","requested_outputs","relearn"])?;
+        if input.get("relearn").is_some_and(|v|!v.is_boolean()) {return Err(Error::invalid("relearn"));}
+        if input.get("mode").is_some_and(|v|!matches!(v.as_str(),Some("query"|"read"))) {return Err(Error::invalid("mode"));}
+        if input.get("requested_outputs").is_some_and(|v|v.as_array().is_none_or(|a|a.len()>64||a.iter().any(|s|s.as_str().is_none_or(|s|s.trim().is_empty()||s.len()>512)))){return Err(Error::invalid("requested_outputs"));}
         if kind=="analysis" && oas_domain::canonical_url(input["url"].as_str().unwrap_or("")).is_none(){return Err(Error::invalid("url"));}
         if kind=="trial" {sites::text(&input,"query",2048)?;}
         if input.get("parameters").is_some_and(|v|!v.is_object()){return Err(Error::invalid("parameters"));}
@@ -79,6 +83,9 @@ async fn start(
         if kind!="login" && snap.project.model_endpoint_id.is_none(){return Err(Error::new("MODEL_NOT_CONFIGURED",409,"请先为当前资源归属配置生成模型。","Configure a generation model for this resource scope first."));}
         let task=app.repo.create_bound_task(project,kind,&who,input.clone(),Some(&cookie(&h))).await?;
         let key=task["id"].as_str().unwrap().to_owned();
+        if kind=="trial" && let Err(error)=app.repo.site_flow_begin(project,&key).await {
+            app.repo.site_task_update(project,&key,"error",None,Some(error.envelope(&key,lang(&h))["error"].clone())).await?;return Err(error);
+        }
         let start=if kind=="login"{None}else{
             let mut metadata=snap.recording();
             metadata["site_administration"]=json!({"scope":if project.is_some(){"project"}else{"public"},"project_id":project,"administrator":who,"model_endpoint_id":snap.project.model_endpoint_id});
@@ -101,14 +108,15 @@ async fn start(
             let _=app.repo.site_task_update(project,&key,"running",None,None).await;
             let clock=std::time::Instant::now();
             let deadline=tokio::time::Instant::now()+Duration::from_secs(if task_kind=="login"{45}else{sites::TASK_BUDGET_SECONDS});
-            let context=ExecutionContext{request_id:key.clone(),ui_language:language,cancel:token,deadline};
+            let context=ExecutionContext{request_id:key.clone(),ui_language:language.clone(),cancel:token,deadline};
             let stage=if task_kind=="login"{"login_open"}else{task_kind.as_str()};
-            let execution=app.engine.site_task(stage,input,snap,context).await;
+            let mut execution=app.engine.site_task(stage,input,snap,context).await;
+            let flow_saved=if task_kind=="trial"{Some(super::completion::finish(&app,project,&key,&mut execution,&language).await)}else{None};
             let response=execution.response.clone();
             let failed=!response["error"].is_null();
             let value=if task_kind=="login" && !failed {Some(json!({"handle":response["data"]["handle"],"account":response["data"]["account"],"assist_available":assist_available,"_access":response["data"]["_access"]}))}else if failed && execution.evidence["site_access"].as_array().is_some_and(|a|!a.is_empty()){Some(json!({"_access":execution.evidence["site_access"]}))}else{response.get("data").filter(|d|!d.is_null()).cloned()};
-            let saved=app.repo.site_task_update(project,&key,if failed{"error"}else if task_kind=="login"{"waiting_user"}else{"complete"},
-                value.clone(),response.get("error").filter(|e|!e.is_null()).cloned()).await.unwrap_or(false);
+            let saved=if let Some(saved)=flow_saved{saved}else{app.repo.site_task_update(project,&key,if failed{"error"}else if task_kind=="login"{"waiting_user"}else{"complete"},
+                value.clone(),response.get("error").filter(|e|!e.is_null()).cloned()).await.unwrap_or(false)};
             if task_kind=="login" && !saved && let Some(handle)=value.as_ref().and_then(|v|v.get("handle")){let _=operate(&app,project,handle,"cancel",json!({})).await;}
             if let Some(start)=start {
                 let record=crate::traces::Record{start,execution,duration:clock.elapsed().as_millis() as u64};
@@ -155,6 +163,7 @@ async fn cancel(
             .site_task_cancel(project, &key, &cookie(&h))
             .await?;
         assist::retire(&app, &key).await;
+        if task["state"]=="cancelled" && ["trial","repair"].iter().any(|kind|task["kind"]==*kind){let _=app.repo.site_flow_fail(project,&key,&json!({"code":"CANCELLED","message":"查询流程任务已取消 / Workflow task cancelled."})).await;}
         if let Some(token) = app.site_jobs.active.lock().await.remove(&key) {
             token.cancel();
         }
@@ -233,6 +242,8 @@ async fn operate(
     let cancel = CancellationToken::new();
     app.providers
         .site(SiteInvocation {
+            background: false,
+            dispatched: None,
             action,
             input: &json!({"handle":handle,"input":input}),
             snapshot: &snapshot,
@@ -409,6 +420,7 @@ async fn accept_method(
 pub async fn supervise(app: App) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
+        super::repair::tick(app.clone()).await;
         let expired=sqlx::query_scalar::<_,uuid::Uuid>("SELECT id FROM site_tasks WHERE expires_at<=now() AND state IN ('pending','running','waiting_user')")
             .fetch_all(&app.repo.pool).await.unwrap_or_default();
         for key in expired {
@@ -423,6 +435,7 @@ pub async fn supervise(app: App) {
             {
                 let _ = operate(&app, pid, &value["handle"], "cancel", json!({})).await;
             }
+            let _ = app.repo.site_flow_expire(&key.to_string()).await;
         }
         let _ = app.providers.site_sweep(&app.scheduler).await;
     }

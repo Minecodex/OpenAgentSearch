@@ -29,7 +29,7 @@ impl Engine {
                 self.transport.validate(endpoint).await?;
                 let lease=self.scheduler.model_permit_class(endpoint,&context.request_id,&context.cancel,false).await?;
                 let prepared=self.transport.preflight(endpoint,"site_login_step",&view).await?;
-                self.transport.site(SiteInvocation{action:"auth_check",input:&json!({"handle":handle}),snapshot,scheduler:&self.scheduler,request:&context.request_id,deadline:context.deadline,cancel:&context.cancel}).await?;
+                self.transport.site(SiteInvocation{background:self.background,dispatched:None,action:"auth_check",input:&json!({"handle":handle}),snapshot,scheduler:&self.scheduler,request:&context.request_id,deadline:context.deadline,cancel:&context.cancel}).await?;
                 let dispatch=Dispatch::new(Arc::new(std::sync::Mutex::new(Journal::new())),lease,json!({"kind":"model","task":"site_login_step"}),id(),context.cancel.clone());
                 let remaining=context.deadline.saturating_duration_since(tokio::time::Instant::now());
                 self.transport.invoke(Invocation{endpoint,task:"site_login_step",prepared:&prepared,snapshot,session:None,cancel:&context.cancel,dispatch:&dispatch,timeout:remaining}).await

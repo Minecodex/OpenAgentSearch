@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 #[path = "site_cases/dispatch.rs"]
 mod dispatch;
+#[path = "site_cases/flows.rs"]
+mod flows;
 #[path = "site_cases/history.rs"]
 mod history;
 #[path = "site_cases/migration.rs"]

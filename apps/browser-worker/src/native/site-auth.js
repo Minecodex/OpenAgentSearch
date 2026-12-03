@@ -180,7 +180,7 @@ function oasAuthAct(args){
   const n=oasSiteNodes.get(args.ref);
   if(!oasSiteVisible(n)||oasAuthKind(n)!==args.kind)throw Error('SITE_ACTION_FORBIDDEN');
   const view=oasAuthObserve(['submit','send_sms'].includes(args.kind)?n:null),c=view.model.controls.find(c=>c.ref===args.ref);
-  if(!c||['captcha','qr','unknown'].includes(view.challenge?.kind))throw Error('SITE_ACTION_FORBIDDEN');
+  if(!c||['captcha','unknown'].includes(view.challenge?.kind)||view.challenge?.kind==='qr'&&!(args.kind==='choose_mode'&&c.method==='password'))throw Error('SITE_ACTION_FORBIDDEN');
   const form=n.form||n.closest('form');
   if(form){
     const destination=n.hasAttribute('formaction')?n.formAction:form.action;

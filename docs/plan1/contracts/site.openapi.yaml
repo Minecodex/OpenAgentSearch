@@ -676,7 +676,7 @@
         "requestBody": {
           "$ref": "#/components/requestBodies/StartSiteAnalysisRequestBody"
         },
-        "description": "总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。"
+        "description": "总执行预算为 300 秒，任务有效期为 360 秒。模型调用受剩余总预算和取消信号限制。试查最多尝试三轮，学到的参数化流程通过独立重放核验后自动保存并启用；需要扫码、验证码或人工确认时立即停止。流程失效后后台去重修复，成功恢复可用，失败停用；管理员修改或取消后旧任务不可回写。"
       }
     },
     "/admin/v1/projects/{project}/site-login": {
@@ -719,7 +719,7 @@
       "post": {
         "operationId": "startSiteTrial",
         "summary": "启动网页试查任务。",
-        "description": "总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。",
+        "description": "总执行预算为 300 秒，任务有效期为 360 秒。模型调用受剩余总预算和取消信号限制。试查最多尝试三轮，学到的参数化流程通过独立重放核验后自动保存并启用；需要扫码、验证码或人工确认时立即停止。流程失效后后台去重修复，成功恢复可用，失败停用；管理员修改或取消后旧任务不可回写。",
         "parameters": [
           {
             "name": "project",
@@ -1798,7 +1798,7 @@
         "requestBody": {
           "$ref": "#/components/requestBodies/StartSiteAnalysisRequestBody"
         },
-        "description": "总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。"
+        "description": "总执行预算为 300 秒，任务有效期为 360 秒。模型调用受剩余总预算和取消信号限制。试查最多尝试三轮，学到的参数化流程通过独立重放核验后自动保存并启用；需要扫码、验证码或人工确认时立即停止。流程失效后后台去重修复，成功恢复可用，失败停用；管理员修改或取消后旧任务不可回写。"
       }
     },
     "/admin/v1/site-login": {
@@ -1832,7 +1832,7 @@
       "post": {
         "operationId": "startPublicSiteTrial",
         "summary": "启动网页试查任务。",
-        "description": "总执行预算为 300 秒，任务有效期为 360 秒。管理分析和试查的模型调用使用任务剩余预算，不受配置的单次模型超时截断；可随时取消。",
+        "description": "总执行预算为 300 秒，任务有效期为 360 秒。模型调用受剩余总预算和取消信号限制。试查最多尝试三轮，学到的参数化流程通过独立重放核验后自动保存并启用；需要扫码、验证码或人工确认时立即停止。流程失效后后台去重修复，成功恢复可用，失败停用；管理员修改或取消后旧任务不可回写。",
         "parameters": [
           {
             "name": "X-CSRF-Token",
@@ -2544,7 +2544,8 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "default": false,
+            "description": "网页仅在已验证流程可用且管理员允许时启用。初次接入、修复和需要人工登录时不可选入业务查询。"
           },
           "allowed_origins": {
             "type": "array",
@@ -2761,7 +2762,8 @@
           },
           "enabled": {
             "type": "boolean",
-            "default": true
+            "default": false,
+            "description": "网页仅在已验证流程可用且管理员允许时启用。初次接入、修复和需要人工登录时不可选入业务查询。"
           },
           "allowed_origins": {
             "type": "array",
@@ -2833,6 +2835,9 @@
               "public",
               "project"
             ]
+          },
+          "flow": {
+            "$ref": "#/components/schemas/SiteWorkflow"
           }
         },
         "required": [
@@ -2847,7 +2852,8 @@
           "protected",
           "login_state",
           "project_id",
-          "scope"
+          "scope",
+          "flow"
         ]
       },
       "SiteTask": {
@@ -2863,7 +2869,8 @@
             "enum": [
               "analysis",
               "login",
-              "trial"
+              "trial",
+              "repair"
             ]
           },
           "state": {
@@ -3075,6 +3082,28 @@
           "current_time": {
             "type": "string",
             "format": "date-time"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "read",
+              "query"
+            ],
+            "description": "显式参数的执行模式。"
+          },
+          "requested_outputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "maxItems": 64
+          },
+          "relearn": {
+            "type": "boolean",
+            "default": false,
+            "description": "忽略已有流程，重新学习并独立重放核验。"
           }
         },
         "required": [],
@@ -3493,6 +3522,77 @@
         "required": [
           "expected_version",
           "model_endpoint_id"
+        ]
+      },
+      "SiteWorkflow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "unverified",
+              "learning",
+              "ready",
+              "repairing",
+              "needs_login",
+              "blocked"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "state",
+          "version",
+          "task_id",
+          "error",
+          "verified_at",
+          "attempts"
         ]
       }
     },

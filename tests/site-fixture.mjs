@@ -8,7 +8,13 @@ import {toolReply} from './model-tools-fixture.mjs';
 const escape=value=>String(value).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
 const json=(res,value)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
 const expired=new Set();
+const platformModelFailures=new Set();
 export const siteReplayAssetRequests=[];
+export const siteFlowVariants=new Map();
+export const siteAuthEvents=[];
+export const siteFlowModes=new Map();
+export const siteFlowEmptyTexts=new Map();
+export const siteFlowOutputLabels=new Map();
 export const expireSiteAccount=name=>expired.add(name);
 function model(input){
  const system=input.messages?.[0]?.content||'';
@@ -34,7 +40,7 @@ function model(input){
  let data;try{data=JSON.parse(input.messages.find(m=>m.role==='user').content);}catch{return {error:'bad input'};}
  if(system.includes('category_ids=[]')){
   const categories=data.categories.filter(c=>/weather|天气/i.test(c.name));
-  return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query,constraints:{}}]};
+  return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query.includes('workflow-original')?'Resolved target: '+data.query:data.query,constraints:{}}]};
  }
  if(system.includes('逐项判断全部给定网页')){const planned={pages:data.pages.map(p=>{
   if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
@@ -45,6 +51,7 @@ function model(input){
     return {parameters,constraints:{...parameters}};
    })};
  })};
+ for(const page of planned.pages)if(siteFlowOutputLabels.has(page.page_id))for(const query of page.queries)query.requested_outputs=siteFlowOutputLabels.get(page.page_id);
  if(data.query.includes('tool-schema-')){
   if(!data._correction||data.query.includes('tool-schema-repeat-invalid'))planned.pages[0].queries.push('requested_outputs');
   else if(data.query.includes('tool-schema-drop-valid'))planned.pages[0]={...planned.pages[0],applicable:false,reason:'Fixture deliberately drops prior queries',queries:[]};
@@ -57,25 +64,46 @@ function model(input){
   return {title:'Weather forecast',category:{name:'Weather',description:'Weather forecasts for a place and date'},country:'CN',auth_needed:false,fields,result_fields:['Temperature']};
  }
  if(system.includes('你在执行已授权的只读站点查询')){
+  if(data.query.includes('flow-fail-always'))return {error:'The fixture deliberately refuses this workflow'};
+  if(data.query.includes('flow-retry-once')&&!data.learning_feedback)return {error:'A transient first learning attempt'};
   const controls=data.observation.controls,results=data.observation.results;
   if(data.observation.url.includes('/site/date-context')){
    const place=results.find(r=>r.text.includes('全国')&&r.text.includes('广州'));
    const stamp=results.find(r=>r.text.startsWith('07:30更新'));
    const forecasts=results.filter(r=>/1日(?:白天|夜间)/.test(r.text)&&/°C/.test(r.text));
+   if(!forecasts.length&&data.observation.observation_window==='date_context')return {action:{action:'read'}};
    const detached=data.observation.url.includes('detached=1');
+   if(detached&&data.observation.observation_window==='date_context')return {action:{action:'read'}};
    const content=forecasts.map(r=>r.ref);
-   if(!detached||!data.verification_feedback)content.push(stamp.ref);
+   if(stamp&&!data.observation.url.includes('mode=overnight')&&(!detached||!data.verification_feedback))content.push(stamp.ref);
    return {action:{action:'finish'},facts:[{field:'city',value:'广州',ref:place.ref},{field:'date',value:'2026-12-01',ref:forecasts[0].ref}],content_refs:content,empty:false,empty_ref:null};
   }
   const condition=results.find(r=>r.text.startsWith('Query conditions:'));
   if(data.submission_id&&data.observation.query_pending)return {action:{action:'read'}};
+  if(data.submission_id&&data.observation.url.includes('/site/link-flow')){
+   const summary=results.find(r=>r.text.startsWith('Displaying ')),links=controls.filter(c=>c.tag==='a'&&c.label.startsWith('Series ')).slice(0,2);
+   return {action:{action:'finish'},facts:Object.entries(data.constraints).map(([field,value])=>({field,value,ref:summary.ref})),content_refs:links.map(c=>c.ref),empty:false,empty_ref:null};
+  }
+  if(data.submission_id&&condition&&data.observation.url.includes('/site/table-flow')){
+   const group=results.find(r=>r.collection_hint?.kind==='table_rows');
+   if(group)return {action:{action:'finish'},facts:Object.entries({...data.parameters,...data.constraints}).map(([field,value])=>({field,value,ref:condition.ref})),content_refs:[group.ref],empty:false,empty_ref:null};
+  }
   if(data.submission_id&&condition){
    const proof=/mode=proof_retry/.test(data.observation.url)&&!data.verification_feedback?results.find(r=>r.text.startsWith('Forecast value:')):condition;
    return {action:{action:'finish'},facts:Object.entries({...data.parameters,...data.constraints}).map(([field,value])=>({field,value,ref:proof.ref})),content_refs:results.filter(r=>/Query conditions:|Forecast value:|No results/i.test(r.text)).map(r=>r.ref),empty:results.some(r=>r.text==='No results'),empty_ref:results.find(r=>r.text==='No results')?.ref||null};
   }
-  if(!Object.keys(data.parameters).length)return {action:{action:'finish'},facts:[],content_refs:results.filter(r=>r.text.includes('Member forecast')).map(r=>r.ref),empty:false,empty_ref:null};
+  if(!Object.keys(data.parameters).length){
+   const member=results.filter(r=>r.text.includes('Member forecast'));
+   const selected=member.length?member:results.filter(r=>/Query conditions:|Forecast value:/i.test(r.text));
+   const facts=Object.entries(data.constraints||{}).map(([field,value])=>({field,value,ref:results.find(r=>r.text.includes(String(value)))?.ref}));
+   return {action:{action:'finish'},facts,content_refs:selected.map(r=>r.ref),empty:false,empty_ref:null};
+  }
   const fields=controls.filter(c=>Object.hasOwn(data.parameters,c.name)&&String(c.value)!==String(data.parameters[c.name]));
+  if(data.query.includes('flow-binding-correction')&&!data._correction){const field=controls.find(c=>c.name==='city');return {action:{action:'fill',ref:field.ref,value:String(data.parameters.city).toLowerCase()},parameter_refs:{city:data.parameters.city}};}
+  const writes=data._correction?.required_parameter_writes||(!data.query.includes('flow-default-date')?data.required_parameter_writes:[]);
+  if(writes?.length){const first=writes[0];return {action:{action:first.action,ref:first.ref,value:first.value},parameter_refs:{[first.field]:first.ref}};}
   if(fields.length)return {actions:fields.map(field=>({action:field.tag==='select'?'select':'fill',ref:field.ref,value:data.parameters[field.name]}))};
+  if(data.query.includes('flow-same-document')&&!data.verification_feedback?.retry_same_document)return {action:{action:'submit',ref:controls.find(c=>c.name==='forecast-submit')?.ref},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
   return {action:{action:'click',ref:controls.find(c=>c.name==='forecast-submit')?.ref,purpose:'submit'},parameter_refs:Object.fromEntries(controls.filter(c=>Object.hasOwn(data.parameters,c.name)).map(c=>[c.name,c.ref]))};
  }
  return {error:'Unknown site task'};
@@ -94,22 +122,61 @@ export async function siteHandler(req,res,url,input,raw){
    const user=input.messages?.find(m=>m.role==='user')?.content||'';
    let task;try{task=JSON.parse(user);}catch{}
    const name=input.tool_choice?.function?.name;
+   if(name==='oas_site_plan'&&task?.query?.includes('flow-plan-')){
+    const key='plan:'+task.query,always=/flow-plan-(down|denied)/.test(task.query);
+    if(always||!platformModelFailures.has(key)){
+     platformModelFailures.add(key);
+     if(/flow-plan-(reset|down)/.test(task.query)){res.destroy();return true;}
+     res.writeHead(task.query.includes('flow-plan-denied')?401:503,{'Content-Type':'application/json'});
+     res.end(JSON.stringify({error:{message:'Fixture planning backend failure'}}));return true;
+    }
+   }
+   if(name==='oas_site_step'&&task?.query?.includes('flow-platform-retry')&&!platformModelFailures.has(task.query)){
+    platformModelFailures.add(task.query);res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'Temporary model backend failure'}}));return true;
+   }
    if(name==='oas_site_step'&&task?.query?.includes('long-model-wait')&&!task.history?.length||name==='oas_site_plan'&&task?.query?.includes('cancel-long-model')){
     await new Promise(resolve=>{const timer=setTimeout(resolve,130000);res.once('close',()=>{clearTimeout(timer);resolve();});});
     if(res.destroyed)return true;
+   }
+   if(name==='oas_site_step'&&task?.query?.includes('flow-edit-race')&&!task.history?.length){
+    await new Promise(resolve=>{const timer=setTimeout(resolve,2000);res.once('close',()=>{clearTimeout(timer);resolve();});});if(res.destroyed)return true;
    }
    json(res,toolReply(input,value,{prompt_tokens:400,completion_tokens:100}));return true;
   }
  }
  if(!url.pathname.startsWith('/site/'))return false;
+ if(url.pathname==='/site/qr-only'){
+  res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<main aria-label="扫码登录"><h1>扫码登录</h1><img width="200" height="200" alt="扫码登录二维码" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2l8AAAAASUVORK5CYII="></main>');return true;
+ }
+ if(url.pathname==='/site/public-challenge'){
+  res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<main><h1>Human verification required</h1><div role="slider">Verify that you are human</div></main>');return true;
+ }
  if(url.pathname==='/site/flight-controls'){
   res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<main><h1>Flight search</h1><form method="get"><label>City<input name="city"></label><label>Date<input name="date" type="date"></label><div role="button" tabindex="0" aria-label="Adults">1 adult</div><button>Search</button></form></main>');return true;
  }
+ if(url.pathname==='/site/link-flow'){
+  const term=url.searchParams.get('term')||'',flow=url.searchParams.get('flow')||'links';
+  const links=term?Array.from({length:2},(_,i)=>'<li><a href="/site/series/'+encodeURIComponent(term)+'-'+(i+1)+'">Series '+escape(term)+' '+(i+1)+'</a></li>').join(''):'';
+  const body='<h1>Series search</h1><form role="search" action="/site/link-flow" method="get"><input type="hidden" name="flow" value="'+escape(flow)+'"><label>Search<input type="search" name="term" value="'+escape(term)+'"></label><button name="forecast-submit">Search</button></form><main id="link-results"><section><p>Displaying '+(term?2:0)+' series for '+escape(term||'none')+'.</p></section><section><ul>'+links+'</ul></section></main>';
+  res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<!doctype html><html><head><title>Series search</title></head><body>'+body+'</body></html>');return true;
+ }
+ if(url.pathname==='/site/table-result'){
+  const values=Object.fromEntries(url.searchParams),count=values.date==='2026-12-01'?344:values.date==='2026-11-30'?3:2;
+  json(res,{...values,rows:Array.from({length:count},(_,i)=>({city:values.city,date:values.mode==='wrong_all'||values.mode==='mixed'&&i===count-1?'2026-11-28':values.date,train:'Train-'+(i+1),fare:20+i}))});return true;
+ }
+ if(url.pathname==='/site/table-flow'){
+  const mode=siteFlowModes.get(url.searchParams.get('flow'))||'normal';
+  const body=`<h1>Rail result collection</h1><form role="search" id="query"><label>City<input name="city" value="OldTown"></label><label>Date<input type="date" name="date" value="2026-11-29"></label><button name="forecast-submit">Search</button></form>
+   <main><p id="conditions">Query conditions: OldTown | 2026-11-28</p><table><thead><tr><th>City</th><th>Date</th><th>Train</th><th>Fare</th></tr></thead><tbody id="rows"><tr><td>OldTown</td><td>2026-11-28</td><td>OLD_RESULT</td><td>999</td></tr></tbody></table></main>
+   <script>document.querySelector('#query').onsubmit=async e=>{e.preventDefault();const params=new URLSearchParams(new FormData(e.target));params.set('mode',${JSON.stringify(mode)});const data=await(await fetch('/site/table-result?'+params)).json();document.querySelector('#conditions').textContent='Query conditions: '+data.city+' | '+data.date;const body=document.querySelector('#rows');body.replaceChildren();for(const row of data.rows){const tr=document.createElement('tr');for(const key of ['city','date','train','fare']){const td=document.createElement('td');td.textContent=row[key];tr.append(td);}body.append(tr);}};</script>`;
+  res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<!doctype html><html><head><title>Rail result collection</title></head><body>'+body+'</body></html>');return true;
+ }
  if(url.pathname==='/site/date-context'){
-  const date=url.searchParams.get('mode')==='stale'?'2026-11-01':'2026-12-01';
+  const overnight=url.searchParams.get('mode')==='overnight';
+  const date=url.searchParams.get('mode')==='stale'?'2026-11-01':overnight?'2026-11-30':'2026-12-01';
   const stamp='<p>07:30更新 | 数据来源 中央气象台</p>',detached=url.searchParams.has('detached');
   const body=`<main><div class="crumbs"><a>全国</a> &gt; <a>广东</a> &gt; <a>广州</a></div>
-   <div><input type="hidden" name="forecast_internal_update_time" value="${date} 07:30"><ul><li><h1>1日白天</h1><p>多云 26°C</p></li><li><h1>1日夜间</h1><p>多云 17°C</p></li></ul>${detached?'':stamp}</div>${detached?stamp:''}
+   <div><input type="hidden" name="forecast_internal_update_time" value="${date} 07:30"><ul>${overnight?'<li><h1>30日夜间</h1><p>多云 17°C</p></li>':''}<li><h1>1日白天</h1><p>多云 26°C</p></li>${overnight?'':'<li><h1>1日夜间</h1><p>多云 17°C</p></li>'}</ul>${detached?'':stamp}</div>${detached?stamp:''}
    <aside><h1>周边地区 2026-12-01 07:30更新</h1><p>Nearby forecasts</p></aside></main>`;
   res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<html><head><title>广州今日天气</title></head><body>'+body+'</body></html>');return true;
  }
@@ -119,15 +186,18 @@ export async function siteHandler(req,res,url,input,raw){
   json(res,values);return true;
  }
  if(url.pathname==='/site/send-code'){
+  siteAuthEvents.push({path:url.pathname,method:req.method});
   json(res,{sent:true});return true;
  }
  if(url.pathname==='/site/login'&&req.method==='POST'){
+  siteAuthEvents.push({path:url.pathname,method:req.method});
   const values=new URLSearchParams(raw.toString());
   if(url.searchParams.has('agreement')&&values.get('terms')!=='on'){res.writeHead(403);res.end('Agreement missing');return true;}
   if(values.get('password')!=='site-test-password'&&values.get('otp')!=='246810'){res.writeHead(403);res.end('Invalid login');return true;}
   if(url.searchParams.has('slowlogin'))await new Promise(resolve=>setTimeout(resolve,700));
   res.writeHead(303,{'Set-Cookie':'oas_site_user='+encodeURIComponent(values.get('username')||'member')+'; Path=/site; Secure; HttpOnly; SameSite=Lax','Location':'/site/member?fresh=1'});res.end();return true;
  }
+ if(url.searchParams.has('entry'))siteAuthEvents.push({path:'login-entry',method:req.method});
  const member=['/site/member','/site/sso','/site/assist'].includes(url.pathname),cookieUser=decodeURIComponent((req.headers.cookie||'').match(/oas_site_user=([^;]+)/)?.[1]||''),user=expired.has(cookieUser)?'':cookieUser;
  if(!member){
   if(/oas_public_probe=used/.test(req.headers.cookie||'')){res.writeHead(500);res.end('Anonymous browser context leaked from a prior job');return true;}
@@ -151,6 +221,15 @@ export async function siteHandler(req,res,url,input,raw){
  if(member&&user)body+='<script>const contextValue='+JSON.stringify('context:'+user)+';if(new URL(location.href).searchParams.has("fresh"))sessionStorage.setItem("site_context",contextValue);if(window.opener){window.opener.sessionStorage.setItem("site_context",contextValue);window.opener.location="/site/member";window.close();}if(sessionStorage.getItem("site_context")!==contextValue)document.body.innerHTML="<h1>Session context missing</h1>";</script>';
  const replay=url.searchParams.get('replay'),assets=replay?'<link rel="stylesheet" href="/site/replay.css?case='+escape(replay)+'">':'';
  if(replay)body+='<aside class="archive-marker">Archive marker '+escape(replay)+'<img alt="Archive marker" src="/site/replay.png?case='+escape(replay)+'"></aside>';
+ if(member&&!user&&url.searchParams.has('header'))body='<header><a href="/site/member?header=1&entry=1">Sign in</a></header>'+body;
+ const emptyText=siteFlowEmptyTexts.get(url.searchParams.get('flow'));
+ if(emptyText)body=body.replaceAll('"No results"',JSON.stringify(emptyText));
+ const initialDate=url.searchParams.get('initial_date');
+ if(initialDate)body=body.replace('placeholder="YYYY-MM-DD"','value="'+escape(initialDate)+'" placeholder="YYYY-MM-DD"');
+ const mode=siteFlowModes.get(url.searchParams.get('flow'));
+ if(mode)body=body.replace('new URL(location.href).searchParams.get("mode")||"normal"',JSON.stringify(mode));
+ const variant=siteFlowVariants.get(url.searchParams.get('flow'));
+ if(variant)body=body.replaceAll('id="weather"','id="weather-flow-'+variant+'"').replaceAll('id="results"','id="results-flow-'+variant+'"').replaceAll('#weather','#weather-flow-'+variant).replaceAll('#results','#results-flow-'+variant);
  if(replay==='oversized')body+='<aside>'+('x'.repeat(2*1024*1024))+'</aside>';
  if(replay==='visual')body+='<svg width="30" height="30" aria-label="Visible chart"><rect width="30" height="30" fill="blue"/></svg>';
  if(replay==='private')body=body.replace('</article>','<p aria-hidden="true">Hidden aria member canary</p><div style="opacity:0"><p>Transparent member canary</p></div><details open><summary>Expanded section</summary><p>Expanded visible member marker</p></details></article>');

@@ -13,6 +13,7 @@ struct LoginAuthority {
     task: Uuid,
     session_hash: Option<String>,
     opening: bool,
+    automatic: bool,
 }
 impl SiteAuthority {
     pub(crate) fn for_invocation(
@@ -40,6 +41,17 @@ impl SiteAuthority {
                 task: Uuid::parse_str(task).map_err(|_| missing())?,
                 session_hash: None,
                 opening: true,
+                automatic: handle["automatic_login"] == true,
+            })
+        } else if handle["manual"] == true && handle["automatic_login"] == true {
+            Some(LoginAuthority {
+                task: handle["_task"]
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(missing)?,
+                session_hash: None,
+                opening: false,
+                automatic: true,
             })
         } else if handle["manual"] == true {
             let task = handle["_task"]
@@ -53,6 +65,7 @@ impl SiteAuthority {
                 task,
                 session_hash: Some(session.to_owned()),
                 opening: false,
+                automatic: false,
             })
         } else {
             None
@@ -80,6 +93,11 @@ impl SiteAuthority {
                 .bind(caller).fetch_optional(&mut *tx).await.map_err(db)?.ok_or_else(missing)?;
         }
         if let Some(login) = &self.login {
+            if login.automatic {
+                sqlx::query_scalar::<_,Uuid>("SELECT id FROM site_tasks WHERE id=$1 AND project_id IS NOT DISTINCT FROM $2 AND kind IN ('trial','repair') AND state='running' AND expires_at>now() FOR SHARE")
+                    .bind(login.task).bind(caller).fetch_optional(&mut *tx).await.map_err(db)?.ok_or_else(missing)?;
+                return Ok(());
+            }
             sqlx::query_scalar::<_,Uuid>("SELECT t.id FROM site_tasks t JOIN sessions s ON s.token_hash=t.creator_session_hash AND s.username=t.administrator AND s.expires_at>now() WHERE t.id=$1 AND t.project_id IS NOT DISTINCT FROM $2 AND t.kind='login' AND t.expires_at>now() AND (($3 AND t.state IN ('pending','running')) OR (NOT $3 AND t.state='waiting_user' AND s.token_hash=$4)) FOR SHARE OF t,s")
                 .bind(login.task).bind(caller).bind(login.opening).bind(&login.session_hash)
                 .fetch_optional(&mut *tx).await.map_err(db)?.ok_or_else(missing)?;

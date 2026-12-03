@@ -41,13 +41,15 @@ function oasSiteEvents(url){
   return [...oasSiteMark.receipts,...oasSiteNetwork].sort((a,b)=>a.sequence-b.sequence);
 }
 const oasSiteParameterEqual=(actual,planned)=>actual===planned||typeof planned==='number'&&typeof actual==='string'&&actual.trim()!==''&&Number(actual)===planned;
+const oasSiteParameterDisplay=control=>control?.options?.find(o=>o.value===control.value)?.label||
+  (['radio','checkbox'].includes(control?.type)&&control.checked===true?control.label:control?.value);
 function oasSiteParameterControl(controls,field,value,reference){
-  const available=controls.filter(c=>!c.disabled);
+  const available=controls.filter(c=>!c.disabled&&(!['radio','checkbox'].includes(c.type)||c.checked===true));
   if(typeof reference==='string')return available.find(c=>c.ref===reference);
   const named=available.filter(c=>c.name===field);
   if(named.length===1)return named[0];
-  const candidates=available.filter(c=>!['radio','checkbox'].includes(c.type)||c.checked).filter(c=>{
-    const display=c.options?.find(o=>o.value===c.value)?.label;
+  const candidates=available.filter(c=>{
+    const display=oasSiteParameterDisplay(c);
     return oasSiteParameterEqual(c.value,value)||display===value;
   });
   return candidates.length===1?candidates[0]:undefined;
@@ -240,7 +242,7 @@ async function oasSiteBackground(command,args) {
     }
     const parameter_evidence=Object.entries(args.parameters||{}).map(([field,value])=>{
       const control=oasSiteParameterControl(state.controls,field,value,args.parameter_refs?.[field]);
-      const display=control?.options?.find(o=>o.value===control.value)?.label||control?.label;
+      const display=oasSiteParameterDisplay(control);
       return {field,planned:value,ref:control?.ref,actual:control?.value,display_value:display,matched:oasSiteParameterEqual(control?.value,value)||display===value};
     });
     oasSiteMark={id:args.id,url:state.url,planned_parameters:args.parameters||{},parameter_evidence,evidence_values,kind:target_url?'navigation':'form',target_url,receipts:[],sequence:oasSiteNetworkSequence,start_sequence:oasSiteStartSequence,document_id:state.document_id,revision:state.revision,

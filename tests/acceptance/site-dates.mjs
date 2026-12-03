@@ -1,6 +1,6 @@
 import {test,before,after} from 'node:test';
 import {assert} from './proof.mjs';
-import {setup,close,admin,project,upstream,sleep} from './context.mjs';
+import {setup,close,admin,project,upstream,sleep,recorded} from './context.mjs';
 
 let made,category;
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
@@ -15,7 +15,7 @@ before(async()=>{
 after(close);
 
 test('Firefox verifies scoped dates, recovers from an unrelated time note and rejects another month beside a fresh module',async()=>{
- for(const scenario of [{suffix:'',stale:false},{suffix:'?detached=1',stale:false,detached:true},{suffix:'?mode=stale',stale:true}]){
+ for(const scenario of [{suffix:'',stale:false},{suffix:'?detached=1',stale:false,detached:true},{suffix:'?mode=overnight',stale:false,overnight:true},{suffix:'?mode=stale',stale:true}]){
   const page=await admin(path('pages'),{name:'广州今日天气',url:upstream+'/site/date-context'+scenario.suffix,category_id:category.id,country:'CN',fields:[],protected:false,enabled:true,account_id:null},'POST',201);
   let task=await admin(path('trials'),{page_id:page.id,query:'今天天气怎么样',region:'中国 广东 广州',current_time:'2026-12-01T01:06:02Z'},'POST',202);
   for(let n=0;n<300&&['pending','running'].includes(task.state);n++){
@@ -27,12 +27,19 @@ test('Firefox verifies scoped dates, recovers from an unrelated time note and re
    assert.equal(task.error.details.queries[0].constraints.date,'2026-12-01');
   }else{
    assert.equal(task.result.verified,true);
-   assert.ok(task.result.result.body.includes('2026-12-01 07:30'));
+   assert.ok(task.result.result.body.includes(scenario.overnight?'Source timestamp: 2026-11-30 07:30':'2026-12-01 07:30'));
+   if(scenario.overnight){
+    assert.ok(!task.result.result.body.includes('2026-12-01 07:30'),'publication time is not shifted to the next day');
+    assert.ok(!task.result.result.body.includes('30日夜间'),'the previous date is excluded from delivered forecast records');
+    assert.equal(task.result.result.facts.find(f=>f.field==='date').date_context.source_date,'2026-11-30');
+   }
    assert.ok(task.result.result.body.includes('26°C'));
    assert.ok(!task.result.result.body.includes('周边地区'));
    assert.equal(task.result.result.facts.find(f=>f.field==='date').date_context.date,'2026-12-01');
    if(scenario.detached){
-    assert.equal(task.result.verification_retries,1,'the first unrelated note must be rejected before correction');
+    await recorded(task.id);const exported=await admin('requests/'+task.id+'/export');
+    assert.ok(exported.payloads.some(p=>p.span.stage==='site_step'&&p.input.observation_window==='full'),'an explicit read expands the model view rather than repeatedly hiding other modules');
+    assert.ok(exported.payloads.some(p=>p.span.stage==='site_step'&&p.input.verification_feedback),'the learning phase rejects the unrelated note before a fresh independent replay');
     assert.ok(!task.result.result.body.includes('数据来源'),'the unqualified note is removed while its scoped timestamp remains');
    }
   }

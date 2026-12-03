@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {writeFile,mkdir} from 'node:fs/promises';
 import {secureSiteFixture,expireSiteAccount} from '../site-fixture.mjs';
 import {recordBrowserRuntime} from '../resources.mjs';
-import {base,upstream,cookie,setup,close,admin,project,business,recorded,sleep,sql} from './context.mjs';
+import {base,upstream,cookie,setup,close,admin,project,business,recorded,sleep,sql,learnWorkflow} from './context.mjs';
 const require=createRequire(new URL('../../web/package.json',import.meta.url));
 const {chromium}=require('playwright-core');
 let tls,made,category,savedPage,member,account,browser;
@@ -37,7 +37,7 @@ async function waitWorkers(expected){
 }
 const pageInput=(name,url,country='CN',extra={})=>({name,url,category_id:category.id,country,fields,protected:false,enabled:true,account_id:null,allowed_origins:[],...extra});
 const edit=(value,extra={})=>{
- const {id,version,project_id,scope,created_at,updated_at,login_state,verified_at,has_secret,credential_version,page_count,pages,...body}=value;
+ const {id,version,project_id,scope,created_at,updated_at,login_state,verified_at,has_secret,credential_version,page_count,pages,flow,...body}=value;
  return {...body,expected_version:version,...extra};
 };
 before(async()=>{
@@ -76,10 +76,13 @@ test('Plan 3 page analysis uses real Firefox, atomic review confirmation and opt
 });
 
 test('Plan 3 routes all applicable country pages and executes multiple dates without ordinary search',async()=>{
+ for(const page of (await admin(path('catalog'))).pages)await learnWorkflow(made.project.id,page,{query:'Beijing weather two dates'});
  const jp=await admin(path('pages'),pageInput('Tokyo weather',upstream+'/site/japan','JP'),'POST',201);
- await admin(path('pages'),pageInput('Global weather',upstream+'/site/default',''),'POST',201);
- await admin(path('pages'),pageInput('Unsupported station form',upstream+'/site/station','CN',{fields:[{key:'station',label:'Station',type:'text',required:true}]}),'POST',201);
- await admin(path('pages'),pageInput('Numeric place identifier',upstream+'/site/numeric','CN',{fields:[{key:'city',label:'Place identifier',type:'number',required:true}]}),'POST',201);
+ const globalPage=await admin(path('pages'),pageInput('Global weather',upstream+'/site/default',''),'POST',201);
+ const station=await admin(path('pages'),pageInput('Unsupported station form',upstream+'/site/station','CN',{fields:[{key:'station',label:'Station',type:'text',required:true}]}),'POST',201);
+ const numeric=await admin(path('pages'),pageInput('Numeric place identifier',upstream+'/site/numeric','CN',{fields:[{key:'city',label:'Place identifier',type:'number',required:true}]}),'POST',201);
+ await learnWorkflow(made.project.id,jp,{query:'Tokyo weather'});await learnWorkflow(made.project.id,globalPage,{query:'Tokyo weather'});
+ for(const page of [station,numeric])await learnWorkflow(made.project.id,page,{query:'Read the displayed Beijing forecast',mode:'read',parameters:{},constraints:{city:'Beijing',date:'2026-11-29'}});
  const started=Date.now(),result=await business(made,'summary',{query:'Beijing weather for two dates',region:'US',current_time:'2026-11-29T10:00:00+08:00'});
  assert.ok(Date.now()-started<45500);
  await recorded(result.request_id);
@@ -106,6 +109,7 @@ test('Plan 3 routes all applicable country pages and executes multiple dates wit
 
 test('Plan 3 a slow applicable source yields verified partial results within the common deadline',async()=>{
  const slow=await admin(path('pages'),pageInput('Slow weather',upstream+'/site/weather?mode=slow','CN'),'POST',201);
+ await learnWorkflow(made.project.id,slow);
  const started=Date.now(),answer=await business(made,'list',{query:'Beijing weather'});
  assert.equal(answer.status,'partial');assert.ok(answer.data.items.length);
  check('P37.deadline',()=>assert.ok(Date.now()-started<15500));
@@ -122,7 +126,8 @@ test('Plan 3 trial rejects mismatched and stale receipts, explicit zero results 
  check('P33.empty',()=>{assert.equal(empty.result.result.empty,true);assert.equal(empty.result.verified,true);});
  const retryPage=await admin(path('pages'),pageInput('Proof correction',upstream+'/site/weather?mode=proof_retry','CN'),'POST',201);
  const corrected=await waitTask(await start('trials',{page_id:retryPage.id,query:'Beijing weather'}));
- assert.equal(corrected.result.verified,true);assert.equal(corrected.result.verification_retries,1);
+ assert.equal(corrected.result.verified,true);await recorded(corrected.id);
+ assert.ok((await admin('requests/'+corrected.id+'/export')).payloads.some(p=>p.span.stage==='site_step'&&p.input.verification_feedback),'the learning phase corrects its original result evidence before independent replay');
  await admin(path('pages/')+retryPage.id+'?expected_version='+retryPage.version,undefined,'DELETE');
  const mixed=await admin(path('pages'),pageInput('Mixed date outcomes',upstream+'/site/weather?mode=partial_trial','CN'),'POST',201);
  const partial=await waitTask(await start('trials',{page_id:mixed.id,query:'Beijing weather two dates'}));
@@ -136,14 +141,16 @@ test('Plan 3 trial rejects mismatched and stale receipts, explicit zero results 
  assert.equal(mixedZero.result.verified,true);assert.equal(mixedZero.result.queries.filter(q=>q.result.empty).length,1);
  await admin(taskPath(mixedZero.id)+'/method',{},'POST',409);
  await admin(path('pages/')+zeroGroup.id+'?expected_version='+zeroGroup.version,undefined,'DELETE');
+ const failedIds=[];
  for(const mode of ['wrong','stale']){
   const page=await admin(path('pages'),pageInput('Mismatch '+mode,upstream+'/site/weather?mode='+mode,'CN'),'POST',201);
   let task=await start('trials',{page_id:page.id,query:'Beijing weather'});
   for(let n=0;n<500&&!['error','complete'].includes(task.state);n++){await sleep(150);task=await admin(taskPath(task.id));}
   assert.equal(task.state,'error');assert.ok(['SITE_RESULT_UNVERIFIED','SITE_STALE_RESULT','SITE_CONDITION_MISMATCH'].includes(task.error.code),JSON.stringify(task.error));
+  failedIds.push(task.id);
   await admin(path('pages/')+page.id+'?expected_version='+page.version,undefined,'DELETE');
  }
- check('P33.stale',()=>assert.equal(sql("SELECT count(*) FROM site_tasks WHERE kind='trial' AND state='error' AND project_id='"+made.project.id+"'"),'2'));
+ check('P33.stale',()=>assert.equal(sql("SELECT count(*) FROM site_tasks WHERE state='error' AND id IN ("+failedIds.map(id=>"'"+id+"'").join(',')+")"),'2'));
 });
 
 test('Plan 3 human login, encrypted profile reuse, leases, revocation and history access gates',async()=>{
@@ -269,5 +276,5 @@ test('Plan 3 SMS, SSO popup, independent accounts, cancellation and process rest
  expireSiteAccount('sms-member');
  let expired=await start('trials',{page_id:guestPage.id,query:'Beijing weather'});
  for(let n=0;n<200;n++){expired=await admin(taskPath(expired.id));if(expired.state==='error')break;await sleep(100);}
- check('P36.expiry',()=>{assert.equal(expired.error.code,'SITE_LOGIN_REQUIRED');assert.equal(sql("SELECT state FROM site_sessions WHERE account_id='"+guest.id+"'"),'expired');});
+ check('P36.expiry',()=>{assert.equal(expired.error.code,'SITE_LOGIN_REQUIRES_USER');assert.equal(sql("SELECT state FROM site_sessions WHERE account_id='"+guest.id+"'"),'expired');});
 });

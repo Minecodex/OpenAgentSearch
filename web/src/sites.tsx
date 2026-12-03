@@ -23,6 +23,7 @@ import { SiteEditor } from "./site-editor";
 import { SiteAnalysis } from "./site-analysis";
 import { SiteLogin } from "./site-login";
 import { SiteTrial } from "./site-trial";
+import { SiteFlowStatus } from "./site-flow-status";
 import { cancelSiteTask, startSiteTask } from "./site-task";
 import { sitePath, sitePageInput, type SiteCatalog, type SitePage, type SiteScope } from "./site-types";
 
@@ -50,6 +51,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
     queryKey: catalogKey,
     queryFn: () => api(sitePath(project) + "/site-catalog"),
     enabled: canUse,
+    refetchInterval: query => query.state.data?.pages.some(page => ["learning", "repairing"].includes(page.flow?.state || "")) ? 1000 : false,
   });
   const data = catalog.data || empty;
   const [selected, setSelected] = useState("");
@@ -288,11 +290,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
                                 </span>
                               ))}
                             </div>
-                            {page.method && (
-                              <small className="row-sub">
-                                {t("已有验证方法", "Verified method available")}
-                              </small>
-                            )}
+                            <SiteFlowStatus page={page} project={project} changed={() => void catalog.refetch()} />
                           </DataTable.Cell>
                           <DataTable.Cell>
                             <SiteCountry
@@ -323,7 +321,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
                           <DataTable.Cell>
                             <div className="site-enabled-control">
                               <Toggle small hideLabel label={t("启用网页", "Enable webpage") + " " + page.name}
-                                value={page.enabled} change={enabled => void updatePage(page, { enabled })} disabled={!!savingPage} />
+                                value={page.enabled} change={enabled => void updatePage(page, { enabled })} disabled={!!savingPage || page.flow?.state !== "ready"} />
                               <span>{page.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}</span>
                             </div>
                           </DataTable.Cell>
@@ -334,7 +332,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
                                   <Btn
                                     small
                                     onPress={() => void beginLogin(page)}
-                                    disabled={busy || !!savingPage || !page.enabled}
+                                    disabled={busy || !!savingPage || ["learning", "repairing"].includes(page.flow?.state || "")}
                                   >
                                     {page.login_state === "authenticated"
                                       ? t("核验登录", "Verify sign-in")
@@ -351,7 +349,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
                                     {t("绑定账号", "Bind account")}
                                   </Btn>
                                 ))}
-                              <Btn small onPress={() => setTrial(page)} disabled={!!savingPage || !page.enabled}>
+                              <Btn small onPress={() => setTrial(page)} disabled={!!savingPage || ["learning", "repairing"].includes(page.flow?.state || "")}>
                                 {t("试查", "Trial")}
                               </Btn>
                               <Btn

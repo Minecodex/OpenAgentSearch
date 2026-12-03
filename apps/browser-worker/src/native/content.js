@@ -6,6 +6,7 @@ function oasIdentity() {
   return state;
 }
 browser.runtime.onMessage.addListener(message => {
+  try {
   const identity=oasIdentity();
   const args=message.args||{};
   if(message.op==='site_evidence')return Promise.resolve({...identity,...oasSiteVerifiedEvidence(args)});
@@ -46,4 +47,14 @@ browser.runtime.onMessage.addListener(message => {
     return Promise.resolve(layout);
   }
   throw Error('INVALID_ACTION');
+  } catch(error) {
+    if(/^(?:SITE_|BROWSER_|ENDPOINT_|ACCESS_|UPSTREAM_|SEARCH_|CONTENT_|URL_|INVALID_)[A-Z0-9_]+$/.test(String(error?.message||'')))throw error;
+    const kind=['TypeError','ReferenceError','SyntaxError','RangeError','SecurityError'].includes(error?.name)?error.name.toUpperCase():'ERROR';
+    const file=String(error?.fileName||'').split('/').at(-1);
+    const scope=['site-dom.js','site-archive.js','site-auth.js','content.js'].includes(file)?file.replace(/\.js$/,'').replaceAll('-','_').toUpperCase():'CONTENT';
+    const line=Number.isInteger(error?.lineNumber)?error.lineNumber:0;
+    // Exception messages can contain page values or credentials. Expose only
+    // bounded script identity and numeric location for unexpected failures.
+    throw Error('SITE_SCRIPT_'+kind+'_'+scope+'_'+line);
+  }
 });

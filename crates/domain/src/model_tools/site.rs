@@ -1,12 +1,98 @@
 use super::*;
 
-fn action() -> Value {
-    let variants = vec![
-        object(&[
-            ("action", choice(&["fill", "select"])),
-            ("ref", text()),
-            ("value", scalar()),
-        ]),
+fn enumeration(values: Vec<Value>) -> Value {
+    json!({"type":"string","enum":values})
+}
+fn action(input: &Value) -> Value {
+    let parameters = input["parameters"].as_object();
+    let keys = parameters
+        .into_iter()
+        .flatten()
+        .map(|(key, _)| json!(key))
+        .collect::<Vec<_>>();
+    let controls = input["observation"]["controls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| crate::site_view::is_parameter_control(c))
+        .filter(|c| {
+            c["allowed_actions"]
+                .as_array()
+                .is_none_or(|actions| !actions.is_empty())
+        })
+        .filter(|c| crate::site_flow::locator(&input["observation"], &c["ref"]).is_ok())
+        .collect::<Vec<_>>();
+    let refs = controls
+        .iter()
+        .filter_map(|c| c["ref"].as_str().map(|s| json!(s)))
+        .collect::<Vec<_>>();
+    let mut values = Vec::new();
+    for kind in ["string", "number"] {
+        let candidates = parameters
+            .into_iter()
+            .flatten()
+            .map(|(_, value)| value)
+            .filter(|v| {
+                if *v == "[REDACTED]" {
+                    return false;
+                }
+                if kind == "string" {
+                    v.is_string()
+                } else {
+                    v.is_number()
+                }
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut choices = Vec::new();
+        for value in candidates {
+            if !choices.contains(&value) {
+                choices.push(value);
+            }
+        }
+        if !choices.is_empty() {
+            values.push(json!({"type":kind,"enum":choices}));
+        }
+    }
+    let binding = if keys.is_empty() || refs.is_empty() {
+        json!({"type":"null"})
+    } else {
+        let mut entries = array(object(&[
+            ("key", enumeration(keys)),
+            ("value", enumeration(refs.clone())),
+        ]));
+        entries["maxItems"] = json!(64);
+        nullable(entries)
+    };
+    let mut fill_variants = Vec::new();
+    if !values.is_empty() {
+        for operation in ["fill", "select"] {
+            let targets = controls
+                .iter()
+                .filter(|c| {
+                    c["allowed_actions"].as_array().map_or_else(
+                        || {
+                            if operation == "select" {
+                                c["tag"] == "select"
+                            } else {
+                                c["tag"] != "select" && c["readonly"] != true
+                            }
+                        },
+                        |actions| actions.iter().any(|a| a == operation),
+                    )
+                })
+                .filter_map(|c| c["ref"].as_str().map(|s| json!(s)))
+                .collect::<Vec<_>>();
+            if !targets.is_empty() {
+                fill_variants.push(object(&[
+                    ("action", choice(&[operation])),
+                    ("ref", enumeration(targets)),
+                    ("value", json!({"anyOf":values})),
+                ]));
+            }
+        }
+    }
+    let mut variants = vec![
         object(&[
             ("action", choice(&["click"])),
             ("ref", text()),
@@ -21,16 +107,10 @@ fn action() -> Value {
         object(&[("action", choice(&["navigate"])), ("url", text())]),
     ];
     // Finish is a separate result variant requiring evidence, never a bare action.
-    let mut batch = array(variants[0].clone());
-    batch["minItems"] = json!(1);
-    batch["maxItems"] = json!(8);
+    variants.extend(fill_variants.iter().cloned());
     let single = object(&[
         ("action", json!({"anyOf":variants})),
-        ("parameter_refs", nullable(entries(text()))),
-    ]);
-    let batch = object(&[
-        ("actions", batch),
-        ("parameter_refs", nullable(entries(text()))),
+        ("parameter_refs", binding.clone()),
     ]);
     let finish = object(&[
         ("action", object(&[("action", choice(&["finish"]))])),
@@ -46,9 +126,16 @@ fn action() -> Value {
         ("empty", boolean()),
         ("empty_ref", nullable(text())),
     ]);
-    json!({"anyOf":[single,batch,finish]})
+    let mut results = vec![single, finish];
+    if !fill_variants.is_empty() {
+        let mut batch = array(json!({"anyOf":fill_variants}));
+        batch["minItems"] = json!(1);
+        batch["maxItems"] = json!(8);
+        results.push(object(&[("actions", batch), ("parameter_refs", binding)]));
+    }
+    json!({"anyOf":results})
 }
-pub(super) fn schema(task: &str) -> Result<Value> {
+pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
     let success = match task {
         "site_understand" => object(&[
             ("category_ids", array(text())),
@@ -105,7 +192,7 @@ pub(super) fn schema(task: &str) -> Result<Value> {
             ),
             ("result_fields", array(text())),
         ]),
-        "site_step" => action(),
+        "site_step" => action(input),
         "site_login_step" => {
             return Ok(object(&[
                 (

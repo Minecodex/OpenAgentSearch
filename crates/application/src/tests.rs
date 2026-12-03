@@ -316,7 +316,7 @@ async fn ordinary_search_cards_are_list_material_and_scored_inline_sources_for_s
         .1;
     assert!(synthesis.to_string().contains("12 mm"));
 }
-fn snapshot() -> Snapshot {
+pub(crate) fn snapshot() -> Snapshot {
     let project=serde_json::from_value(json!({"id":"project","name":"Test","rewrite_count":0,"search_pools":[["search"]],"reader_pools":[["reader"]],"model_endpoint_id":"model"})).unwrap();
     let endpoints=[("search","search"),("reader","reader"),("model","model")].into_iter().map(|(id,kind)|serde_json::from_value(json!({"id":id,"kind":kind,"name":id,"provider":"test","adapter":"test","base_url":null,"timeout_ms":1000,"max_concurrency":10,"rpm":100,"version":1,"availability":"available","managed_by":"administrator","has_secret":false,"last_test":null,"options":{}})).unwrap()).collect();
     Snapshot {

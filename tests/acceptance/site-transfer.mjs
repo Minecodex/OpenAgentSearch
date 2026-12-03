@@ -5,7 +5,7 @@ import {createCipheriv,randomBytes} from 'node:crypto';
 import {secureSiteFixture} from '../site-fixture.mjs';
 import {resourceFlags,recordBrowserRuntime} from '../resources.mjs';
 import {assert,check} from './proof.mjs';
-import {setup,close,admin,project,sql,sleep} from './context.mjs';
+import {setup,close,admin,project,sql,sleep,recorded} from './context.mjs';
 let tls;
 before(async()=>{await setup();tls=await secureSiteFixture();});
 after(()=>{tls?.closeAllConnections();tls?.close();close();});
@@ -18,7 +18,7 @@ async function workers(count){
  }
  assert.fail('Worker transfer did not settle at '+count+' ready workers');
 }
-test('encrypted login profile transfers to another worker and unusable snapshots require a fresh login',async()=>{
+test('encrypted login profile transfers to another worker and unusable snapshots recover through a fresh password login',async()=>{
  const first=process.env.OAS_TEST_BROWSER,second=process.env.OAS_TEST_TRANSFER_BROWSER,api=process.env.OAS_TEST_SERVER;
  assert.match(first||'',/^oas-local-[a-f0-9]{8}-browser$/);
  assert.equal(second,first+'-transfer');assert.equal(api,first.replace(/-browser$/,'-api'));
@@ -69,13 +69,13 @@ test('encrypted login profile transfers to another worker and unusable snapshots
   const value=Buffer.from(JSON.stringify(Buffer.from('invalid browser archive').toString('base64')));
   const encrypted=Buffer.concat([nonce,cipher.update(value),cipher.final(),cipher.getAuthTag()]);
   sql("UPDATE site_sessions SET profile=decode('"+encrypted.toString('hex')+"','hex') WHERE account_id='"+account.id+"'");
-  const broken=await task('trials',{page_id:page.id,query:'Beijing weather'},'error');
+  const recovered=await task('trials',{page_id:page.id,query:'Beijing weather'});
+  await recorded(recovered.id);const history=await admin('requests/'+recovered.id+'/export');
   check('P40.restore_failure',()=>{
-   assert.equal(broken.error.code,'SITE_LOGIN_REQUIRED');
-   assert.equal(broken.error.details.queries[0].error.details.cause,'SITE_PROFILE_RESTORE_FAILED');
-   assert.match(broken.error.message,/登录|sign.in|reauthentication/i);
-   assert.equal(sql("SELECT state FROM site_sessions WHERE account_id='"+account.id+"'"),'expired');
-   assert.equal(sql("SELECT profile IS NULL AND lease_id IS NULL FROM site_sessions WHERE account_id='"+account.id+"'"),'t');
+   assert.equal(recovered.result.verified,true);
+   assert.ok(history.payloads.some(p=>p.input?.learning_feedback?.details?.cause==='SITE_PROFILE_RESTORE_FAILED'),'the invalid archive is rejected before password recovery');
+   assert.equal(sql("SELECT state FROM site_sessions WHERE account_id='"+account.id+"'"),'authenticated');
+   assert.equal(sql("SELECT profile IS NOT NULL AND lease_id IS NULL FROM site_sessions WHERE account_id='"+account.id+"'"),'t');
   });
  }finally{
   try{

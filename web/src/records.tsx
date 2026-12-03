@@ -745,7 +745,7 @@ export function Trace() {
           isTest
             ? t("功能测试", "Capability test")
             : meta.origin === "administrator"
-              ? "POST /admin/v1/" + (meta.project_id ? "projects/{project}/" : "") + (meta.operation === "site_analysis" ? "site-analysis" : "site-trials")
+              ? meta.operation === "site_repair" ? t("后台查询流程修复", "Background workflow repair") : "POST /admin/v1/" + (meta.project_id ? "projects/{project}/" : "") + (meta.operation === "site_analysis" ? "site-analysis" : "site-trials")
               : "POST /v1/search/" + meta.operation,
           meta.project_name || (meta.origin === "administrator" && !meta.project_id ? t("公共资源", "Public resources") : isTest ? t("独立测试", "Standalone test") : ""),
         ]

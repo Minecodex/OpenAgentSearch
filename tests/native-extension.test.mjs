@@ -412,6 +412,25 @@ test('submission parameter mapping infers a unique filled control and leaves amb
  assert.equal(mark.parameter_evidence[0].ref,undefined);
 });
 
+test('an explicit parameter reference cannot certify an unchecked or disabled query option',async()=>{
+ const state={url:'https://query.example/',document_id:'doc',controls:[{ref:'cn',name:'market',type:'radio',value:'CN',checked:false},{ref:'us',name:'market',type:'radio',value:'US',checked:true}],results:[]};
+ const context=vm.createContext({Date,Map,Set,URL,URLSearchParams,TextDecoder,browser:{runtime:{onMessage:{addListener(){}}},webRequest:{onHeadersReceived:{addListener(){}},onBeforeRequest:{addListener(){}},onCompleted:{addListener(){}}}},message:async()=>structuredClone(state)});
+ vm.runInContext(siteBackground,context);vm.runInContext('oasSiteTab=7',context);const call=vm.runInContext('oasSiteBackground',context);
+ const mark=()=>call({op:'site_mark'},{id:'selection',parameters:{market:'CN'},parameter_refs:{market:'cn'}});
+ assert.equal((await mark()).parameter_evidence[0].matched,false);
+ state.controls[0].checked=true;state.controls[1].checked=false;assert.equal((await mark()).parameter_evidence[0].matched,true);
+ state.controls[0].type='checkbox';state.controls[0].checked=false;assert.equal((await mark()).parameter_evidence[0].matched,false);
+ state.controls[0].checked=true;state.controls[0].disabled=true;assert.equal((await mark()).parameter_evidence[0].matched,false);
+});
+
+test('an input label cannot substitute for its actual submitted value while selected option labels remain valid',async()=>{
+ const state={url:'https://query.example/',document_id:'doc',controls:[{ref:'city',name:'city',type:'text',value:'Beijing',label:'City'},{ref:'country',name:'country',tag:'select',value:'CN',label:'Country',options:[{value:'CN',label:'China'}]}],results:[]};
+ const context=vm.createContext({Date,Map,Set,URL,URLSearchParams,TextDecoder,browser:{runtime:{onMessage:{addListener(){}}},webRequest:{onHeadersReceived:{addListener(){}},onBeforeRequest:{addListener(){}},onCompleted:{addListener(){}}}},message:async()=>structuredClone(state)});
+ vm.runInContext(siteBackground,context);vm.runInContext('oasSiteTab=7',context);const call=vm.runInContext('oasSiteBackground',context);
+ const wrong=await call({op:'site_mark'},{id:'label',parameters:{city:'City'},parameter_refs:{city:'city'}});assert.equal(wrong.parameter_evidence[0].matched,false);assert.equal(wrong.parameter_evidence[0].display_value,'Beijing');
+ const select=await call({op:'site_mark'},{id:'option',parameters:{country:'China'},parameter_refs:{country:'country'}});assert.equal(select.parameter_evidence[0].matched,true);assert.equal(select.parameter_evidence[0].display_value,'China');
+});
+
 test('failed proof suggests only visible result nodes that actually match the required condition',()=>{
  const {context}=observationFixture();
  const wrong=observationNode('P','2026-11-30'),right=observationNode('P','Date: 2026-12-01');
@@ -422,9 +441,9 @@ test('failed proof suggests only visible result nodes that actually match the re
  assert.equal(evidence.mismatches[0].candidates.length,1);
 });
 
-function observationFixture(custom=[],rows=[],focused=null){
+function observationFixture(custom=[],rows=[],focused=null,owned={}){
  const context=vm.createContext({oasDocument:'doc',innerWidth:1440,innerHeight:1000,location:{href:'https://weather.example/'},window:{},
-  document:{readyState:'complete',title:'Weather',activeElement:focused,addEventListener(){},querySelectorAll:selector=>selector==='div,span,li'?custom:selector.startsWith('h1,h2,h3,p,')?rows.filter(node=>node.matches(selector.split(',').map(s=>s.trim().split(/[ >]+/).at(-1)).join(','))):selector.startsWith('input:not')&&focused?[focused]:[]},
+  document:{readyState:'complete',title:'Weather',activeElement:focused,addEventListener(){},getElementById:id=>owned[id]||null,querySelectorAll:selector=>selector==='div,span,li'?custom:selector.startsWith('h1,h2,h3,p,')?rows.filter(node=>node.matches(selector.split(',').map(s=>s.trim().split(/[ >]+/).at(-1)).join(','))):selector.startsWith('input:not')&&focused?[focused]:[]},
   MutationObserver:class{observe(){}},getComputedStyle:()=>({visibility:'visible',display:'block',cursor:'pointer'})});
  vm.runInContext(readFileSync(new URL('../apps/browser-worker/src/native/site-dom.js',import.meta.url),'utf8'),context);
  return {context,observe:()=>vm.runInContext('oasSiteObserve',context)({})};
@@ -461,7 +480,9 @@ test('semantic address text is observable and exact autocomplete candidates stay
  assert.ok(observe().results.some(r=>r.text.includes('SE1 8SW')),'semantic address text must be available as result evidence');
  const field=observationNode('INPUT','');field.type='text';field.value='上海虹桥';
  const candidate=observationNode('DIV','上海虹桥\nshanghaihongqiao');
- const observed=observationFixture([...Array.from({length:220},(_,i)=>observationNode('DIV','Menu '+i)),candidate],[],field).observe();
+ const popup=observationNode('UL','');popup.contains=node=>node===candidate;popup.matches=selector=>selector==='[role=listbox]';
+ field.getAttribute=name=>name==='aria-controls'?'choices':name==='placeholder'?'Search city':null;
+ const observed=observationFixture([...Array.from({length:220},(_,i)=>observationNode('DIV','Menu '+i)),candidate],[],field,{choices:popup}).observe();
  const suggestion=observed.controls.find(c=>c.label.startsWith('上海虹桥'));
  assert.ok(suggestion,'an open matching candidate cannot disappear behind the control cap');
  assert.equal(suggestion.candidate_for,observed.controls.find(c=>c.tag==='input').ref);

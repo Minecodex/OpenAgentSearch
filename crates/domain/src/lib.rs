@@ -12,6 +12,7 @@ pub mod privacy;
 #[path = "../../../tests/rust_proof.rs"]
 mod proof;
 pub mod search_cards;
+pub mod site_flow;
 pub mod site_prompt;
 mod site_view;
 pub mod sites;

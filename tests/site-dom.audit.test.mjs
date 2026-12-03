@@ -42,14 +42,64 @@ test('account and unclassified controls stay outside query actions, including im
   })),/SITE_ACTION_FORBIDDEN/);
 });
 test('query controls, their open suggestions, disclosure, and pagination retain their capabilities',async t=>{
-  const page=await fixture(t,`<main><form role="search"><label>City<input id="city"></label>
-    <button id="query">Search forecast</button></form><ul role="listbox"><li id="option" role="option">Tokyo</li></ul>
+  const page=await fixture(t,`<main><form role="search"><label>City<input id="city" aria-controls="cities"></label>
+    <button id="query">Search forecast</button></form><ul id="cities" role="listbox"><li id="option" role="option">Tokyo</li></ul>
     <button type="button" id="more" aria-expanded="false">Show details</button><a id="next" href="?page=2" rel="next">Next</a></main>`);
   for(const [id,kind,purpose] of [['city','fill'],['city','submit'],['query','click','submit'],['more','click','expand'],['next','click','next']])
     await action(page,id,kind,purpose);
   await page.locator('#city').fill('Tokyo');
   await page.evaluate(()=>oasSiteObserve({}));
   await action(page,'option','click','choose');
+});
+
+test('only an owned or associated popup is a candidate; matching static search links remain ordinary links',async t=>{
+  const page=await fixture(t,`<main><form role="search"><input id="term" aria-controls="suggestions" placeholder="Search data"><button id="search">Submit Search</button></form>
+    <section id="generic-results"><h2>Trending Search Terms</h2><a id="trend" href="https://example.com/search?term=gdp">gdp</a></section>
+    <aside style="position:absolute;top:800px"><a id="remote" href="https://example.com/search?term=gdp">gdp</a></aside>
+    <ul id="suggestions" role="listbox"><li id="choice" role="option">gdp</li></ul>
+    <input id="other" aria-controls="other-options"><ul id="other-options" role="listbox"><li id="foreign" role="option">gdp</li></ul></main>`);
+  await page.locator('#term').fill('gdp');
+  const controls=await page.evaluate(()=>oasSiteObserve({}).controls);
+  const mapped=await page.evaluate(controls=>Object.fromEntries(['term','search','trend','remote','choice','foreign'].map(id=>[id,controls.find(c=>c.ref===oasSiteRef(document.getElementById(id)))])),controls);
+  assert.equal(mapped.choice.candidate_for,mapped.term.ref);
+  assert.equal(mapped.trend.candidate_for,undefined);
+  assert.equal(mapped.foreign.candidate_for,undefined);
+  assert.equal(mapped.remote.candidate_for,undefined);
+  assert.equal(mapped.trend.navigation_href,'https://example.com/search?term=gdp');
+  assert.ok(mapped.term.allowed_actions.includes('fill'));assert.ok(mapped.term.allowed_actions.includes('submit'));
+  assert.ok(mapped.search.allowed_actions.includes('click:submit'));assert.ok(!mapped.search.allowed_actions.includes('submit'));
+  await assert.rejects(action(page,'search','submit'),/SITE_ACTION_FORBIDDEN/);
+  await page.locator('#term').evaluate(n=>n.setAttribute('aria-controls','generic-results'));
+  assert.equal(await page.evaluate(()=>oasSiteObserve({}).controls.find(c=>c.ref===oasSiteRef(document.querySelector('#trend'))).candidate_for),undefined,'ARIA controls can refer to a result region rather than autocomplete');
+  await page.locator('#term').evaluate(n=>n.removeAttribute('aria-controls'));
+  assert.equal(await page.evaluate(()=>oasSiteObserve({}).controls.find(c=>c.ref===oasSiteRef(document.querySelector('#remote'))).candidate_for),undefined,'a shared main parent cannot associate a distant positioned region');
+  await page.locator('#suggestions').evaluate(n=>n.hidden=true);
+  assert.equal(await page.evaluate(()=>oasSiteQueryChoice(document.querySelector('#choice'))),false);
+  await assert.rejects(action(page,'foreign','click','choose'),/SITE_ACTION_FORBIDDEN/);
+});
+
+test('a local positioned suggestion remains selectable without ARIA while readonly and unsafe controls expose no write capability',async t=>{
+  const page=await fixture(t,`<main><form role="search"><div style="position:relative"><input id="city" placeholder="Search city"><div id="popup" style="position:absolute"><span id="choice" style="cursor:pointer">Tokyo</span></div></div>
+    <input id="date" type="date" readonly value="2026-12-02"><select id="kind"><option>Forecast</option></select><button id="go">Search</button></form>
+    <form aria-label="Edit account"><input id="account"><button id="save">Save changes</button></form></main>`);
+  await page.locator('#city').fill('Tokyo');
+  const mapped=await page.evaluate(()=>{const controls=oasSiteObserve({}).controls;return Object.fromEntries(['city','choice','date','kind','account','save'].map(id=>[id,controls.find(c=>c.ref===oasSiteRef(document.getElementById(id)))]));});
+  assert.equal(mapped.choice.candidate_for,mapped.city.ref);
+  assert.ok(mapped.choice.allowed_actions.includes('click:choose'));
+  assert.ok(!mapped.date.allowed_actions.includes('fill'));assert.ok(mapped.kind.allowed_actions.includes('select'));
+  assert.deepEqual(mapped.account.allowed_actions,[]);assert.deepEqual(mapped.save.allowed_actions,[]);
+  await action(page,'choice','click','choose');
+});
+
+test('text-only Buy and Save controls block a formless search widget and remain unsafe in array predicates',async t=>{
+  const page=await fixture(t,`<main><div class="search"><input id="buy-field"><img id="buy-icon" src="search.png" alt="Search" width="24" height="24"><button id="buy">Buy</button></div>
+    <div class="search"><input id="save-field"><img id="save-icon" src="search.png" alt="Search" width="24" height="24"><button id="save">Save</button></div></main>`);
+  assert.deepEqual(await page.evaluate(()=>['buy','save'].map(id=>[document.getElementById(id)].some(oasSiteUnsafeControl))),[true,true]);
+  for(const prefix of ['buy','save']){
+    assert.equal(await page.evaluate(prefix=>oasSiteSearchWidget(document.getElementById(prefix+'-field'))===null,prefix),true);
+    await assert.rejects(action(page,prefix+'-field','fill'),/SITE_ACTION_FORBIDDEN/);
+    await assert.rejects(action(page,prefix+'-icon','click','submit'),/SITE_ACTION_FORBIDDEN/);
+  }
 });
 
 async function evidence(page,facts,content){
@@ -112,7 +162,88 @@ test('the first compacted preview keeps the summary date, headers, and matching 
     <tr><td>York → Bath</td><td>28</td></tr></tbody></table></main>`);
   const preview=await page.evaluate(()=>oasSiteObserve({evidence_values:['York','Bath','2026-12-01']}).results.slice(0,6));
   for(const expected of ['12月01日','First','York → Bath'])assert.ok(preview.some(r=>r.text.includes(expected)),expected);
-  assert.ok(preview.every(r=>!r.text.includes('Ordinary 0')||!r.text.includes('Ordinary 1')));
+  assert.ok(preview.filter(r=>!r.collection_hint).every(r=>!r.text.includes('Ordinary 0')||!r.text.includes('Ordinary 1')));
+  assert.equal(preview.find(r=>r.collection_hint).collection_hint.row_count,26);
+});
+
+test('a result-table reference expands current rows, includes headers and verifies every record',async t=>{
+  const page=await fixture(t,`<main><p id="conditions">Query conditions: York | 2026-12-01</p>
+    <table><thead><tr><th>City</th><th>Date</th><th>Fare</th></tr></thead><tbody id="data">
+    <tr><td>York</td><td>2026-12-01</td><td>25</td></tr><tr><td>York</td><td>2026-12-01</td><td>28</td></tr>
+    <tr hidden><td>secret-canary</td><td>2025-01-01</td><td>999</td></tr></tbody></table></main>`);
+  const group=await page.evaluate(()=>oasSiteObserve({}).results.find(row=>row.collection_hint));
+  assert.equal(group.collection_hint.row_count,2);assert.ok(!group.text.includes('secret-canary'));
+  assert.equal(await evidence(page,[['city','York','conditions'],['date','2026-12-01','conditions']],['data']),true);
+  const read=()=>page.evaluate(()=>oasSiteEvidence({facts:[{field:'city',value:'York',ref:oasSiteRef(document.querySelector('#conditions'))},{field:'date',value:'2026-12-01',ref:oasSiteRef(document.querySelector('#conditions'))}],content_refs:[oasSiteRef(document.querySelector('#data'))]}));
+  await page.locator('#data').evaluate(n=>n.insertAdjacentHTML('beforeend','<tr><td>York</td><td>2026-12-01</td><td>33</td></tr>'));
+  const result=await read();assert.equal(result.mismatches.length,0);assert.ok(result.body.includes('Fare'));assert.ok(result.body.includes('33'));assert.ok(!result.body.includes('secret-canary'));
+  await page.locator('#data tr').last().evaluate(n=>n.children[1].textContent='2026-12-02');
+  const filtered=await read();assert.equal(filtered.mismatches.length,0);assert.equal(filtered.filtered_row_count,1);
+  assert.ok(!filtered.body.includes('2026-12-02'));assert.ok(!filtered.body.includes('33'));
+  await page.locator('#data tr:not([hidden])').evaluateAll(rows=>rows.forEach(n=>n.children[1].textContent='2026-12-02'));
+  assert.ok((await read()).mismatches.some(m=>m.field==='date'),'an entirely mismatched table is an error, never an empty result');
+  assert.equal(await evidence(page,[['city','York','data']],['data']),false,'a collection cannot prove its own mixed conditions');
+});
+
+test('result links are readable references and query-count summaries qualify the current result list only',async t=>{
+  const page=await fixture(t,`<main><section><p id="summary">Displaying 2 series for gdp.</p></section>
+    <section><ul><li><a id="first" href="https://data.example/series/GDP">Gross Domestic Product</a></li>
+    <li><a id="second" href="https://data.example/series/REAL">Real output</a></li>
+    <li><a id="private" href="https://data.example/item?%74oken=credential-canary">Private link</a></li></ul></section></main>
+    <aside><a id="foreign" href="https://example.org/related">Related result</a></aside>`);
+  const view=await page.evaluate(()=>oasSiteObserve({}));
+  const refs=await page.evaluate(()=>['first','second'].map(id=>oasSiteRef(document.getElementById(id))));
+  assert.ok(refs.every(ref=>view.controls.some(c=>c.ref===ref)&&view.results.some(r=>r.ref===ref)));
+  assert.equal(await evidence(page,[['search_term','GDP','summary']],['first','second']),true);
+  assert.equal(await evidence(page,[['search_term','gdp','summary']],['first','second']),true);
+  assert.equal(await evidence(page,[['search_term','cpi','summary']],['first','second']),false);
+  await page.locator('#summary').evaluate(node=>node.textContent='Displaying 2 series for cpi.');
+  assert.equal(await evidence(page,[['search_term','cpi','summary']],['first','second']),true);
+  assert.equal(await evidence(page,[['search_term','gdp','summary']],['first','second']),false);
+  assert.equal(await evidence(page,[['city','cpi','summary']],['first','second']),false);
+  assert.equal(await evidence(page,[['search_term','cpi','summary']],['foreign']),false);
+  await page.locator('#summary').evaluate(node=>node.textContent='Displaying 2 series for cpi core.');
+  assert.equal(await evidence(page,[['search_term','CPI','summary']],['first','second']),false);
+  await page.locator('#summary').evaluate(node=>node.textContent='Showing 2 results for C-P-I.');
+  assert.equal(await evidence(page,[['search_term','c-p-i','summary']],['first','second']),true);
+  assert.equal(await evidence(page,[['search_term','CPI','summary']],['first','second']),false);
+  await page.locator('#summary').evaluate(node=>node.textContent='Displaying 2 series for gdp.');
+  assert.equal(await evidence(page,[['search_term','GDP','summary']],['foreign']),false);
+  assert.equal(await evidence(page,[['city','GDP','summary']],['first','second']),false,'a free-text search echo is not a geographic condition');
+  const result=await page.evaluate(()=>oasSiteEvidence({facts:[{field:'search_term',value:'GDP',ref:oasSiteRef(document.querySelector('#summary'))}],content_refs:['first','second','private'].map(id=>oasSiteRef(document.getElementById(id)))}));
+  assert.ok(result.body.includes('https://data.example/series/GDP'));assert.ok(!result.body.includes('credential-canary'));
+});
+
+test('rowspan headers keep their actual column while a sticky mirror requires a matching local header',async t=>{
+  const page=await fixture(t,`<main><p id="query">Query conditions: York | 2026-12-01</p>
+    <table><thead><tr><th rowspan="2">City</th><th rowspan="2">Date</th><th colspan="2">Seats</th></tr>
+    <tr><th>First class</th><th id="seat">Second class</th></tr></thead><tbody id="data">
+    <tr><td>York</td><td>2026-12-01</td><td>--</td><td>Available</td></tr></tbody></table>
+    <table><thead><tr><th id="mirror">Second class</th></tr></thead></table></main>`);
+  const conditions=[['city','York','query'],['date','2026-12-01','query'],['seat','Second class','seat']];
+  assert.equal(await evidence(page,conditions,['data']),true);
+  assert.equal(await evidence(page,[...conditions.slice(0,2),['seat','Second class','mirror']],['data']),true);
+  await page.locator('#seat').evaluate(n=>n.textContent='Economy');
+  assert.equal(await evidence(page,[...conditions.slice(0,2),['seat','Second class','mirror']],['data']),false,'another table cannot invent a missing seat column');
+});
+
+test('oversized or explicitly empty tables cannot bypass collection limits with a guessed reference',async t=>{
+  for(const rows of [Array.from({length:501},()=>'<tr><td>York</td><td>9</td></tr>').join(''),'<tr><td>'+('X'.repeat(80001))+'</td></tr>','<tr><td>No results</td></tr>']){
+    const page=await fixture(t,'<main><table><tbody id="data">'+rows+'</tbody></table></main>');
+    assert.ok((await page.evaluate(()=>oasSiteObserve({}).results)).every(r=>!r.collection_hint));
+    assert.equal(await evidence(page,[],['data']),false);
+  }
+});
+
+test('a bounded collection reads every row in a large DOM and its epoch covers changes beyond the preview',async t=>{
+  const row=Array.from({length:100},(_,n)=>'<tr><td>'+Array.from({length:100},()=>'<span>'+n+'</span>').join('')+'</td><td class="fare">20</td></tr>').join('');
+  const page=await fixture(t,'<main><table><tbody id="data">'+row+'</tbody></table></main>');
+  const observe=()=>page.evaluate(()=>oasSiteObserve({}).results.find(r=>r.collection_hint));
+  const before=await observe();assert.equal(before.collection_hint.row_count,100);assert.ok(before.text.length>0);
+  await page.locator('.fare').last().evaluate(n=>n.textContent='987654');
+  const after=await observe();assert.equal(after.text,before.text);assert.ok(after.epoch>before.epoch,'a non-preview row changes the freshness proof');
+  const result=await page.evaluate(()=>oasSiteEvidence({content_refs:[oasSiteRef(document.querySelector('#data'))]}));
+  assert.ok(result.body.includes('987654'));
 });
 test('combined origin and destination columns preserve station order',async t=>{
   const page=await fixture(t,`<table><thead><tr><th>Train</th><th>出发站<br>到达站</th><th>Fare</th></tr></thead>
@@ -138,7 +269,7 @@ test('fragment controls require independent disclosure semantics; real result li
 test('direct result navigation and read-link clicks reject all inline event handlers and choice-only links',async t=>{
   const page=await fixture(t,'');
   await page.route('https://fixture.invalid/**',route=>route.fulfill({contentType:'text/html',
-    body:`<main><form role="search"><input type="search" id="query"></form><ul role="listbox">
+    body:`<main><form role="search"><input type="search" id="query" aria-controls="cities"></form><ul id="cities" role="listbox">
       <li><a role="option" href="/choice" id="choice" onfocus="void 0">York</a></li></ul>
       <a id="safe" href="/result">Result</a>
       <a id="down" href="/down" onpointerdown="void 0">Details</a>
@@ -214,6 +345,24 @@ test('structured dates stay with their result area and ignore authentication and
   assert.equal(await evidence(page,facts,['today']),false,'an explicit conflicting year cannot use the update date');
   const view=await page.evaluate(()=>oasSiteObserve({}));
   for(const text of ['40°C','41°C','42°C'])assert.ok(view.results.filter(r=>r.text.includes(text)).every(r=>!r.date_context));
+});
+
+test('adjacent night and daylight records cross calendar boundaries without moving the publication time',async t=>{
+  for(const [source,date] of [['2026-12-02','2026-12-03'],['2026-11-30','2026-12-01'],['2026-12-31','2027-01-01']]){
+    const page=await fixture(t,`<main><div id="area"><input type="hidden" name="forecast_update_time" value="${source} 18:00">
+      <ul><li id="night">${Number(source.slice(8))}日夜间 17°C</li><li id="day"><h1>${Number(date.slice(8))}日白天</h1><p>晴 29°C</p></li></ul></div>
+      <aside><p id="other">${Number(date.slice(8))}日白天 10°C</p></aside></main>`);
+    const context=()=>page.evaluate(()=>oasSiteDateContext(document.querySelector('#day')));
+    const value=await context();assert.equal(value.date,date);assert.equal(value.source_date,source);assert.equal(value.source_time,'18:00');assert.equal(value.time,undefined);
+    assert.equal(await evidence(page,[['date',date,'day']],['day']),true);
+    assert.equal(await evidence(page,[['date',date,'day']],['night']),false);
+    assert.equal(await evidence(page,[['date',date,'day']],['other']),false);
+    await page.locator('#day p').evaluate(n=>n.textContent='2025年11月1日 晴 29°C');
+    assert.equal(await context(),undefined,'a conflicting explicit date is not inferred from a partial child heading');
+    await page.locator('#day p').evaluate(n=>n.textContent='晴 29°C');
+    await page.locator('input').evaluate(n=>n.name='observed_at');
+    assert.equal(await context(),undefined,'an observed timestamp does not prove a future forecast');
+  }
 });
 test('ASCII route separators retain exact origin, destination, date and selected row',async t=>{
   const page=await fixture(t,`<main><p id="summary">上海虹桥 --&gt; 杭州东（12月1日 周二）共计344个车次</p>

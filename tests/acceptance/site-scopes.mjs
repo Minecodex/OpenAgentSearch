@@ -3,7 +3,7 @@ import {assert} from './proof.mjs';
 import {secureSiteFixture} from '../site-fixture.mjs';
 import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
-import {setup,close,admin,project,business,recorded,sql,sleep,server,base,upstream,cookie,csrf} from './context.mjs';
+import {setup,close,admin,project,business,recorded,sql,sleep,server,base,upstream,cookie,csrf,learnWorkflow} from './context.mjs';
 
 let tls,a,b,oldSettings,publicCategory,aCategory,bCategory,publicAccount,aAccount,sharedPage,aPage,bPage,protectedRequest;
 const tracked=[],logins=[];
@@ -114,6 +114,7 @@ test('public analysis, confirmation and trial use the configured model without c
 test('both same-name categories and same-URL accounts reach results and the public profile is reused by another caller',async()=>{
  const publicLogin=await signIn(global,sharedPage);await denied(root(a.project.id)+'tasks/'+publicLogin.id);
  await signIn(root(a.project.id),aPage);
+ await learnWorkflow(null,sharedPage);await learnWorkflow(a.project.id,aPage);await learnWorkflow(b.project.id,bPage);
  assert.equal(sql("SELECT project_id IS NULL FROM site_sessions WHERE account_id='"+publicAccount.id+"'"),'t');
  assert.equal(sql("SELECT project_id::text FROM site_sessions WHERE account_id='"+aAccount.id+"'"),a.project.id);
  const start=server.requests.length,answerA=await business(a,'list',{query:'Beijing weather'});protectedRequest=answerA.request_id;
