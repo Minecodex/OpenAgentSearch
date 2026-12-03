@@ -89,6 +89,10 @@ test('verified trial archives same-submission HTML and MD with passive resources
   calls.add(material.call_id);dates.add(material.text.match(/2026-11-(?:29|30)/)?.[0]);
   const view=await layout(result.id,material);assert.ok(['complete','partial'].includes(view.state));
   assert.match(view.srcdoc,/data:image\/png/);assert.match(view.srcdoc,/32,\s*64,\s*96/);
+  const document=await admin('requests/'+result.id+'/replay/'+material.material_id+'/document');
+  assert.match(document.markdown,/Archive marker trial/);assert.match(document.text,/Forecast value: 12 degrees/);
+  assert.doesNotMatch(material.markdown,/Archive marker trial/);
+  await admin('requests/'+result.id+'/replay/00000000-0000-4000-8000-000000000099/document',undefined,'GET',404);
  }
  assert.equal(calls.size,2);assert.deepEqual([...dates].sort(),['2026-11-29','2026-11-30']);
  assert.equal(siteReplayAssetRequests.filter(r=>r.kind==='style'&&r.case==='trial').length,4,'two groups each navigate once for learning and once for independent replay; archiving never refetches');
@@ -190,4 +194,5 @@ test('protected direct reads archive only business content and revoke both text 
  await admin(path('accounts/'+account.id),{name:account.name,username:account.username,expected_identity:account.expected_identity,enabled:true,expected_version:account.version,secret_action:'replace',secret:{password:'rotated-replay-password'}},'PUT');
  await admin('requests/'+result.request_id,undefined,'GET',403);
  await admin('requests/'+result.request_id+'/replay/'+material.material_id+'/layout',undefined,'GET',403);
+ await admin('requests/'+result.request_id+'/replay/'+material.material_id+'/document',undefined,'GET',403);
 });

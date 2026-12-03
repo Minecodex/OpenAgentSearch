@@ -1663,7 +1663,7 @@ export interface Part0 {
             body?: string;
             /** @description 提取后完整规范文本，原文范围的 Unicode 标量坐标基准。 */
             text?: string;
-            /** @description 同一文档树渲染的完整 Markdown。 */
+            /** @description 当次提取的 Markdown。站点查询保存已核验摘录；从完整 HTML 派生的网页 Markdown 通过请求内的 replay document 接口读取。 */
             markdown?: string;
             lengths?: components["schemas"]["character-lengths.schema"];
             truncated?: boolean;

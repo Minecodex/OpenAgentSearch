@@ -343,7 +343,7 @@ export function CandidateSheet({
           </>
         )}
         <h3>{t("当次网页归档", "Captured webpage")}</h3>
-        <ArchivedMaterials requestId={requestId} materials={materials}/>
+        <ArchivedMaterials requestId={requestId} materials={materials} projectionOnly={isSnippetMaterial(c.material)}/>
         {spans.map((query, index) => (
           <Notice key={index} error={query.error} />
         ))}

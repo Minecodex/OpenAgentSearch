@@ -32,10 +32,8 @@ browser.runtime.onMessage.addListener(message => {
   if(message.op==='article') {
     const article=document.querySelector('article'),text=(document.body?.innerText||'').trim();
     if(!article && text.length<500 && document.querySelector('form input[type=password],form[action*=sorry],iframe[src*=recaptcha],#captcha'))throw Error('ACCESS_DENIED');
-    const main=document.querySelector('article,main,[role=main]')||document.body;
-    if(!main)throw Error('CONTENT_UNAVAILABLE');
-    const body=main.outerHTML,raw=document.documentElement.outerHTML;
-    if(new TextEncoder().encode(body).length>4*1024*1024)throw Error('CONTENT_UNAVAILABLE');
+    if(!document.body)throw Error('CONTENT_UNAVAILABLE');
+    const body=oasArticleHtml(),raw=document.documentElement.outerHTML;
     const bytes=new TextEncoder().encode(raw),limit=8*1024*1024;
     return Promise.resolve({...identity,body,archive_body:bytes.length>limit?new TextDecoder().decode(bytes.slice(0,limit)):raw,
       ...(bytes.length>limit?{archive_incomplete:true}:{}),title:document.title,final_url:location.href,media_type:'text/html'});

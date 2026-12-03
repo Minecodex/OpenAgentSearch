@@ -72,7 +72,7 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
     <Notice error={detail?.error}/>
     {detail?.isLoading && <Empty>{t("读取网页材料…", "Loading webpage materials…")}</Empty>}
     {detail?.data && page.attempts.length > 0 && <StagePresentation span={detail.data} record={record} evidence={evidence} openCandidate={openCandidate}/>}
-    <ArchivedMaterials key={page.id} requestId={requestId} materials={uniqueReplay} historical={historical}/>
+    <ArchivedMaterials key={page.id} requestId={requestId} materials={uniqueReplay} historical={historical} siteResult={!!page.site}/>
     {!siteSnippet && detail?.data && !uniqueReplay.length && !historical && <p className="muted">{t("此次处理未保存可回放的网页材料。", "No archived webpage was saved for this attempt.")}</p>}
     {page.site && detail?.data && !detail.error && <details>
       <summary>{t("执行诊断", "Execution diagnostics")}</summary>
@@ -110,7 +110,7 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
       {reason && <p className="notice">{t("材料处理原因：", "Material processing reason: ")}{testOutcome(reason,t)}</p>}
       {snippet && <section className="final-snippet">
         <h3>{t("最终采用的搜索简介", "Final search snippet")}</h3>
-        {finalSnippet.length ? <ArchivedMaterials requestId={requestId} materials={finalSnippet}/> : siteSnippet ?
+        {finalSnippet.length ? <ArchivedMaterials requestId={requestId} materials={finalSnippet} projectionOnly/> : siteSnippet ?
           snippetText ? <pre className="code-box">{snippetText}</pre> :
             <p className="muted">{payloads.some(q => q.isLoading) ? t("正在读取搜索简介…", "Loading the search snippet…") :
               t("未保存完整的最终搜索简介。", "The complete final search snippet was not saved.")}</p> : <>

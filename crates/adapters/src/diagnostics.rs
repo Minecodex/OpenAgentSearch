@@ -308,6 +308,24 @@ impl Repository {
         self.site_history_check(request).await?;
         Ok(value)
     }
+    pub async fn page_document(&self, request: &str, material: &str) -> Result<Value> {
+        self.site_history_check(request).await?;
+        let (html, url) = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT m.body->>'body', coalesce(m.body->>'final_url',m.body->>'url')
+             FROM materials m JOIN requests r ON r.id=m.request_id
+             WHERE m.request_id=$1 AND m.material_id=$2 AND r.expires_at>statement_timestamp()
+               AND m.body->>'kind'='webpage' AND coalesce(m.body->>'material_role','')<>'source_projection'
+               AND split_part(lower(m.body->>'media_type'),';',1) IN ('text/html','application/xhtml+xml')
+               AND jsonb_typeof(m.body->'body')='string' AND m.body->>'body'<>''",
+        )
+        .bind(Uuid::parse_str(request).map_err(|_|missing())?)
+        .bind(Uuid::parse_str(material).map_err(|_|missing())?)
+        .fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)?;
+        let result = oas_application::archived_document(html, url).await?;
+        self.site_history_check(request).await?;
+        Ok(result)
+    }
+
     pub async fn public_detail(&self, request: &str) -> Result<Value> {
         let row=sqlx::query("SELECT record,(payload-'spans'-'evidence')||jsonb_build_object('spans',COALESCE((SELECT jsonb_agg(s->'span') FROM jsonb_array_elements(COALESCE(payload->'spans','[]'::jsonb)) s),'[]'::jsonb)) AS payload FROM request_history WHERE id=$1 AND expires_at>statement_timestamp()")
             .bind(Uuid::parse_str(request).map_err(|_|missing())?).fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)?;

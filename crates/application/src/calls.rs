@@ -37,9 +37,13 @@ impl Run<'_> {
         let body = value["body"].as_str().unwrap_or("").to_owned();
         let title = value["title"].as_str().unwrap_or("").to_owned();
         let html = value["media_type"].as_str().unwrap_or("").contains("html");
+        let url = value["final_url"]
+            .as_str()
+            .or(value["url"].as_str())
+            .map(str::to_owned);
         self.bounded(crate::cpu::run(&self.cancel, move || {
             let mut article = if html {
-                Article::html(&body)?
+                Article::html_at(&body, url.as_deref())?
             } else {
                 Article::markdown(&title, &body)?
             };

@@ -65,6 +65,12 @@ async function pageFor(language='zh',theme='light',width=1440,overrides={}) {
      if(span===overrides.failedSpan)return denied(route,500,'Could not load the span');
      data=(overrides.payloads||fixture.payloads)[span];
    }
+   else if(path.endsWith('/document')){
+     if(overrides.denyDocument)return denied(route,403,'Access to this site record was revoked');
+     data=overrides.document || (path.includes('page-one') ?
+       {markdown:'# 雨量计说明\n\n记录降水。',text:'雨量计说明\n记录降水。'} :
+       {markdown:'# Archived tomorrow',text:'Archived tomorrow'});
+   }
    else if(path.endsWith('/layout')){
      layoutReads.push(path);
      if(overrides.waitForLayout)await overrides.waitForLayout();
@@ -150,7 +156,7 @@ test('webpage materials group readers by page and load the successful archive in
    assert.equal(await p.locator('.stage-inspect iframe').getAttribute('sandbox'),'');
    assert.equal(await p.getByRole('dialog').count(),0);
    const formats=p.getByRole('tablist',{name:'归档格式'}).getByRole('tab');
-   assert.equal(await formats.count(),5);
+   assert.equal(await formats.count(),6);
    assert.ok(await formats.nth(4).evaluate(e=>e.getBoundingClientRect().top===e.parentElement.firstElementChild.getBoundingClientRect().top));
    assert.equal(await frame.getByAltText('归档图片不可用').count(),1);
    await p.getByRole('tab',{name:'Markdown 预览',exact:true}).click();
@@ -196,6 +202,7 @@ test('snippet fallback remains visible alongside failed reader attempts',async()
    await p.getByRole('tablist',{name:'网页材料',exact:true}).getByRole('tab').nth(1).click();
    await p.locator('.final-snippet .markdown').waitFor();
    assert.ok((await p.locator('.final-snippet').innerText()).includes('观测站搜索简介'));
+   assert.equal(await p.locator('.final-snippet').getByRole('tab',{name:'网页源文',exact:true}).count(),0);
    assert.equal(await p.getByRole('tablist',{name:'取文尝试',exact:true}).getByRole('tab').count(),1);
  }finally{await context.close();}
 });
@@ -307,6 +314,32 @@ test('classified business history selects the real archive for its call and keep
    await p.getByText('saved radar').waitFor();
    assert.equal(await pages.first().getAttribute('aria-selected'),'true');
  } finally {await context.close();}
+});
+
+test('full page Markdown comes from the selected HTML and the recorded query excerpt stays distinct',async()=>{
+ const data=siteFixture(),doc={markdown:'## Observation\n\n29.7℃ · 52%',text:'Observation\n29.7℃ · 52%'};
+ const {page:p,context}=await pageFor('en','dark',420,{...data,search:'?stage=tomorrow',document:doc});
+ try{
+   const preview=p.getByRole('region',{name:'Historical replay'});
+   await preview.getByRole('tab',{name:'Markdown preview',exact:true}).click();
+   await preview.getByRole('heading',{name:'Observation'}).waitFor();
+   await preview.getByRole('tab',{name:'Markdown source',exact:true}).click();
+   assert.equal(await preview.locator('pre').innerText(),doc.markdown);
+   await preview.getByRole('tab',{name:'Plain text',exact:true}).click();
+   assert.equal(await preview.locator('pre').innerText(),doc.text);
+   await preview.getByRole('tab',{name:'Verified query excerpt',exact:true}).click();
+   await preview.getByRole('heading',{name:'Archived tomorrow'}).waitFor();
+   assert.doesNotMatch(await preview.innerText(),/29.7℃/);
+ }finally{await context.close();}
+});
+
+test('revoked HTML conversion cannot show a cached query excerpt as a page document',async()=>{
+ const {page:p,context}=await pageFor('en','light',1440,{...siteFixture(),search:'?stage=tomorrow',denyDocument:true});
+ try{
+   await p.getByRole('tab',{name:'Markdown preview',exact:true}).click();
+   await p.getByRole('alert').filter({hasText:'Access to this site record was revoked'}).waitFor();
+   assert.equal(await p.locator('.stage-inspect,iframe').count(),0);
+ }finally{await context.close();}
 });
 
 test('site archive capture loss preserves verified Markdown and shows the snapshot reason',async()=>{

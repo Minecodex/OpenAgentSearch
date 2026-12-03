@@ -2,7 +2,7 @@ use crate::{Endpoint, Error, Result, tokens};
 use serde_json::{Value, json};
 
 pub const PROMPT_VERSION: &str = "7";
-pub const SEGMENT_VERSION: &str = "3";
+pub const SEGMENT_VERSION: &str = "4";
 pub const CORRECTION: &str =
     "请调用指定函数，在 result 参数中补齐每个必填项，逐字保留本次允许的引用标识。";
 pub fn fits_with_correction(endpoint: &Endpoint, task: &str, input: &Value) -> Result<bool> {
