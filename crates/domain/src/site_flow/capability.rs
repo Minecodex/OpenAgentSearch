@@ -81,6 +81,26 @@ pub fn program_id(recipe: &Value) -> String {
 }
 pub fn capability_id(recipe: &Value) -> String {
     let mut signature = program(recipe);
+    // A submit receipt may repeat an already learned input binding. Both
+    // layouts run the same action; keep their original receipts for replay.
+    let mut written = std::collections::BTreeMap::new();
+    for step in signature["steps"].as_array_mut().into_iter().flatten() {
+        if let Some(key) = step["input"]["parameter"].as_str()
+            && step["target"].is_object()
+        {
+            written.insert(key.to_owned(), step["target"].clone());
+        }
+        if (step["action"] == "submit" || step["purpose"] == "submit")
+            && let Some(bindings) = step
+                .get_mut("parameter_targets")
+                .and_then(Value::as_object_mut)
+        {
+            bindings.retain(|key, target| written.get(key) != Some(target));
+            if bindings.is_empty() {
+                step.as_object_mut().unwrap().remove("parameter_targets");
+            }
+        }
+    }
     if let Some(records) = super::dated_records::operation(recipe) {
         signature["facts"] = Value::Null;
         signature["content"] = records;
@@ -164,6 +184,17 @@ pub fn applicable(recipe: &Value, page: &Value, parameters: &Value, constraints:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_submit_bindings_share_one_operation_without_losing_distinct_fields() {
+        let field = json!({"tag":"input","path":"form>input"});
+        let a = json!({"mode":"query","steps":[{"action":"fill","target":field,"input":{"parameter":"term"}},{"action":"submit","target":field}]});
+        let mut b = a.clone();
+        b["steps"][1]["parameter_targets"] = json!({"term":field});
+        assert_eq!(capability_id(&a), capability_id(&b));
+        assert_ne!(program_id(&a), program_id(&b));
+        b["steps"][1]["parameter_targets"]["term"]["path"] = json!("other>input");
+        assert_ne!(capability_id(&a), capability_id(&b));
+    }
 
     #[test]
     fn independent_wording_selects_the_same_program_but_not_a_different_operation() {
