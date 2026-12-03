@@ -17,6 +17,70 @@ mod model;
 mod scopes;
 
 #[tokio::test]
+async fn project_session_lease_covers_the_longest_request_and_revocation_still_fences_it() {
+    let (repo, project_id) = fixture().await;
+    let project = Some(uuid::Uuid::parse_str(&project_id).unwrap());
+    let account = repo
+        .site_save(
+            project,
+            "accounts",
+            None,
+            json!({"name":"Request lease","username":"member","enabled":true}),
+        )
+        .await
+        .unwrap();
+    let account_id = account["id"].as_str().unwrap();
+    let initial = repo
+        .site_checkout(
+            project,
+            "https://weather.example",
+            account_id,
+            true,
+            &id(),
+            50000,
+        )
+        .await
+        .unwrap();
+    repo.site_release(
+        project,
+        &initial,
+        Some(json!("authenticated-profile")),
+        Some(json!({"selector":"#identity","expected":"member"})),
+        false,
+    )
+    .await
+    .unwrap();
+    let budget = oas_domain::request_timeouts::MAX_MS + oas_domain::request_timeouts::JOB_GRACE_MS;
+    let active = repo
+        .site_checkout(
+            project,
+            "https://weather.example",
+            account_id,
+            false,
+            &id(),
+            budget,
+        )
+        .await
+        .unwrap();
+    let remaining: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM lease_until-now())::double precision FROM site_sessions WHERE id=$1")
+        .bind(uuid::Uuid::parse_str(active["id"].as_str().unwrap()).unwrap())
+        .fetch_one(&repo.pool).await.unwrap();
+    assert!(remaining > 3590.0 && remaining <= 3605.0);
+    assert!(repo.site_lease_valid(project, &active).await.unwrap());
+    repo.site_save(
+        project,
+        "accounts",
+        Some(account_id),
+        json!({"name":"Request lease","username":"member","enabled":false,
+            "expected_version":account["version"],"secret_action":"keep"}),
+    )
+    .await
+    .unwrap();
+    assert!(!repo.site_lease_valid(project, &active).await.unwrap());
+}
+
+#[tokio::test]
 async fn failed_task_evidence_is_unreadable_after_credential_revocation() {
     let (repo, project_id) = fixture().await;
     let project = Some(uuid::Uuid::parse_str(&project_id).unwrap());

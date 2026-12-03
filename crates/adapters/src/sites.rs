@@ -707,7 +707,7 @@ impl Repository {
         }
         let sid: Uuid = row.get("id");
         sqlx::query("UPDATE site_sessions SET lease_id=$2,lease_until=now()+make_interval(secs=>$3),account_version=$4,lease_project_id=$5 WHERE id=$1")
-            .bind(sid).bind(uuid(lease)?).bind(if manual{900.0}else{ttl_ms.clamp(1000,sites::TASK_JOB_TTL_MS) as f64/1000.0}).bind(version).bind(pid).execute(&mut *tx).await.map_err(db)?;
+            .bind(sid).bind(uuid(lease)?).bind(if manual{900.0}else{ttl_ms.clamp(1000,oas_domain::request_timeouts::MAX_MS + oas_domain::request_timeouts::JOB_GRACE_MS) as f64/1000.0}).bind(version).bind(pid).execute(&mut *tx).await.map_err(db)?;
         let profile = if row.get::<i64, _>("account_version") == version {
             row.get::<Option<Vec<u8>>, _>("profile")
                 .map(|s| self.secrets.decrypt(&s))
