@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 mod capability;
 mod dated_records;
-pub use capability::{accepts, applicable, capabilities, capability_id, reference_date};
+pub use capability::{
+    accepts, applicable, capabilities, capability_id, program_id, reference_date,
+};
 
 pub const ATTEMPTS: usize = 3;
 pub fn failed() -> Error {

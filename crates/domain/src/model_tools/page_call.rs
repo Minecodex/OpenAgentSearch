@@ -118,12 +118,14 @@ pub fn expand(page: &Value, result: &Value) -> Result<Value> {
     let (groups, reason) = if let Some(reason) = result["unavailable"].as_str() {
         (vec![], reason)
     } else {
-        let groups = result
+        let mut groups = result
             .as_array()
             .ok_or_else(|| format_error("expected_operation_calls"))?
             .iter()
             .map(|call| group(page, call).ok_or_else(|| format_error("unknown_page_operation")))
             .collect::<Result<Vec<_>>>()?;
+        let mut seen = std::collections::HashSet::new();
+        groups.retain(|g| seen.insert(g.to_string()));
         (groups, "")
     };
     Ok(

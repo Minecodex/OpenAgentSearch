@@ -25,6 +25,57 @@ fn within_record(path: &str, parent: &str) -> bool {
         .is_some_and(|item| item.starts_with("li:nth-of-type("))
 }
 
+/// Day and night can swap list positions. Two templates whose only differing
+/// instructions address a member of the same dated record set advertise one
+/// operation; the original templates remain available to the executor.
+pub(super) fn operation(recipe: &Value) -> Option<Value> {
+    if recipe["mode"] != "read" || !recipe["empty_target"].is_null() {
+        return None;
+    }
+    let facts = recipe["facts"].as_array()?;
+    let content = recipe["content"].as_array()?;
+    let date = facts.iter().find(|f| f["field"] == "date")?;
+    let parent = parent_list(date["target"]["path"].as_str()?)?;
+    if !content.iter().any(|c| {
+        c["tag"] == "li" && c["has_numeric_result"] == true && c["path"] == date["target"]["path"]
+    }) {
+        return None;
+    }
+    let mut other_facts = Vec::new();
+    for fact in facts {
+        if within_record(fact["target"]["path"].as_str()?, parent) {
+            if fact["field"] != "date" {
+                return None;
+            }
+        } else {
+            other_facts.push(fact);
+        }
+    }
+    let mut other_content = Vec::new();
+    for target in content {
+        if within_record(target["path"].as_str()?, parent) {
+            // Only collapse leaves whose complete record is already selected.
+            if !content.iter().any(|anchor| {
+                anchor["tag"] == "li"
+                    && anchor["has_numeric_result"] == true
+                    && anchor["path"].as_str().is_some_and(|a| {
+                        target["path"] == a
+                            || target["path"].as_str().is_some_and(|p| {
+                                p.strip_prefix(a).is_some_and(|s| s.starts_with('>'))
+                            })
+                    })
+            }) {
+                return None;
+            }
+        } else {
+            other_content.push(target);
+        }
+    }
+    Some(
+        json!({"dated_record_list":parent,"other_facts":other_facts,"other_content":other_content}),
+    )
+}
+
 pub(super) struct Extraction<'a> {
     pub nodes: Vec<&'a Value>,
     pub missing_number: bool,
@@ -158,6 +209,28 @@ impl<'a> Extraction<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn different_positions_in_the_same_dated_list_offer_one_operation_but_keep_layout_variants() {
+        let recipe = |region: &str, n: usize| {
+            let target = json!({"path":format!("div#{region}>ul>li:nth-of-type({n})"),"tag":"li"});
+            let mut content = target.clone();
+            content["has_numeric_result"] = json!(true);
+            json!({"version":1,"mode":"read","steps":[],"parameter_keys":[],"constraint_keys":["date"],
+                "facts":[{"field":"date","target":target}],"content":[content]})
+        };
+        let a = recipe("forecast", 1);
+        let b = recipe("forecast", 2);
+        assert_eq!(capability_id(&a), capability_id(&b));
+        assert_ne!(program_id(&a), program_id(&b));
+        assert_ne!(capability_id(&a), capability_id(&recipe("nearby", 1)));
+        let mut extra = b.clone();
+        extra["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"tag":"p","path":"aside#other"}));
+        assert_ne!(capability_id(&a), capability_id(&extra));
+    }
 
     #[test]
     fn learned_read_rebinds_all_current_periods_and_date_proof_in_the_original_section() {

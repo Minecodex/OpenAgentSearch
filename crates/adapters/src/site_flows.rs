@@ -170,7 +170,7 @@ impl Repository {
                     .flatten()
                     .filter(|r| replaced.is_none_or(|old| site_flow::capability_id(r) != old)),
             )
-            .filter(|r| r["definition"] == definition && seen.insert(site_flow::capability_id(r)))
+            .filter(|r| r["definition"] == definition && seen.insert(site_flow::program_id(r)))
             .take(16)
             .cloned()
             .collect();

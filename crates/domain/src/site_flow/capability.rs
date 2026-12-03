@@ -62,16 +62,31 @@ pub fn reference_date(question: &str, clock: &Value) -> Option<String> {
 
 /// A handle for executable, page-local behavior. Descriptions and sample values
 /// belong to the planner and never participate in replay identity.
-pub fn capability_id(recipe: &Value) -> String {
-    let mut program = json!({
+fn program(recipe: &Value) -> Value {
+    json!({
         "version": recipe["version"], "definition": recipe["definition"],
         "mode": recipe["mode"], "parameters": recipe["parameter_keys"],
         "steps": recipe["steps"], "facts": recipe["facts"],
         "content": recipe["content"], "empty": recipe["empty_target"],
         "checks": recipe["constraint_keys"], "dated_record": recipe["dated_record"]
-    });
+    })
+}
+
+fn hash(mut program: Value) -> String {
     program.sort_all_objects();
     format!("op_{}", &crate::cache::hash(&program.to_string())[..24])
+}
+pub fn program_id(recipe: &Value) -> String {
+    hash(program(recipe))
+}
+pub fn capability_id(recipe: &Value) -> String {
+    let mut signature = program(recipe);
+    if let Some(records) = super::dated_records::operation(recipe) {
+        signature["facts"] = Value::Null;
+        signature["content"] = records;
+        signature["dated_record"] = Value::Null;
+    }
+    hash(signature)
 }
 
 pub(super) fn checks(recipe: &Value) -> Value {
