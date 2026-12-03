@@ -154,6 +154,51 @@ fn closed(schema: &Value) {
         _ => {}
     }
 }
+
+#[test]
+fn a_bound_page_function_only_needs_an_operation_and_current_values() {
+    let input = json!({"allow_learning":false,"pages":[{"id":"page-1","fields":[{"key":"term","type":"text"}],
+        "capabilities":[{"id":"verified-series","mode":"query","inputs":["term"],"checks":["term","date"],"outputs":["Series links"]}]}]});
+    let request = request("site_plan", input.clone());
+    assert_eq!(request["tools"][0]["function"]["name"], page_call::NAME);
+    closed(&request["tools"][0]["function"]["parameters"]);
+    let group = json!({"use":1,"inputs":{"term":"CPI"},"checks":{"term":"CPI","date":null}});
+    let result = decode_with_input(
+        &request,
+        &reply("query_page", json!([group])),
+        "site_plan",
+        &input,
+    )
+    .unwrap();
+    assert_eq!(result["pages"][0]["page_id"], "page-1");
+    let query = &result["pages"][0]["queries"][0];
+    assert_eq!(query["capability_id"], "verified-series");
+    assert_eq!(query["constraints"], json!({"term":"CPI"}));
+    let mut invalid = group.clone();
+    invalid["use"] = json!(2);
+    let error = decode_with_input(
+        &request,
+        &reply("query_page", json!([group, invalid])),
+        "site_plan",
+        &input,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.details["_rejected_result"]["pages"][0]["queries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let skipped = decode_with_input(
+        &request,
+        &reply("query_page", json!({"unavailable":"No price data"})),
+        "site_plan",
+        &input,
+    )
+    .unwrap();
+    assert_eq!(skipped["pages"][0]["applicable"], false);
+}
 #[test]
 fn all_internal_stages_have_closed_strict_tools_and_validate_real_shapes() {
     for (task, input, output) in [

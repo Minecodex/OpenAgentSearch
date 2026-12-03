@@ -17,6 +17,20 @@ export const siteFlowEmptyTexts=new Map();
 export const siteFlowOutputLabels=new Map();
 export const expireSiteAccount=name=>expired.add(name);
 function model(input){
+ if(input.tool_choice?.function?.name==='oas_query_page'){
+  const data=JSON.parse(input.messages.find(m=>m.role==='user').content);
+  const capabilities=data.operations.map(op=>({...op,id:String(op.use)}));
+  const fixturePage={...data.page,id:'current',capabilities};
+  const planned=model({messages:[{role:'system',content:'受限网页检索组件：逐项判断全部给定网页'},
+    {role:'user',content:JSON.stringify({query:data.query,pages:[fixturePage],_correction:data.correction})}]});
+  const result=planned.pages[0];
+  if(!result.applicable)return {unavailable:result.reason};
+  return result.queries.map(q=>{
+   if(typeof q!=='object')return q;
+   const op=capabilities.find(c=>c.id===q.capability_id)||capabilities[0];
+   return {use:op.use,inputs:q.parameters,checks:Object.fromEntries(op.checks.map(k=>[k,q.constraints[k]??null]))};
+  });
+ }
  const system=input.messages?.[0]?.content||'';
  if(system.includes('选择绑定账号登录的单一步骤')){
   const view=JSON.parse(input.messages.find(m=>m.role==='user').content),controls=view.controls||[];

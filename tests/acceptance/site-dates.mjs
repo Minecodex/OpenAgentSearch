@@ -39,6 +39,7 @@ test('a paraphrased trial uses the learned operation, resolves the omitted local
   assert.match(warm.run.result.body,/2026-12-01 07:30/);
   assert.match(warm.run.result.body,/12月1日白天/);assert.match(warm.run.result.body,/12月1日夜间/);
   const plan=warm.record.payloads.find(p=>p.span.stage==='site_plan');
+  assert.equal(plan.replay[0].model_input.tool_choice.function.name,'oas_query_page');
   assert.ok(plan.input.pages[0].capabilities.some(c=>c.id===plan.output.pages[0].queries[0].capability_id));
  }finally{siteFlowOutputLabels.delete(page.id);}
 });

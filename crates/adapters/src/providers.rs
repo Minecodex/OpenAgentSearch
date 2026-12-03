@@ -409,7 +409,8 @@ impl Providers {
             false,
         )
         .await?;
-        let mut parsed = oas_domain::model_tools::decode(payload, &raw, task)?;
+        let mut parsed =
+            oas_domain::model_tools::decode_with_input(payload, &raw, task, &prepared.input)?;
         if private {
             return Ok(parsed);
         }

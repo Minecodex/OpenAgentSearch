@@ -3,6 +3,7 @@
 use crate::{Error, Result};
 use serde_json::{Value, json};
 
+pub mod page_call;
 mod site;
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,9 @@ pub fn definition(task: &str, input: &Value) -> Result<Value> {
     let mut safe_input = input.clone();
     crate::privacy::redact(&mut safe_input, &[]);
     let input = &safe_input;
+    if let Some(page) = page_call::page(task, input) {
+        return Ok(page_call::definition(page));
+    }
     let parameters = if task == "site_plan" {
         site::plan_parameters(input)
     } else {
@@ -139,7 +143,16 @@ pub fn format_error(reason: &str) -> Error {
 
 /// Reject text-only, multiple, unrelated, truncated and schema-invalid calls.
 /// Validation uses the exact definition sent in the prepared request.
-pub fn decode(request: &Value, response: &Value, task: &str) -> Result<Value> {
+#[cfg(test)]
+fn decode(request: &Value, response: &Value, task: &str) -> Result<Value> {
+    decode_with_input(request, response, task, &Value::Null)
+}
+pub fn decode_with_input(
+    request: &Value,
+    response: &Value,
+    task: &str,
+    input: &Value,
+) -> Result<Value> {
     if response["choices"]
         .as_array()
         .is_none_or(|choices| choices.len() != 1)
@@ -173,14 +186,25 @@ pub fn decode(request: &Value, response: &Value, task: &str) -> Result<Value> {
         serde_json::from_str(arguments).map_err(|_| format_error("arguments_not_json"))?;
     let validator =
         jsonschema::validator_for(&definition["parameters"]).map_err(|_| Error::internal())?;
+    let bound_page = if definition["name"] == page_call::NAME {
+        Some(page_call::page(task, input).ok_or_else(Error::internal)?)
+    } else {
+        None
+    };
     if !validator.is_valid(&value) {
         let mut error = format_error("arguments_schema_mismatch");
-        if task == "site_plan" {
+        if let Some(page) = bound_page {
+            error.details["_rejected_result"] =
+                page_call::candidates(page, &definition["parameters"], &value["result"]);
+        } else if task == "site_plan" {
             error.details["_rejected_result"] = site::query_candidates(&value["result"]);
         }
         return Err(error);
     }
     let mut result = value["result"].clone();
+    if let Some(page) = bound_page {
+        return page_call::expand(page, &result);
+    }
     if let Err(mut error) = site::normalize(task, &mut result) {
         if task == "site_plan" {
             error.details["_rejected_result"] = site::query_candidates(&value["result"]);

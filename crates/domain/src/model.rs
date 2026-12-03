@@ -17,14 +17,19 @@ pub fn fits_with_correction(endpoint: &Endpoint, task: &str, input: &Value) -> R
 /// Natural-language task/context/material blocks and the original user question
 /// are rendered once for budgeting, transmission and replay.
 pub fn request(endpoint: &Endpoint, task: &str, input: &Value) -> Result<(Value, usize)> {
-    let mut messages = crate::model_prompt::messages(task, input)?;
-    let system = messages[0]["content"]
-        .as_str()
-        .ok_or_else(Error::internal)?;
-    messages[0]["content"] = json!(format!(
-        "{system}\n{}",
-        crate::model_tools::protocol_message(task)
-    ));
+    let messages = if let Some(page) = crate::model_tools::page_call::page(task, input) {
+        crate::model_tools::page_call::messages(input, page)
+    } else {
+        let mut messages = crate::model_prompt::messages(task, input)?;
+        let system = messages[0]["content"]
+            .as_str()
+            .ok_or_else(Error::internal)?;
+        messages[0]["content"] = json!(format!(
+            "{system}\n{}",
+            crate::model_tools::protocol_message(task)
+        ));
+        messages
+    };
     let tool = crate::model_tools::definition(task, input)?;
     let selection = json!({"type":"function","function":{"name":tool["function"]["name"]}});
     let encoding = endpoint.options["tokenizer"]
