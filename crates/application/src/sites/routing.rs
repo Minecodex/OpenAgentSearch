@@ -90,6 +90,30 @@ pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
 fn day_key(key: &str) -> bool {
     key == "date" || key.ends_with("_date") || key.ends_with("Date") || key.contains("日期")
 }
+
+/// Country-specific candidates already satisfy the country chosen by the
+/// local place resolver. The verifier must still prove every user condition.
+fn planning_target(target: &Value, pages: &[Value]) -> Value {
+    let mut target = target.clone();
+    let country = target["country"].clone();
+    if target["location_kind"] == "place"
+        && target["country_explicit"] == false
+        && target["country_basis"] == "local_data"
+        && target["location_resolution"]["state"] == "resolved"
+        && country.as_str().is_some_and(|c| !c.is_empty())
+        && target["location_resolution"]["country"] == country
+        && target["constraints"]["country"] == country
+        && !pages.is_empty()
+        && pages.iter().all(|page| page["country"] == country)
+    {
+        target["constraints"]
+            .as_object_mut()
+            .unwrap()
+            .remove("country");
+        target["routing_country"] = country;
+    }
+    target
+}
 fn validate_group(page: &Value, query: &Value) -> Result<()> {
     let parameters = plan_parameters(page, query)?;
     let constraints = query_constraints(page, query)?;
@@ -233,6 +257,7 @@ impl Run<'_> {
         question: &str,
         target: &Value,
     ) -> Result<Vec<Query>> {
+        let target = planning_target(target, pages);
         let day = target["reference_date"]
             .as_str()
             .map(str::to_owned)
@@ -784,6 +809,35 @@ mod tests {
 #[cfg(test)]
 mod preservation_tests {
     use super::*;
+    #[test]
+    fn only_an_implicit_country_proven_by_the_place_resolver_and_every_entry_is_used_for_routing_alone()
+     {
+        let target = json!({"country":"CN","country_explicit":false,"country_basis":"local_data","location_kind":"place",
+            "location_resolution":{"state":"resolved","country":"CN"},"constraints":{"country":"CN","city":"广州","date":"2026-12-03"}});
+        let cn = json!({"country":"CN"});
+        let effective = planning_target(&target, std::slice::from_ref(&cn));
+        assert_eq!(
+            effective["constraints"],
+            json!({"city":"广州","date":"2026-12-03"})
+        );
+        assert_eq!(effective["routing_country"], "CN");
+        for (field, value) in [
+            ("country_explicit", json!(true)),
+            ("location_kind", json!("market")),
+            ("location_resolution", json!({"state":"ambiguous"})),
+        ] {
+            let mut explicit = target.clone();
+            explicit[field] = value;
+            assert_eq!(
+                planning_target(&explicit, std::slice::from_ref(&cn))["constraints"]["country"],
+                "CN"
+            );
+        }
+        assert_eq!(
+            planning_target(&target, &[json!({"country":""})])["constraints"]["country"],
+            "CN"
+        );
+    }
     #[test]
     fn corrected_query_can_complete_outputs_without_changing_or_losing_conditions() {
         let original = json!({"page_id":"weather","mode":"read","parameters":{},"constraints":{"city":"广州","date":"2026-12-02"},"requested_outputs":null});
