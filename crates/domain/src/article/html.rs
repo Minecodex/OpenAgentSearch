@@ -147,13 +147,9 @@ impl Reader {
             .flatten();
         let tag = match tag {
             "a" if url.is_some() => "a",
-            // A symbol-only emphasis run next to a number (29.7<em>℃</em>)
-            // can produce literal asterisks under CommonMark flanking rules.
-            "em" | "i" | "strong" | "b" | "del" | "s"
-                if !el.text().any(|s| s.chars().any(char::is_alphanumeric)) =>
-            {
-                "span"
-            }
+            // When an emphasis boundary is punctuation, adjacent text can make
+            // its Markdown delimiters literal (29<em>°C</em>, <em>$</em>12).
+            "em" | "i" | "strong" | "b" | "del" | "s" if !emphasis_has_word_edges(el) => "span",
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "ol" | "ul" | "li" | "pre" | "code"
             | "blockquote" | "strong" | "b" | "em" | "i" | "del" | "s" => tag,
             "body" | "main" | "article" | "section" | "header" | "footer" | "aside" | "div"
@@ -229,6 +225,17 @@ impl Reader {
     }
 }
 
+fn emphasis_has_word_edges(el: ElementRef<'_>) -> bool {
+    let mut chars = el
+        .text()
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace());
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_alphanumeric() && chars.last().unwrap_or(first).is_alphanumeric()
+}
+
 fn escape(out: &mut String, value: &str) {
     for c in value.chars() {
         match c {
@@ -246,7 +253,7 @@ mod tests {
     use super::*;
     #[test]
     fn dashboard_siblings_inline_values_and_illustration_labels_survive() {
-        let html = r#"<title>Station</title><article><header><h1>Forecast</h1></header><p>Day 29°C</p></article>
+        let html = r#"<title>Station</title><article><header><h1>Forecast</h1></header><p>Day <span>29</span><em>°C</em></p></article>
             <section><time>14:00</time><div><span>29.7</span><em>℃</em></div>
             <div><span>Humidity </span><b>52%</b></div><div>东风<span>1级</span></div>
             <img alt="Rain radar" src="https://example.invalid/secret-image"></section>
