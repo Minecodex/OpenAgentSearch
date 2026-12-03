@@ -67,8 +67,14 @@ pub(super) async fn finish(
         .envelope(key, language)["error"]
             .clone()
     };
-    let planning_only = execution.spans.iter().any(|s| s["stage"] == "site_plan")
-        && !execution.spans.iter().any(|s| s["stage"] == "site_query")
+    let planning_only = execution
+        .spans
+        .iter()
+        .any(|s| s["span"]["stage"] == "site_plan")
+        && !execution
+            .spans
+            .iter()
+            .any(|s| s["span"]["stage"] == "site_query")
         && matches!(
             error["code"].as_str(),
             Some(
