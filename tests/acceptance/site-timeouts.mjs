@@ -38,5 +38,7 @@ test('standalone capability tests observe the configured endpoint test timeout',
  const started=Date.now();await admin('endpoints/'+model.id+'/test',{},'POST');
  const saved=await admin('endpoints/'+model.id);
  assert.equal(saved.last_test.status,'error');
- assert.ok(['UPSTREAM_TIMEOUT','DEADLINE_EXCEEDED'].includes(saved.last_test.reason));assert.ok(Date.now()-started<5000);
+ assert.ok(['MODEL_FAILED','UPSTREAM_TIMEOUT','DEADLINE_EXCEEDED'].includes(saved.last_test.reason));
+ assert.ok(saved.last_test.elapsed_ms>=900&&saved.last_test.elapsed_ms<2000);
+ assert.ok(Date.now()-started<5000);
 });

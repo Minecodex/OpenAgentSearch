@@ -19,6 +19,7 @@ async function login(width=1440){
 test('Atlas signs in, executes real synthesis, drills into persisted evidence and preserves modal drafts',async()=>{
   const p=await login();
   await p.getByTestId('nav-projects').click();
+  await p.getByLabel('按名称查找',{exact:true}).fill('Integration research');
   const card=p.locator('.project-card').filter({hasText:'Integration research'}).first();
   await card.getByRole('button',{name:'编辑',exact:true}).click();
   await p.getByRole('dialog').getByLabel('名称',{exact:true}).fill('Unsaved research');
