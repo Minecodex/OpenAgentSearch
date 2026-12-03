@@ -181,6 +181,23 @@ fn planned_queries(input: &Value) -> Value {
     array(json!({"anyOf":variants}))
 }
 
+/// Both function-argument envelopes carry the same strictly typed list.
+/// Define it once, including the bindings of each verified capability.
+pub(super) fn plan_parameters(input: &Value) -> Value {
+    let pages = array(object(&[
+        ("page_id", text()),
+        ("applicable", boolean()),
+        ("reason", text()),
+        ("queries", planned_queries(input)),
+    ]));
+    object(&[(
+        "result",
+        json!({"anyOf":[
+            pages, object(&[("pages",pages.clone())]), object(&[("error",text())])
+        ]}),
+    )])
+}
+
 pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
     let success = match task {
         "site_understand" => object(&[
@@ -200,15 +217,6 @@ pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
                 ])),
             ),
         ]),
-        "site_plan" => object(&[(
-            "pages",
-            array(object(&[
-                ("page_id", text()),
-                ("applicable", boolean()),
-                ("reason", text()),
-                ("queries", planned_queries(input)),
-            ])),
-        )]),
         "site_analyze" => object(&[
             ("title", text()),
             (
@@ -257,6 +265,9 @@ pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
 }
 
 pub(super) fn normalize(task: &str, value: &mut Value) -> Result<()> {
+    if task == "site_plan" && value.is_array() {
+        *value = json!({"pages":value.take()});
+    }
     if value["error"].is_string() {
         return Ok(());
     }
@@ -297,7 +308,7 @@ pub(super) fn normalize(task: &str, value: &mut Value) -> Result<()> {
 /// contribute bounded candidates for the application's correction-retention
 /// check; that check still validates each candidate against its webpage.
 pub(super) fn query_candidates(value: &Value) -> Value {
-    let pages=value["pages"].as_array().into_iter().flatten().take(16).filter_map(|page| {
+    let pages=value.as_array().or_else(||value["pages"].as_array()).into_iter().flatten().take(16).filter_map(|page| {
         let id=page["page_id"].as_str().filter(|s|!s.is_empty()&&s.len()<=128)?;
         if page["applicable"]!=true {return None;}
         let queries=page["queries"].as_array().into_iter().flatten().take(64).filter_map(|q| {

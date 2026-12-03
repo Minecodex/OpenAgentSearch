@@ -64,6 +64,7 @@ test('schema-invalid tool plans preserve valid query groups across one correctio
  const started=await admin(path('trials'),{page_id:page.id,query:'Beijing weather tool-schema-drop-valid'},'POST',202);
  const failed=await task(started.id,'error');assert.equal(failed.error.code,'SITE_MODEL_INVALID');
  assert.equal(failed.error.details.reason,'retained_query_changed');
+ assert.equal((await admin(path('pages/'+page.id))).enabled,true,'a planning error did not execute or invalidate the verified webpage operation');
  const {value:rejected}=await replay(failed.id);assert.equal(rejected.calls.filter(c=>c.stage==='site_query').length,0);
  assert.ok(!JSON.stringify(failed.error).includes('_rejected_result'));
  const repeated=await admin(path('trials'),{page_id:page.id,query:'Beijing weather tool-schema-repeat-invalid'},'POST',202);

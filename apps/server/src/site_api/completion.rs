@@ -67,9 +67,26 @@ pub(super) async fn finish(
         .envelope(key, language)["error"]
             .clone()
     };
+    let planning_only = execution.spans.iter().any(|s| s["stage"] == "site_plan")
+        && !execution.spans.iter().any(|s| s["stage"] == "site_query")
+        && matches!(
+            error["code"].as_str(),
+            Some(
+                "SITE_QUERY_UNSUPPORTED"
+                    | "MODEL_FAILED"
+                    | "MODEL_CONTEXT_EXCEEDED"
+                    | "MODEL_FORMAT_INVALID"
+                    | "SITE_MODEL_INVALID"
+                    | "UPSTREAM_UNAVAILABLE"
+                    | "UPSTREAM_TIMEOUT"
+                    | "UPSTREAM_CREDENTIALS_INVALID"
+                    | "DEADLINE_EXCEEDED"
+            )
+        );
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
-        app.repo.site_flow_fail(owner, key, &error),
+        app.repo
+            .site_flow_failure(owner, key, &error, planning_only),
     )
     .await;
     let result = if failed {

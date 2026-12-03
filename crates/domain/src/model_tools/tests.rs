@@ -102,6 +102,31 @@ fn browser_bindings_use_current_input_refs_and_exact_planned_scalars() {
 fn reply(task: &str, result: Value) -> Value {
     json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":format!("oas_{task}"),"arguments":json!({"result":result}).to_string()}}]}}]})
 }
+
+#[test]
+fn both_plan_envelopes_validate_each_page_and_its_typed_bindings_before_normalization() {
+    let req = request(
+        "site_plan",
+        json!({"allow_learning":false,"pages":[{"capabilities":[
+        {"id":"forecast","mode":"read","inputs":[],"checks":["date"]}]}]}),
+    );
+    let pages = json!([{"page_id":"p","applicable":true,"reason":"forecast","queries":[{
+        "capability_id":"forecast","mode":"read","parameters":[],"constraints":[{"key":"date","value":"2026-12-03"}],
+        "requested_outputs":["temperature"]}]}]);
+    let flat = decode(&req, &reply("site_plan", pages.clone()), "site_plan").unwrap();
+    let wrapped = decode(
+        &req,
+        &reply("site_plan", json!({"pages":pages})),
+        "site_plan",
+    )
+    .unwrap();
+    assert_eq!(flat, wrapped);
+    let mut wrong = pages;
+    wrong[0]["queries"][0]["capability_id"] = json!("unpublished");
+    for malformed in [wrong.clone(), json!({"pages":wrong})] {
+        assert!(decode(&req, &reply("site_plan", malformed), "site_plan").is_err());
+    }
+}
 fn closed(schema: &Value) {
     if let Some(values) = schema["enum"].as_array() {
         assert!(!values.is_empty());

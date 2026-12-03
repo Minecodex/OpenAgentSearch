@@ -52,31 +52,36 @@ pub fn definition(task: &str, input: &Value) -> Result<Value> {
     let mut safe_input = input.clone();
     crate::privacy::redact(&mut safe_input, &[]);
     let input = &safe_input;
-    let result = match task {
-        "rewrite" => object(&[("queries", array(text()))]),
-        "score" => object(&[(
-            "scores",
-            array(object(&[
-                ("candidate_id", text()),
-                ("relevant", boolean()),
-                ("score", json!({"type":"integer","minimum":0,"maximum":100})),
-            ])),
-        )]),
-        "segments" if input["passages"].is_array() => object(&[("passages", array(passage()))]),
-        "segments" => passage(),
-        "compress" => object(&[("summary", text()), ("citations", array(citation()))]),
-        "synthesis" if input["mode"] == "whole_sources" => object(&[
-            ("summary", text()),
-            ("citations", array(citation())),
-            ("passages", array(passage())),
-        ]),
-        "synthesis" => object(&[("summary", text()), ("citations", array(citation()))]),
-        "cache_summary" => object(&[("summary", text())]),
-        _ if task.starts_with("site_") => site::schema(task, input)?,
-        _ => return Err(Error::invalid("task")),
+    let parameters = if task == "site_plan" {
+        site::plan_parameters(input)
+    } else {
+        let result = match task {
+            "rewrite" => object(&[("queries", array(text()))]),
+            "score" => object(&[(
+                "scores",
+                array(object(&[
+                    ("candidate_id", text()),
+                    ("relevant", boolean()),
+                    ("score", json!({"type":"integer","minimum":0,"maximum":100})),
+                ])),
+            )]),
+            "segments" if input["passages"].is_array() => object(&[("passages", array(passage()))]),
+            "segments" => passage(),
+            "compress" => object(&[("summary", text()), ("citations", array(citation()))]),
+            "synthesis" if input["mode"] == "whole_sources" => object(&[
+                ("summary", text()),
+                ("citations", array(citation())),
+                ("passages", array(passage())),
+            ]),
+            "synthesis" => object(&[("summary", text()), ("citations", array(citation()))]),
+            "cache_summary" => object(&[("summary", text())]),
+            _ if task.starts_with("site_") => site::schema(task, input)?,
+            _ => return Err(Error::invalid("task")),
+        };
+        object(&[("result", result)])
     };
     Ok(
-        json!({"type":"function","function":{"name":format!("oas_{task}"),"description":format!("Submit the {task} stage result to the trusted application. This does not grant permission to execute an action."),"strict":true,"parameters":object(&[("result",result)])}}),
+        json!({"type":"function","function":{"name":format!("oas_{task}"),"description":format!("Submit the {task} stage result to the trusted application. This does not grant permission to execute an action."),"strict":true,"parameters":parameters}}),
     )
 }
 

@@ -156,7 +156,12 @@ export async function siteHandler(req,res,url,input,raw){
    if(name==='oas_site_step'&&task?.query?.includes('flow-edit-race')&&!task.history?.length){
     await new Promise(resolve=>{const timer=setTimeout(resolve,2000);res.once('close',()=>{clearTimeout(timer);resolve();});});if(res.destroyed)return true;
    }
-   json(res,toolReply(input,value,{prompt_tokens:400,completion_tokens:100}));return true;
+   const reply=toolReply(input,value,{prompt_tokens:400,completion_tokens:100});
+   if(name==='oas_site_plan'&&task?.query==='今天天气'){
+    const fn=reply.choices[0].message.tool_calls[0].function;
+    fn.arguments=JSON.stringify({result:JSON.parse(fn.arguments).result.pages});
+   }
+   json(res,reply);return true;
   }
  }
  if(!url.pathname.startsWith('/site/'))return false;

@@ -33,6 +33,7 @@ test('a paraphrased trial uses the learned operation, resolves the omitted local
   assert.equal(warm.run.flow.cache_hit,true);
   assert.equal(warm.record.calls.filter(c=>c.stage==='site_step').length,0);
   assert.equal(warm.record.calls.filter(c=>c.stage==='site_query').length,1);
+  assert.equal(warm.record.calls.filter(c=>c.stage==='site_plan').length,1,'a valid list-shaped tool result needs no model correction');
   assert.equal(warm.run.constraints.date,'2026-12-01');
   assert.equal(warm.run.result.facts.find(f=>f.field==='date').date_context.date,'2026-12-01');
   assert.match(warm.run.result.body,/2026-12-01 07:30/);

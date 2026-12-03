@@ -247,7 +247,6 @@ impl Run<'_> {
             .filter_map(|mut page| {
                 page["reference_date"] = json!(day);
                 page["target_constraints"] = target["constraints"].clone();
-                page["allow_learning"] = json!(allow_learning);
                 if day.is_some()
                     && let Some(offers) = page["capabilities"]
                         .as_array_mut()
@@ -263,6 +262,13 @@ impl Run<'_> {
                         return None;
                     }
                 }
+                page["allow_learning"] = json!(
+                    allow_learning
+                        && (page["_flow_force"] == true
+                            || page["capabilities"]
+                                .as_array()
+                                .is_none_or(|offers| offers.is_empty()))
+                );
                 Some(page)
             })
             .collect();
@@ -271,8 +277,8 @@ impl Run<'_> {
         while start < pages.len() {
             let mut end = (start + 16).min(pages.len());
             let input = loop {
-                let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"],"capabilities":p["capabilities"],"reference_date":day,"target_constraints":target["constraints"],"allow_learning":allow_learning})).collect::<Vec<_>>();
-                let input = json!({"query":question,"target":target,"pages":descriptors,"reference_date":day,"allow_learning":allow_learning});
+                let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"],"capabilities":p["capabilities"],"reference_date":day,"target_constraints":target["constraints"],"allow_learning":p["allow_learning"]})).collect::<Vec<_>>();
+                let input = json!({"query":question,"target":target,"pages":descriptors,"reference_date":day,"allow_learning":pages[start..end].iter().any(|p|p["allow_learning"]==true)});
                 if self
                     .request_fits(self.model_endpoint()?, "site_plan", &input)
                     .await?

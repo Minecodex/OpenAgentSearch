@@ -86,6 +86,9 @@ impl Repository {
             }
         }
         let generation = body["_flow"]["generation"].as_u64().unwrap_or(0) + 1;
+        if body["enabled"] == true && body["_flow"]["state"] == "ready" {
+            input["_prior_ready_task"] = body["_flow"]["task"].clone();
+        }
         if !body["_flow"].is_object() {
             body["_flow"] = json!({"recipes":[]});
         }
@@ -190,6 +193,15 @@ impl Repository {
         task: &str,
         error: &Value,
     ) -> Result<()> {
+        self.site_flow_failure(owner, task, error, false).await
+    }
+    pub async fn site_flow_failure(
+        &self,
+        owner: Option<Uuid>,
+        task: &str,
+        error: &Value,
+        planning_only: bool,
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         let row=sqlx::query_scalar::<_,Value>("SELECT body FROM site_tasks WHERE id=$1 AND project_id IS NOT DISTINCT FROM $2 AND kind IN ('trial','repair') AND state<>'complete' AND (state<>'cancelled' OR $3='CANCELLED') FOR UPDATE")
             .bind(Uuid::parse_str(task).map_err(|_|missing())?).bind(owner).bind(error["code"].as_str().unwrap_or("")).fetch_optional(&mut *tx).await.map_err(db)?;
@@ -201,12 +213,22 @@ impl Repository {
             && (input["_flow_generation"].is_null()
                 || body["_flow"]["generation"] == input["_flow_generation"])
         {
-            body["_flow"]["state"] = json!(if error["code"] == "SITE_LOGIN_REQUIRES_USER" {
-                "needs_login"
+            if planning_only
+                && body["enabled"] == true
+                && body["_flow"]["state"] == "learning"
+                && input["_prior_ready_task"].is_string()
+            {
+                body["_flow"]["state"] = json!("ready");
+                body["_flow"]["task"] = input["_prior_ready_task"].clone();
+                body["_flow"]["error"] = Value::Null;
             } else {
-                "blocked"
-            });
-            body["_flow"]["error"] = json!({"code":error["code"],"message":error["message"]});
+                body["_flow"]["state"] = json!(if error["code"] == "SITE_LOGIN_REQUIRES_USER" {
+                    "needs_login"
+                } else {
+                    "blocked"
+                });
+                body["_flow"]["error"] = json!({"code":error["code"],"message":error["message"]});
+            }
             save(&mut tx, &body).await?;
         }
         tx.commit().await.map_err(db)
