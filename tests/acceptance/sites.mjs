@@ -107,11 +107,11 @@ test('Plan 3 routes all applicable country pages and executes multiple dates wit
  assert.equal(ordinary.data.items[0].url,upstream+'/article');
 });
 
-test('Plan 3 a slow applicable source yields verified partial results within the common deadline',async()=>{
+test('Plan 3 an unfinished applicable source expires at the shared project deadline',async()=>{
  const slow=await admin(path('pages'),pageInput('Slow weather',upstream+'/site/weather?mode=slow','CN'),'POST',201);
  await learnWorkflow(made.project.id,slow);
- const started=Date.now(),answer=await business(made,'list',{query:'Beijing weather'});
- assert.equal(answer.status,'partial');assert.ok(answer.data.items.length);
+ const started=Date.now(),answer=await business(made,'list',{query:'Beijing weather'},504);
+ assert.equal(answer.error.code,'DEADLINE_EXCEEDED');
  check('P37.deadline',()=>assert.ok(Date.now()-started<15500));
  await admin(path('pages/')+slow.id+'?expected_version='+slow.version,undefined,'DELETE');
 });

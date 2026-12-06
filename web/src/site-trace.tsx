@@ -1,12 +1,20 @@
 import { useApp } from "./state";
 import { DataTable, Status } from "./ui";
 import { countryLabel } from "./site-types";
+import type { Entity } from "./api";
+import { QueryGroups } from "./trace-site-plan";
+import { TraceFieldValues } from "./trace-values";
+import { TraceIssue } from "./trace-site-stage";
+import { rows as objectRows } from "./trace-payload";
 export function SiteTrace({ items }: { items: any[] }) {
   const { t, language } = useApp();
   if (!items?.length) return null;
   const context = items.find((row) => row.caller_location)?.caller_location;
   const understanding = items.find((row) => row.understanding)?.understanding;
-  const rows = items.filter((row) => row.page_id);
+  const rows: Entity[] = items.flatMap(row => Array.isArray(row.trial_queries) ?
+    objectRows(row.trial_queries).map(run => ({page_id:run.page_id, result:run, parameters:run.parameters,
+      error:run.error, status:run.verified === true ? "complete" : run.verified === false ? "error" : undefined})) :
+    row.page_id && (row.status || row.decision || row.error || row.result) ? [row] : []);
   return (
     <section className="site-trace-note">
       <h3>{t("分类与站点执行", "Classification and site execution")}</h3>
@@ -55,13 +63,10 @@ export function SiteTrace({ items }: { items: any[] }) {
                   t("站点来源", "Site source")}
               </DataTable.Cell>
               <DataTable.Cell>
-                <pre className="json">
-                  {JSON.stringify(
-                    row.parameters || row.decision?.queries || {},
-                    null,
-                    2,
-                  )}
-                </pre>
+                {row.decision ? <QueryGroups value={row.decision.queries}/> :
+                  Object.keys(row.parameters || {}).length ? <TraceFieldValues value={row.parameters}/> :
+                  <span className="muted">{row.parameters != null ? t("无需填写表单参数", "No form parameters") : "—"}</span>}
+                {row.result?.flow?.cache_hit === true && <small className="row-sub">{t("已复用查询流程", "Reused saved workflow")}</small>}
               </DataTable.Cell>
               <DataTable.Cell>
                 {row.status ? (
@@ -76,11 +81,8 @@ export function SiteTrace({ items }: { items: any[] }) {
                 ) : (
                   "—"
                 )}
-                {(row.error || row.reason || row.decision?.reason) && (
-                  <p className="row-sub">
-                    {row.error || row.reason || row.decision?.reason}
-                  </p>
-                )}
+                {row.error ? <TraceIssue value={row.error}/> :
+                  (row.reason || row.decision?.reason) && <p className="row-sub">{row.reason || row.decision?.reason}</p>}
                 {row.result?.result?.verified && (
                   <small className="row-sub">
                     {t(

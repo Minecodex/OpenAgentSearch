@@ -76,7 +76,7 @@ export function ResourceInventory({
     ? [
         t("接入点 / 服务商", "Endpoint / provider"),
         t("凭据", "Credentials"),
-        t("超时", "Timeout"),
+        t("测试超时", "Test timeout"),
         t("并发 / 每分钟上限", "Concurrency / RPM"),
         t("状态", "Availability"),
         t("本版本测试", "Version test"),

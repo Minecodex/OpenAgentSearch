@@ -14,7 +14,14 @@ pub const TASK_JOB_TTL_MS: u64 = TASK_BUDGET_SECONDS * 1000 + 5000;
 
 pub fn model_timeout_ms(execution: crate::SiteExecution, task: &str, configured: u64) -> u64 {
     if matches!(execution, crate::SiteExecution::Administration { .. })
-        && ["site_analyze", "site_plan", "site_step"].contains(&task)
+        && [
+            "site_analyze",
+            "site_plan",
+            "site_step",
+            "site_collect",
+            "site_answer",
+        ]
+        .contains(&task)
     {
         TASK_BUDGET_SECONDS * 1000
     } else {
@@ -31,6 +38,11 @@ pub fn method_eligible(result: &Value) -> bool {
                     .iter()
                     .all(|q| q["verified"] == true && q["result"]["empty"] == false)
         })
+}
+pub fn query_completed(result: &Value) -> bool {
+    result["verified"] == true
+        || result["node"]["contract_valid"] == true
+            && matches!(result["node"]["status"].as_str(), Some("ready" | "empty"))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -234,11 +246,8 @@ pub fn validate(kind: &str, body: &Value) -> Result<()> {
             .ok_or_else(|| Error::invalid("allowed_origins"))?;
         if origins.len() > 20
             || origins.iter().any(|o| {
-                o.as_str().is_none_or(|s| {
-                    url::Url::parse(s).map_or(true, |u| {
-                        u.scheme() != "https" || u.cannot_be_a_base() || u.path() != "/"
-                    })
-                })
+                o.as_str()
+                    .is_none_or(|s| !navigation_origin(s, body["protected"] == true))
             })
         {
             return Err(Error::invalid("allowed_origins"));
@@ -248,8 +257,13 @@ pub fn validate(kind: &str, body: &Value) -> Result<()> {
 }
 
 pub fn login_origin(value: &str) -> bool {
+    navigation_origin(value, true)
+}
+pub fn navigation_origin(value: &str, protected: bool) -> bool {
     url::Url::parse(value).is_ok_and(|u| {
-        u.scheme() == "https"
+        (u.scheme() == "https" || !protected && u.scheme() == "http")
+            && u.username().is_empty()
+            && u.password().is_none()
             && u.host_str().is_some_and(|s| !s.contains('*'))
             && u.origin().ascii_serialization() == value
     })

@@ -72,7 +72,9 @@
 | A08.global_queue_full | 全局等待队列满后拒绝新增等待 | rust |
 | A08.model_fairness | 模型队列在请求之间轮转 | rust |
 | A08.parallel_limit | 单请求模型并行上限可核对 | rust |
-| A08.synthesis_reserve | 取文与段摘要为最终综合预留预算 | rust |
+| A08.shared_deadline | 各处理步骤共用请求总截止，到期报错并保留已完成证据 | rust, docker |
+| A08.project_timeouts | 项目超时默认值、持久化、更新和隔离 | docker |
+| A20.project_timeouts | 项目总超时按秒编辑并支持双语主题 | docker |
 | A08.total_deadline | 慢上游不重置全局截止时间 | rust |
 | A08.unsent_rpm | 未实际发送的预留不消耗 RPM | rust |
 | A09.auth_failure | 代理认证失败可区分 | rust, docker |
@@ -235,7 +237,7 @@
 | A23.engine.proxy.google | 代理可达选择 Google | docker |
 | A23.frozen_sample | 已开始作业固定样本、后续作业用新样本 | docker |
 | A23.google_empty_terminal | Google 明确返回空结果时只记录一次调用 | docker |
-| A23.google_timeout_fallback | Google 搜索超时时给同一请求保留百度尝试预算 | docker |
+| A23.google_shared_deadline | Google 搜索等待使用项目总时限，不按固定节点时段提前截断 | docker |
 | A23.measured_peer | 同池已测成员可承接 | rust |
 | A23.probe_cardinality | 每轮两 VPN 加默认网络恰好三次检测 | rust |
 | A23.reader_independent | 正文不依赖 Google 探测结果 | docker |
@@ -310,3 +312,9 @@
 | P39.revocation_cleanup | 账号停用后及时回收人工登录作业、租约及浏览器容量 | docker |
 | P40.cross_worker | 加密账号快照迁移到不同 Pod UID 的执行器后仍能恢复受保护查询 | docker |
 | P40.restore_failure | 无法恢复的浏览器快照返回重新登录诊断并清除会话和租约 | docker |
+| P41.builtin_defaults | 首次启动内置公共网页和脚本，契约与作者验收状态分别展示 | docker |
+| P41.contract_export | 外部 AI 任务 ZIP 使用当前网页可信契约并支持上传和版本冲突检查 | docker |
+| P41.sdk_replay | 最终同一脚本在全新作业中变参及重复执行，并通过普通业务入口返回实际正文 | docker |
+| P41.failure_repair | 脚本失败、草稿测试、取消与新版本修复保留诊断并隔离旧结果 | docker |
+| P41.removable_defaults | 普通 API 删除内置网页后重启不恢复，用户修改保持原状 | docker |
+| P41.console | 查询脚本界面复用公共和项目资源范围，并覆盖中英与深浅主题 | docker |

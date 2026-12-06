@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
 import {setup,close,admin,project,business,recorded,sql,sleep,server,base,upstream,cookie,csrf,learnWorkflow} from './context.mjs';
 
-let tls,a,b,oldSettings,publicCategory,aCategory,bCategory,publicAccount,aAccount,sharedPage,aPage,bPage,protectedRequest;
+let tls,a,b,oldSettings,baselineCatalog,publicCategory,aCategory,bCategory,publicAccount,aAccount,sharedPage,aPage,bPage,protectedRequest;
 const tracked=[],logins=[];
 const require=createRequire(new URL('../../web/package.json',import.meta.url)),{chromium}=require('playwright-core');
 const root=project=>'projects/'+project+'/site-';
@@ -39,7 +39,7 @@ async function signIn(prefix,page){
 async function runs(answer){await recorded(answer.request_id);return (await admin('requests/'+answer.request_id+'/evidence')).sites.filter(s=>s.status==='complete');}
 
 before(async()=>{
- await setup();tls=await secureSiteFixture();
+ await setup();baselineCatalog=await admin('site-catalog');tls=await secureSiteFixture();
  for(let n=0;n<200;n++){const status=(await admin('diagnostics')).scheduler;if(status.ready_workers>=1&&!status.stopping)break;assert.ok(n<199);await sleep(100);}
  a=await project({name:'Scope caller A'});b=await project({name:'Scope caller B'});oldSettings=await admin('site-settings');
 });
@@ -72,8 +72,8 @@ test('owned catalogs separate public and project resources while references foll
  await denied(root(a.project.id)+'pages',pageInput('Wrong project account',aCategory,origin+'/site/member?bad=other',bAccount));
  await denied(global+'pages',pageInput('Wrong category',aCategory,upstream+'/site/wrong-category'));
  const owned=await admin(root(a.project.id)+'catalog'),common=await admin(global+'catalog');
- assert.deepEqual(owned.categories.map(c=>c.id),[aCategory.id]);assert.deepEqual(common.categories.map(c=>c.id),[publicCategory.id]);
- assert.deepEqual(new Set(owned.available_accounts.map(v=>v.id)),new Set([publicAccount.id,aAccount.id]));
+ assert.deepEqual(owned.categories.map(c=>c.id),[aCategory.id]);assert.deepEqual(new Set(common.categories.map(c=>c.id)),new Set([...baselineCatalog.categories.map(c=>c.id),publicCategory.id]));
+ assert.deepEqual(new Set(owned.available_accounts.map(v=>v.id)),new Set([...baselineCatalog.accounts.map(v=>v.id),publicAccount.id,aAccount.id]));
  assert.ok(!JSON.stringify(owned.available_accounts).includes('B-private-binding-canary'));
  assert.equal(bound.scope,'project');assert.equal(sharedPage.project_id,null);assert.equal(sharedPage.scope,'public');
  await admin(global+'accounts/'+publicAccount.id+'?expected_version='+publicAccount.version,undefined,'DELETE',409);

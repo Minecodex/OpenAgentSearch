@@ -228,3 +228,14 @@ test('verified empty results keep their saved message and failures cannot borrow
  ]);
  assert.equal(groupStatus(pages), 'partial');
 });
+
+
+test('query-node history previews use assessed answers and reject parameter diagnostics and unsupported answers',async()=>{
+ const {savedTrialPreview}=await import('../src/trace-model.ts');
+ const run={verified:true,node:{contract_valid:true,business_validation:'platform_model'},result:{body:'Selected weather material',validation:{business:'platform_model'},answer:{supported:true,answer:'广州夜间23°C'}}};
+ const response=entry=>({data:{queries:[entry]}});
+ assert.equal(savedTrialPreview(response(run)),'广州夜间23°C');
+ assert.equal(savedTrialPreview(response({...run,verified:false})),undefined);
+ assert.equal(savedTrialPreview(response({...run,node:{...run.node,business_validation:'not_assessed'}})),undefined);
+ assert.equal(savedTrialPreview(response({...run,result:{...run.result,answer:{supported:false,answer:'Unsupported reply'}}})),undefined);
+});

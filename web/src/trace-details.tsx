@@ -40,31 +40,32 @@ export function ExecutionOverview({
     none: t("无有效答案", "No answer"),
   };
   const test = m.origin?.endsWith("_test");
-  const entries: [string, React.ReactNode, (() => void) | undefined][] = [
+  const siteOperation = String(m.operation || "").startsWith("site_");
+  const entries: [string, string, React.ReactNode, (() => void) | undefined][] = [
     [
-      t("业务状态", "Status"),
+      "status", t("业务状态", "Status"),
       <Status value={m.status} />,
       () => jump("evidence"),
     ],
     [
-      t("总耗时", "Duration"),
+      "duration", t("总耗时", "Duration"),
       m.duration_ms == null ? "—" : `${m.duration_ms} ms`,
       () => jump("execution"),
     ],
     [
-      t("上游调用", "Upstream calls"),
+      "calls", t("上游调用", "Upstream calls"),
       m.upstream_calls ?? "—",
       () => jump("calls"),
     ],
     [
-      t("检索变体 · 候选去重", "Queries · deduplication"),
+      "retrieval", t("检索变体 · 候选去重", "Queries · deduplication"),
       !test && s.retrieval
         ? `${s.retrieval.variant_count ?? "—"} · ${s.retrieval.raw_candidates ?? "≥" + (s.retrieval.known_raw_candidates ?? 0)} → ${s.retrieval.unique_candidates ?? "≥" + (s.retrieval.known_unique_candidates ?? 0)}${s.retrieval.incomplete_variants ? " · " + t("部分检索未完成", "Some searches incomplete") : ""}`
         : na,
       !test && s.retrieval ? () => jump("execution", "dedup") : undefined,
     ],
     [
-      t("评分批次", "Score batches"),
+      "scoring", t("评分批次", "Score batches"),
       test || s.score_batches == null
         ? na
         : `${s.score_batches.length} · ${s.score_batches.map((b: Entity) => b.candidate_count).join(" / ")}`,
@@ -73,31 +74,31 @@ export function ExecutionOverview({
         : undefined,
     ],
     [
-      t("答案来源", "Answer source"),
+      "answer", t("答案来源", "Answer source"),
       test ? na : answer[s.answer_source] || unknown,
       test ? undefined : () => jump("evidence"),
     ],
     [
-      t("记录信息", "Recording"),
+      "recording", t("记录信息", "Recording"),
       m.incomplete ? t("部分缺失", "Incomplete") : t("完整", "Complete"),
       () => jump("recording"),
     ],
     [
-      t("搜索接入点", "Search endpoints"),
+      "search", t("搜索接入点", "Search endpoints"),
       names("search"),
       s.endpoints?.search?.length
         ? () => jump("calls", undefined, "search")
         : undefined,
     ],
     [
-      t("正文接入点", "Reader endpoints"),
+      "reader", t("正文接入点", "Reader endpoints"),
       names("reader"),
       s.endpoints?.reader?.length
         ? () => jump("calls", undefined, "reader")
         : undefined,
     ],
     [
-      t("模型接入点", "Model endpoints"),
+      "model", t("模型接入点", "Model endpoints"),
       names("model"),
       s.endpoints?.model?.length
         ? () => jump("calls", undefined, "model")
@@ -107,8 +108,8 @@ export function ExecutionOverview({
   return (
     <div className="trace-overview execution-overview">
       <dl>
-        {entries.map(([label, value, action]) => (
-          <div key={label}>
+        {entries.filter(([key]) => !siteOperation || !["retrieval", "scoring", "answer", "search"].includes(key)).map(([key, label, value, action]) => (
+          <div key={key}>
             <dt>{label}</dt>
             <dd>
               {action ? (
@@ -343,7 +344,7 @@ export function CandidateSheet({
           </>
         )}
         <h3>{t("当次网页归档", "Captured webpage")}</h3>
-        <ArchivedMaterials requestId={requestId} materials={materials}/>
+        <ArchivedMaterials requestId={requestId} materials={materials} projectionOnly={isSnippetMaterial(c.material)}/>
         {spans.map((query, index) => (
           <Notice key={index} error={query.error} />
         ))}

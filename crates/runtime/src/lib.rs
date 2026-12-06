@@ -175,8 +175,26 @@ impl Scheduler {
         self.quarantined.lock().unwrap().push(item);
     }
     pub async fn admission(&self, cancel: &CancellationToken) -> Result<OwnedSemaphorePermit> {
+        self.admission_until(cancel, tokio::time::Instant::now() + Duration::from_secs(3))
+            .await
+            .map_err(|error| {
+                if error.code == "DEADLINE_EXCEEDED" {
+                    capacity()
+                } else {
+                    error
+                }
+            })
+    }
+    pub async fn admission_until(
+        &self,
+        cancel: &CancellationToken,
+        deadline: tokio::time::Instant,
+    ) -> Result<OwnedSemaphorePermit> {
         if cancel.is_cancelled() {
             return Err(Error::cancelled());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::timeout());
         }
         if let Ok(p) = self.requests.clone().try_acquire_owned() {
             return Ok(p);
@@ -188,7 +206,7 @@ impl Scheduler {
             .map_err(|_| capacity())?;
         tokio::select! {
             _=cancel.cancelled()=>Err(Error::cancelled()),
-            p=tokio::time::timeout(Duration::from_secs(3),self.requests.clone().acquire_owned())=>p.map_err(|_|capacity())?.map_err(|_|Error::unavailable())
+            p=tokio::time::timeout_at(deadline,self.requests.clone().acquire_owned())=>p.map_err(|_|Error::timeout())?.map_err(|_|Error::unavailable())
         }
     }
     pub fn register(&self, id: &str, project: Option<String>, token: CancellationToken) -> bool {

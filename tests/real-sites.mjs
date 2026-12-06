@@ -78,14 +78,15 @@ for(const spec of specifications){
 for(const [index,op] of ['list','summary','list','summary','list'].entries()){
  if(index>=3&&report.business.some(b=>b.operation==='summary'&&b.http===200)&&report.business.some(b=>b.operation==='list'&&b.phase==='after_summary'&&b.http===200))break;
  const started=Date.now();
- const response=await fetch(api+'/v1/search/'+op,{method:'POST',headers:{Authorization:'Bearer '+made.api_key,'Content-Type':'application/json'},body:JSON.stringify({query:'Find the current weather and temperature in Beijing, China.',region:'Shanghai, China',current_time:new Date().toISOString(),language:'en'}),signal:AbortSignal.timeout(op==='list'?20000:50000)});
+ const budget=op==='list'?made.project.list_timeout_ms:made.project.summary_timeout_ms;
+ const response=await fetch(api+'/v1/search/'+op,{method:'POST',headers:{Authorization:'Bearer '+made.api_key,'Content-Type':'application/json'},body:JSON.stringify({query:'Find the current weather and temperature in Beijing, China.',region:'Shanghai, China',current_time:new Date().toISOString(),language:'en'}),signal:AbortSignal.timeout(budget+5000)});
  const result=await response.json(),elapsed_ms=Date.now()-started;
  const entry={operation:op,phase:op==='list'&&index>0?'after_summary':'initial',attempt:index<3?1:2,http:response.status,status:result.status,request_id:result.request_id,elapsed_ms,error:result.error};
  report.business.push(entry);
  try{await settled(api,result.request_id,{Cookie:cookie});await writeFile('artifacts/plan3-real/'+result.request_id+'.json',JSON.stringify(await admin('requests/'+result.request_id+'/export'),null,2));}catch{}
  await writeFile('artifacts/plan3-real/report.json',JSON.stringify(report,null,2));
  console.log(JSON.stringify(entry));
- assert.ok(elapsed_ms<(op==='list'?15500:45500),'Real business request exceeded its strict bound');
+ assert.ok(elapsed_ms<budget+500,'Real business request exceeded its project deadline');
  if(response.status!==200){assert.ok(['STAGE_BUDGET_EXCEEDED','DEADLINE_EXCEEDED','SERVICE_UNAVAILABLE','MODEL_FAILED','UPSTREAM_TIMEOUT'].includes(result.error?.code),JSON.stringify(result.error));continue;}
  assert.equal(response.status,200,JSON.stringify(result.error));
  const sources=op==='list'?result.data.items:result.data.sources;

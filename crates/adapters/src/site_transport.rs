@@ -16,7 +16,7 @@ async fn worker(
     input: Value,
     budget: u64,
 ) -> Result<Value> {
-    let execution = budget.min(45000);
+    let execution = budget;
     let request=providers.client.post(format!("{}/internal/site-jobs",handle["node"]["address"].as_str().ok_or_else(Error::internal)?))
         .bearer_auth(&providers.worker_key).timeout(Duration::from_millis(execution.saturating_add(1000)))
         .json(&json!({"job_id":handle["job_id"],"pod_uid":handle["node"]["uid"],"owner":handle["owner"],"action":action,"input":input,"deadline_ms":execution}))
@@ -133,13 +133,12 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
     let remaining = call
         .deadline
         .saturating_duration_since(tokio::time::Instant::now())
-        .as_millis()
-        .min(45000) as u64;
+        .as_millis() as u64;
     if call.action == "catalog" {
         return match call.snapshot.site_execution {
             oas_domain::SiteExecution::Business => providers.repo.effective_site_catalog(pid).await,
             oas_domain::SiteExecution::Administration { .. } => {
-                providers.repo.site_catalog(pid).await
+                providers.repo.execution_site_catalog(pid, false).await
             }
         };
     }
@@ -149,6 +148,15 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
             .site_check_access(pid, &call.input["access"], true)
             .await?;
         return Ok(json!({"allowed":true}));
+    }
+    if call.action == "task_progress" {
+        if !administration {
+            return Err(missing());
+        }
+        return providers
+            .repo
+            .site_task_progress(pid, call.request, &call.input["progress"])
+            .await;
     }
     if call.action == "flow_load" {
         return providers
@@ -161,6 +169,21 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
                 administration,
             )
             .await;
+    }
+    if call.action == "node_load" {
+        return providers
+            .repo
+            .site_node_load(
+                pid,
+                call.input["page_id"]
+                    .as_str()
+                    .ok_or_else(|| Error::invalid("page_id"))?,
+                administration,
+            )
+            .await;
+    }
+    if call.action == "node_result" {
+        return providers.repo.site_node_result(pid, call.input).await;
     }
     if call.action == "flow_failure" && !administration {
         return providers
@@ -214,6 +237,21 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
         authorize_handle(providers, pid, handle).await?;
     }
     let input = call.input["input"].clone();
+    if call.action == "node_op" {
+        let page = providers
+            .repo
+            .visible_site_resource(
+                pid,
+                "pages",
+                handle["page_id"]
+                    .as_str()
+                    .ok_or_else(|| Error::invalid("page_id"))?,
+            )
+            .await?;
+        let mut input = input;
+        input["origins"] = page["allowed_origins"].clone();
+        return worker(providers, handle, "node_op", input, remaining).await;
+    }
     if call.action.starts_with("auth_")
         && (handle["manual"] != true
             || !handle["account_id"].is_string()
@@ -429,7 +467,7 @@ async fn open(
         call.deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .as_millis()
-            .min(u128::from(sites::TASK_BUDGET_SECONDS) * 1000) as u64
+            .min(u128::from(oas_domain::request_timeouts::MAX_MS)) as u64
             + 5000
     };
     let binding = if let Some(account) = page["account_id"].as_str().filter(|s| !s.is_empty()) {
@@ -541,7 +579,7 @@ async fn open(
         call.deadline
             .saturating_duration_since(tokio::time::Instant::now())
             .as_millis()
-            .min(u128::from(sites::TASK_BUDGET_SECONDS) * 1000) as u64
+            .min(u128::from(oas_domain::request_timeouts::MAX_MS)) as u64
             + 5000
     };
     opening.handle = Some(handle.clone());
@@ -572,8 +610,7 @@ async fn open(
         json!({"url":url,"manual":manual,"archive":!manual && call.input["page_id"].is_string(),"login_origins":page["login_origins"],"profile":binding["profile"],"proxy":proxy,"job_ttl_ms":ttl_ms}),
         call.deadline
             .saturating_duration_since(tokio::time::Instant::now())
-            .as_millis()
-            .min(30000) as u64,
+            .as_millis() as u64,
     )
     .await;
     match result {

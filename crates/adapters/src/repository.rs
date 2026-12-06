@@ -421,6 +421,9 @@ impl Repository {
                         "source_limit",
                         "body_limit",
                         "summary_limit",
+                        "list_timeout_ms",
+                        "summary_timeout_ms",
+                        "content_timeout_ms",
                         "rewrite_count",
                         "search_original_query",
                         "summary_snippets_only",
@@ -431,6 +434,19 @@ impl Repository {
                     ],
                 )?;
                 input.as_object_mut().unwrap().remove("expected_version");
+                if let Some(previous) = old.as_ref().map(|r| r.get::<Value, _>("body")) {
+                    for field in [
+                        "list_timeout_ms",
+                        "summary_timeout_ms",
+                        "content_timeout_ms",
+                    ] {
+                        if input.get(field).is_none()
+                            && let Some(value) = previous.get(field)
+                        {
+                            input[field] = value.clone();
+                        }
+                    }
+                }
                 let mut p: Project =
                     serde_json::from_value(input.clone()).map_err(|_| Error::invalid("body"))?;
                 validate_project(&p)?;
@@ -695,9 +711,19 @@ impl Repository {
     }
     pub async fn prepare(
         &self,
-        mut start: RequestStart,
+        start: RequestStart,
         key: Option<&str>,
     ) -> Result<(Snapshot, RequestStart)> {
+        self.prepare_request(start, key, tokio::time::Instant::now())
+            .await
+            .map(|(snapshot, start, _)| (snapshot, start))
+    }
+    pub async fn prepare_request(
+        &self,
+        mut start: RequestStart,
+        key: Option<&str>,
+        arrival: tokio::time::Instant,
+    ) -> Result<(Snapshot, RequestStart, tokio::time::Instant)> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
@@ -709,29 +735,50 @@ impl Repository {
         } else {
             Uuid::parse_str(start.project.as_deref().unwrap_or("")).map_err(|_| missing())?
         };
-        let mut snapshot = self.load_snapshot(&mut tx, project).await?;
-        if let Some(key) = key {
-            snapshot
-                .secrets
-                .insert("project-auth".into(), json!({"api_key":key}));
-        }
-        start.project = Some(project.to_string());
-        start.retention_days = snapshot.retention_days;
-        start.retention_version = snapshot.retention_version;
-        oas_domain::privacy::redact(
-            &mut start.input,
-            &oas_domain::privacy::secrets(&snapshot.secrets),
-        );
-        start.snapshot = snapshot.recording();
-        insert_start(&mut tx, &start).await?;
-        tx.commit().await.map_err(db)?;
-        Ok((snapshot, start))
+        let policy = self.project_config(&mut tx, project).await?;
+        let deadline = arrival
+            .checked_add(std::time::Duration::from_millis(
+                policy.request_timeout_ms(&start.operation),
+            ))
+            .ok_or_else(|| Error::invalid("request_timeout_ms"))?;
+        tokio::time::timeout_at(deadline, async {
+            let mut snapshot = self
+                .snapshot_for_policy(&mut tx, policy, oas_domain::SiteExecution::Business)
+                .await?;
+            if let Some(key) = key {
+                snapshot
+                    .secrets
+                    .insert("project-auth".into(), json!({"api_key":key}));
+            }
+            start.project = Some(project.to_string());
+            start.retention_days = snapshot.retention_days;
+            start.retention_version = snapshot.retention_version;
+            oas_domain::privacy::redact(
+                &mut start.input,
+                &oas_domain::privacy::secrets(&snapshot.secrets),
+            );
+            start.snapshot = snapshot.recording();
+            insert_start(&mut tx, &start).await?;
+            tx.commit().await.map_err(db)?;
+            Ok((snapshot, start, deadline))
+        })
+        .await
+        .map_err(|_| Error::timeout())?
     }
     pub async fn load_snapshot(
         &self,
         connection: &mut sqlx::PgConnection,
         project: Uuid,
     ) -> Result<Snapshot> {
+        let project = self.project_config(connection, project).await?;
+        self.snapshot_for_policy(connection, project, oas_domain::SiteExecution::Business)
+            .await
+    }
+    async fn project_config(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        project: Uuid,
+    ) -> Result<Project> {
         let body = sqlx::query_scalar::<_, Value>(
             "SELECT body FROM resources WHERE id=$1 AND kind='projects' AND NOT archived",
         )
@@ -740,9 +787,7 @@ impl Repository {
         .await
         .map_err(db)?
         .ok_or_else(missing)?;
-        let project: Project = serde_json::from_value(body).map_err(|_| Error::internal())?;
-        self.snapshot_for_policy(connection, project, oas_domain::SiteExecution::Business)
-            .await
+        serde_json::from_value(body).map_err(|_| Error::internal())
     }
     pub async fn site_admin_snapshot(&self, owner: Option<Uuid>) -> Result<Snapshot> {
         let mut tx = self.pool.begin().await.map_err(db)?;

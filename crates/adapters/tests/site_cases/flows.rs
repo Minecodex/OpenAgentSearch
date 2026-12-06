@@ -14,6 +14,7 @@ async fn ready_workflow() -> (Repository, Option<uuid::Uuid>, Value, Value) {
         owner,
         &task,
         oas_adapters::FlowPublication {
+            superseded: &Value::Null,
             recipes: &recipes,
             sample: &json!({"query":"weather"}),
             access: &json!([]),
@@ -46,6 +47,43 @@ async fn learning_task(repo: &Repository, owner: Option<uuid::Uuid>, page: &Valu
         .await
         .unwrap();
     task.into()
+}
+
+#[tokio::test]
+async fn verified_replacement_retires_only_the_obsolete_programs_in_the_publication() {
+    let (repo, owner, page, initial) = ready_workflow().await;
+    let mut alternate = initial[0].clone();
+    alternate["content"] = json!([{"tag":"table","path":"table#other"}]);
+    let mut replacement = initial[0].clone();
+    replacement["content"] = json!([{"tag":"ul","path":"ul#current"}]);
+    for (recipe, superseded) in [
+        (&alternate, json!([])),
+        (
+            &replacement,
+            json!([oas_domain::site_flow::program_id(&initial[0])]),
+        ),
+    ] {
+        let task = learning_task(&repo, owner, &page).await;
+        repo.site_flow_publish(
+            owner,
+            &task,
+            oas_adapters::FlowPublication {
+                recipes: &json!([recipe]),
+                superseded: &superseded,
+                sample: &json!({}),
+                access: &json!([]),
+                result: &json!({"verified":true}),
+                attempts: 1,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let loaded = repo
+        .site_flow_load(owner, page["id"].as_str().unwrap(), true)
+        .await
+        .unwrap();
+    assert_eq!(loaded["recipes"], json!([replacement, alternate]));
 }
 
 #[tokio::test]
@@ -148,6 +186,7 @@ async fn archived_projects_cannot_start_publish_or_queue_workflows_but_failure_c
             owner,
             &task,
             oas_adapters::FlowPublication {
+                superseded: &Value::Null,
                 recipes: &recipes,
                 sample: &json!({}),
                 access: &json!([]),
@@ -216,7 +255,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
             .await
             .unwrap_err()
             .code,
-        "SITE_FLOW_NOT_READY"
+        "SITE_NODE_REQUIRED"
     );
     let task = repo
         .site_task_create(
@@ -242,6 +281,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
         owner,
         tid,
         oas_adapters::FlowPublication {
+            superseded: &Value::Null,
             recipes: &recipes,
             sample: &json!({"query":"weather"}),
             access: &json!([]),
@@ -255,7 +295,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
         .await
         .unwrap();
     let active = repo.site_resource(owner, "pages", key).await.unwrap();
-    assert_eq!(active["enabled"], true);
+    assert_eq!(active["enabled"], false);
     assert_eq!(
         repo.site_task(owner, tid, "flow-test").await.unwrap()["state"],
         "complete"
@@ -265,7 +305,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
         .unwrap();
     assert_eq!(
         repo.site_resource(owner, "pages", key).await.unwrap()["enabled"],
-        true
+        false
     );
     assert_eq!(
         repo.site_flow_queue(
@@ -336,6 +376,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
             owner,
             rid,
             oas_adapters::FlowPublication {
+                superseded: &Value::Null,
                 recipes: &recipes,
                 sample: &json!({}),
                 access: &json!([]),

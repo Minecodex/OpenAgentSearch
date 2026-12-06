@@ -74,7 +74,11 @@ impl Registry {
                     owner: owner.into(),
                     gate: Arc::new(Mutex::new(())),
                     cancel: CancellationToken::new(),
-                    expires: now + Duration::from_millis(budget.min(60_000)),
+                    expires: now
+                        + Duration::from_millis(budget.min(
+                            oas_domain::request_timeouts::MAX_MS
+                                + oas_domain::request_timeouts::JOB_GRACE_MS,
+                        )),
                     closed: false,
                 },
             );
@@ -137,6 +141,28 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn a_project_browser_job_can_remain_active_beyond_one_minute() {
+        let registry = Registry::default();
+        let now = Instant::now();
+        let active = registry
+            .enter_at("long-query", "owner", "open", 120_000, now)
+            .await
+            .ok()
+            .unwrap();
+        assert!(
+            registry
+                .expired_at(now + Duration::from_secs(61))
+                .await
+                .is_empty()
+        );
+        assert!(!active.cancel.is_cancelled());
+        assert_eq!(
+            registry.expired_at(now + Duration::from_secs(120)).await,
+            vec!["long-query"]
+        );
+        assert!(active.cancel.is_cancelled());
+    }
     #[tokio::test]
     async fn a11_cancel_before_open_is_fenced_after_cleanup_and_stale_owner_cannot_release_new_work()
      {

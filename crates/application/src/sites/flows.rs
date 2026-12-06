@@ -2,7 +2,7 @@ use super::*;
 use oas_domain::{SiteExecution, site_flow};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-struct FailureRegistration {
+pub(super) struct FailureRegistration {
     transport: Arc<dyn crate::Transport>,
     scheduler: oas_runtime::Scheduler,
     snapshot: Snapshot,
@@ -13,6 +13,7 @@ struct FailureRegistration {
     started: AtomicBool,
     done: bool,
     force: bool,
+    action: &'static str,
 }
 impl FailureRegistration {
     fn new(run: &Run<'_>, page: &Value, flow_version: &Value, sample: Value) -> Self {
@@ -27,9 +28,31 @@ impl FailureRegistration {
             started: AtomicBool::new(false),
             done: false,
             force: false,
+            action: "flow_failure",
         }
     }
-    fn fail(&mut self, error: &Error) {
+    pub(super) fn node(run: &Run<'_>, page: &Value, node: &Value, page_version: &Value) -> Self {
+        let mut registration = Self::new(run, page, &Value::Null, Value::Null);
+        registration.action = "node_result";
+        registration.input = json!({"page_id":page["id"],"page_version":page_version,"sha256":node["sha256"],"epoch":node["epoch"],"formal_trial":page["_node_formal_trial"]==true,
+            "result":{"status":"error","error":{"code":"REQUEST_TIMEOUT"},"request_id":run.request,"finished_at":chrono::Utc::now()}});
+        registration
+    }
+    pub(super) fn started(&self) -> &AtomicBool {
+        &self.started
+    }
+    pub(super) fn finish(&mut self) {
+        self.done = true;
+    }
+    pub(super) fn fail(&mut self, error: &Error) {
+        if self.action == "node_result"
+            && matches!(self.snapshot.site_execution, SiteExecution::Business)
+            && ["REQUEST_TIMEOUT", "STAGE_BUDGET_EXCEEDED", "CANCELLED"]
+                .contains(&error.code.as_str())
+        {
+            self.done = true;
+            return;
+        }
         if [
             "UNAUTHORIZED",
             "SITE_ACCESS_REVOKED",
@@ -57,28 +80,45 @@ impl FailureRegistration {
             true
         };
         self.input["code"] = json!(error.code);
+        if self.action == "node_result" {
+            self.input["result"]["error"] = json!({"code":error.code});
+            self.input["result"]["status"] = json!(if error.code == "SITE_LOGIN_REQUIRES_USER" {
+                "requires_user"
+            } else {
+                "error"
+            });
+        }
     }
 }
 impl Drop for FailureRegistration {
     fn drop(&mut self) {
         let expired = tokio::time::Instant::now() >= self.deadline;
+        // A caller's shorter project deadline is not evidence that a shared
+        // script is broken. Author trials retain their full validation budget.
+        if self.action == "node_result"
+            && matches!(self.snapshot.site_execution, SiteExecution::Business)
+            && expired
+        {
+            return;
+        }
         if self.done
             || !self.force && !(expired && self.started.load(Ordering::Acquire))
             || self.cancel.is_cancelled() && !expired
         {
             return;
         }
-        let (transport, scheduler, snapshot, input, request) = (
+        let (transport, scheduler, snapshot, input, request, action) = (
             self.transport.clone(),
             self.scheduler.clone(),
             self.snapshot.clone(),
             self.input.clone(),
             self.request.clone(),
+            self.action,
         );
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move{
             let cancel=CancellationToken::new();let budget=Duration::from_secs(3);
-            let outcome=tokio::time::timeout(budget,transport.site(SiteInvocation{background:true,dispatched:None,action:"flow_failure",input:&input,
+            let outcome=tokio::time::timeout(budget,transport.site(SiteInvocation{background:true,dispatched:None,action,input:&input,
                 snapshot:&snapshot,scheduler:&scheduler,request:&request,deadline:tokio::time::Instant::now()+budget,cancel:&cancel})).await;
             match outcome {Ok(Ok(_))=>{},Ok(Err(error))=>tracing::warn!(request_id=%request,code=%error.code,"Workflow repair registration failed"),Err(_)=>tracing::warn!(request_id=%request,"Workflow repair registration timed out")};
         });
@@ -95,7 +135,13 @@ impl Run<'_> {
         question: &str,
         wait_close: bool,
     ) -> Result<Value> {
-        let pattern = self.workflow_question.as_deref().unwrap_or(question);
+        if (page["node"].is_object() || page["_node_override"].is_object())
+            && !(page["query_mode"] == "read" && page["target_url"].is_string())
+        {
+            return self
+                .site_run_node(page, parameters, constraints, question, wait_close)
+                .await;
+        }
         let administration = matches!(
             self.snapshot.site_execution,
             SiteExecution::Administration { .. }
@@ -124,24 +170,23 @@ impl Run<'_> {
         let loaded = self
             .site_io("flow_load", &json!({"page_id":page["id"],"page":page,"parameters":parameters,"constraints":constraints}))
             .await?;
-        let saved = loaded["recipes"]
+        let saved: Vec<_> = loaded["recipes"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|r| {
+            .filter(|r| {
                 page["_flow_force"] != true
-                    && site_flow::applicable(r, page, parameters, constraints, pattern)
-            });
-        let sample = json!({"query":question,"workflow_question":self.workflow_question,"parameters":parameters,"constraints":constraints,"mode":page["query_mode"],"requested_outputs":page["requested_outputs"],"region":self.query_context["region"],"current_time":self.query_context["current_time"]});
+                    && site_flow::applicable(r, page, parameters, constraints)
+            })
+            .collect();
+        let clock = self.query_context["current_time"]
+            .as_str()
+            .or_else(|| self.query_context["local_time"].as_str());
+        let sample = json!({"query":question,"parameters":parameters,"constraints":constraints,"mode":page["query_mode"],"capability_id":page["capability_id"],"requested_outputs":page["requested_outputs"],"region":self.query_context["region"],"current_time":clock});
         if !administration {
             let mut registration = FailureRegistration::new(self, page, &loaded["version"], sample);
             let mut result = Err(site_flow::failed());
-            for recipe in loaded["recipes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|r| site_flow::applicable(r, page, parameters, constraints, pattern))
-            {
+            for recipe in &saved {
                 result = self
                     .site_page_attempt(
                         page,
@@ -176,23 +221,45 @@ impl Run<'_> {
         }
         let mut last = site_flow::failed();
         let mut feedback = Value::Null;
+        let mut rejected = std::collections::BTreeSet::new();
         for attempt in 1..=site_flow::ATTEMPTS {
             self.site_note(json!({"workflow_attempt":attempt,"page_id":page["id"]}));
-            let cached = if attempt == 1 { saved } else { None };
-            let learned = self
-                .site_page_attempt(
-                    page,
-                    parameters,
-                    constraints,
-                    question,
-                    PageExecution {
-                        wait_close: true,
-                        recipe: cached,
-                        learning_feedback: &feedback,
-                        dispatched: None,
-                    },
-                )
-                .await;
+            let mut variants = saved.iter().copied();
+            let mut cached = if attempt == 1 { variants.next() } else { None };
+            let learned = loop {
+                let outcome = self
+                    .site_page_attempt(
+                        page,
+                        parameters,
+                        constraints,
+                        question,
+                        PageExecution {
+                            wait_close: true,
+                            recipe: cached,
+                            learning_feedback: &feedback,
+                            dispatched: None,
+                        },
+                    )
+                    .await;
+                if let Some(recipe) = cached
+                    && outcome.as_ref().is_err_and(|e| {
+                        matches!(
+                            e.code.as_str(),
+                            "SITE_FLOW_INVALID"
+                                | "SITE_CONDITION_MISMATCH"
+                                | "SITE_RESULT_UNVERIFIED"
+                                | "SITE_STALE_RESULT"
+                        )
+                    })
+                {
+                    rejected.insert(site_flow::program_id(recipe));
+                    if let Some(next) = variants.next() {
+                        cached = Some(next);
+                        continue;
+                    }
+                }
+                break outcome;
+            };
             let result = match learned {
                 Ok(mut result) if cached.is_some() => {
                     result["_flow_recipe"] = cached.cloned().unwrap();
@@ -231,6 +298,9 @@ impl Run<'_> {
             match result {
                 Ok(mut result) => {
                     result["flow"] = json!({"cache_hit":cached.is_some(),"version":loaded["version"],"attempts":attempt,"replay_verified":true});
+                    if cached.is_none() && !rejected.is_empty() {
+                        result["_superseded_programs"] = json!(rejected);
+                    }
                     return Ok(result);
                 }
                 Err(error) => {

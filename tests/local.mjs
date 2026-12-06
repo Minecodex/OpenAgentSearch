@@ -97,8 +97,8 @@ try{
   await run(process.execPath,['--test','tests/native-extension.test.mjs']);
   await run(process.execPath,['--test','tests/native-references.test.mjs']);
   await run(process.execPath,['--test','tests/site-dom.audit.test.mjs']);
+  await run(process.execPath,['--test','tests/query-node.test.mjs']);
   await run(process.execPath,['--test','tests/site-archive.test.mjs']);
-  await run(process.execPath,['--test','tests/site-login-ui.test.mjs']);
   await npm('--prefix','web','run','generate');
   sourceFingerprint=await fingerprint(root);
   await mkdir(reports,{recursive:true});
@@ -174,10 +174,13 @@ try{
     '-e','OAS_HISTORY_GC_SECONDS=3600','-e','OAS_PROXY_TEST_URL=http://host.docker.internal:18780/probe','-e','OAS_EGRESS_ALLOW_HOSTS=host.docker.internal',images.api);
   await docker('run','-d','--name',names.web,...common,'-p',port+':80','-e','OAS_API_HOST='+names.api,images.web);
   await ready(api+'/health/ready');
+  if(interactive&&!interactiveStarted)interactiveStarted=Date.now();
   const env={OAS_TEST_API:api,OAS_TEST_PASSWORD:password,OAS_TEST_BROWSER_SLOTS:String(browserSlots),OAS_PROXY_FIXTURE_DIR:artifacts,OAS_TEST_DB:names.db,OAS_TEST_BROWSER:names.browser,OAS_TEST_TRANSFER_BROWSER:tag+'-browser-transfer',OAS_TEST_BROWSER_IMAGE:images.browser,OAS_TEST_SERVER:names.api,OAS_TEST_WORKER_KEY:workerKey,OAS_BOOTSTRAP_DEFAULT_ADMIN:process.env.OAS_TEST_PASSWORD?'0':'1',OAS_RUNTIME_FILE:resolve(reports,'browser-runtime.jsonl')};
   await run(process.execPath,['tests/acceptance/bootstrap.mjs','after'],{...env,...bootstrapEnv});
-  for(const test of (process.env.OAS_TEST_FILES?.split(',')||['acceptance/site-flows.mjs','acceptance/site-timeouts.mjs','acceptance/site-controls.mjs','acceptance/site-dates.mjs','acceptance/site-replay.mjs','acceptance/site-model.mjs','integration.mjs','deepseek.integration.mjs','regression.integration.mjs','browser.integration.mjs','native-browser.integration.mjs','browser-reaping.integration.mjs','proxy.integration.mjs','web.e2e.mjs','trace-ui.e2e.mjs','acceptance/api.mjs','acceptance/project-snippets.mjs','acceptance/history.mjs','acceptance/browser.mjs','acceptance/ui.mjs','administrator.integration.mjs','acceptance/cache.mjs','acceptance/site-scopes.mjs','acceptance/sites.mjs','acceptance/site-lifecycle.mjs','acceptance/site-transfer.mjs','acceptance/site-assist.mjs']))await executeSuite(test,env);
+  await checkSuite('site-console',()=>run(process.execPath,['--test','tests/site-login-ui.test.mjs'],{...env,OAS_UI_TEST_BASE:api},resolve(reports,'site-console.log')));
+  for(const test of (process.env.OAS_TEST_FILES?.split(',')||['acceptance/site-nodes.mjs','acceptance/node-collection.mjs','acceptance/project-timeouts.mjs','acceptance/site-flows.mjs','acceptance/site-timeouts.mjs','acceptance/site-controls.mjs','acceptance/site-dates.mjs','acceptance/site-replay.mjs','acceptance/site-model.mjs','integration.mjs','deepseek.integration.mjs','regression.integration.mjs','browser.integration.mjs','native-browser.integration.mjs','browser-reaping.integration.mjs','proxy.integration.mjs','web.e2e.mjs','trace-ui.e2e.mjs','acceptance/api.mjs','acceptance/project-snippets.mjs','acceptance/history.mjs','acceptance/browser.mjs','acceptance/ui.mjs','administrator.integration.mjs','acceptance/cache.mjs','acceptance/site-scopes.mjs','acceptance/sites.mjs','acceptance/site-lifecycle.mjs','acceptance/site-transfer.mjs','acceptance/site-assist.mjs']))await executeSuite(test,env);
 
+  if(process.env.OAS_TEST_NODE_LIVE==='1'&&!process.env.OAS_TEST_FILES?.split(',').includes('site-node-live.mjs'))await executeSuite('site-node-live.mjs',env);
   if(builder){
     await docker('network','connect',network,builder);
     try{proofFiles.push({path:'storage.assertions.jsonl'});await run('docker',['exec','-e','OAS_SOURCE_FINGERPRINT='+sourceFingerprint,'-e','OAS_RUN_ID='+tag,'-e','OAS_SUITE=database','-e','OAS_ASSERTIONS_FILE=/work/'+relative(root,resolve(reports,'storage.assertions.jsonl')).replaceAll('\\','/'),'-e','OAS_TEST_DATABASE_URL=postgres://oas:oas-local-only@'+names.db+':5432/oas','-e','OAS_CACHE_QDRANT_URL=http://'+names.index+':6333','-e','OAS_CACHE_EMBEDDING_BASE_URL=http://host.docker.internal:18790/v1','-e','OAS_CACHE_EMBEDDING_MODEL=acceptance-only','-e','OAS_CACHE_EMBEDDING_DIMENSIONS=3','-e','OAS_CACHE_S3_ENDPOINT=http://'+names.objects+':8333','-e','OAS_CACHE_S3_BUCKET=cache','-e','OAS_CACHE_S3_ACCESS_KEY=oas','-e','OAS_CACHE_S3_SECRET_KEY=oas-local-only',builder,'cargo','test','-p','oas-adapters','--features','database-tests','--test','storage','--test','administrators','--test','cache','--test','sites'],{},resolve(reports,'storage.log'));}

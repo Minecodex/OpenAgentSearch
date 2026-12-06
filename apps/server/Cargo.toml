@@ -25,3 +25,4 @@ url.workspace = true
 reqwest.workspace = true
 async-trait.workspace = true
 rustls.workspace = true
+zip = { version = "4", default-features = false }

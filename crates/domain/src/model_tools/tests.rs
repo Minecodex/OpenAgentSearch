@@ -1,5 +1,41 @@
 use super::*;
 
+#[test]
+fn platform_query_plans_allow_omitted_optional_inputs_and_keep_arbitrary_result_conditions() {
+    let mut page = json!({"id":"current","name":"City forecast","url":"https://example.org","fields":[{"key":"city","label":"City","type":"text","required":true},{"key":"date","label":"Date","type":"date","required":false}]});
+    let node = json!({"sha256":"0123456789abcdef0123456789abcdef","description":"Search the requested city","requested_outputs":["Forecast"]});
+    page["capabilities"] = json!([crate::site_node::execution_capability(&page, &node).unwrap()]);
+    let input = json!({"pages":[page],"allow_learning":false});
+    let tool = definition("site_plan", &input).unwrap();
+    assert_eq!(tool["function"]["name"], "oas_query_page");
+    let mut args = json!({"result":{"inputs":{"city":"Tokyo","date":null},"constraints":[{"key":"period","value":"night"}],"requested_outputs":["Forecast"]}});
+    let schema = &tool["function"]["parameters"];
+    assert!(jsonschema::is_valid(schema, &args));
+    let expanded = decode_with_input(
+        &json!({"tools":[tool]}),
+        &reply("query_page", args["result"].clone()),
+        "site_plan",
+        &input,
+    )
+    .unwrap();
+    assert_eq!(
+        expanded["pages"][0]["queries"][0]["parameters"],
+        json!({"city":"Tokyo"})
+    );
+    assert_eq!(
+        expanded["pages"][0]["queries"][0]["capability_id"],
+        "js_0123456789abcdef01234567"
+    );
+    assert_eq!(
+        expanded["pages"][0]["queries"][0]["requested_outputs"],
+        json!(["Forecast"])
+    );
+    args["result"]["inputs"]["city"] = Value::Null;
+    assert!(!jsonschema::is_valid(schema, &args));
+    args["result"]["inputs"] = json!({"city":"Tokyo","date":null,"unknown":"bad"});
+    assert!(!jsonschema::is_valid(schema, &args));
+}
+
 fn request(task: &str, input: Value) -> Value {
     json!({"tools":[definition(task,&input).unwrap()]})
 }
@@ -102,6 +138,31 @@ fn browser_bindings_use_current_input_refs_and_exact_planned_scalars() {
 fn reply(task: &str, result: Value) -> Value {
     json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":format!("oas_{task}"),"arguments":json!({"result":result}).to_string()}}]}}]})
 }
+
+#[test]
+fn both_plan_envelopes_validate_each_page_and_its_typed_bindings_before_normalization() {
+    let req = request(
+        "site_plan",
+        json!({"allow_learning":false,"pages":[{"capabilities":[
+        {"id":"forecast","mode":"read","inputs":[],"checks":["date"]}]}]}),
+    );
+    let pages = json!([{"page_id":"p","applicable":true,"reason":"forecast","queries":[{
+        "capability_id":"forecast","mode":"read","parameters":[],"constraints":[{"key":"date","value":"2026-12-03"}],
+        "requested_outputs":["temperature"]}]}]);
+    let flat = decode(&req, &reply("site_plan", pages.clone()), "site_plan").unwrap();
+    let wrapped = decode(
+        &req,
+        &reply("site_plan", json!({"pages":pages})),
+        "site_plan",
+    )
+    .unwrap();
+    assert_eq!(flat, wrapped);
+    let mut wrong = pages;
+    wrong[0]["queries"][0]["capability_id"] = json!("unpublished");
+    for malformed in [wrong.clone(), json!({"pages":wrong})] {
+        assert!(decode(&req, &reply("site_plan", malformed), "site_plan").is_err());
+    }
+}
 fn closed(schema: &Value) {
     if let Some(values) = schema["enum"].as_array() {
         assert!(!values.is_empty());
@@ -128,6 +189,51 @@ fn closed(schema: &Value) {
         }
         _ => {}
     }
+}
+
+#[test]
+fn a_bound_page_function_only_needs_an_operation_and_current_values() {
+    let input = json!({"allow_learning":false,"pages":[{"id":"page-1","fields":[{"key":"term","type":"text"}],
+        "capabilities":[{"id":"verified-series","mode":"query","inputs":["term"],"checks":["term","date"],"outputs":["Series links"]}]}]});
+    let request = request("site_plan", input.clone());
+    assert_eq!(request["tools"][0]["function"]["name"], page_call::NAME);
+    closed(&request["tools"][0]["function"]["parameters"]);
+    let group = json!({"use":1,"inputs":{"term":"CPI"},"checks":{"term":"CPI","date":null}});
+    let result = decode_with_input(
+        &request,
+        &reply("query_page", json!([group])),
+        "site_plan",
+        &input,
+    )
+    .unwrap();
+    assert_eq!(result["pages"][0]["page_id"], "page-1");
+    let query = &result["pages"][0]["queries"][0];
+    assert_eq!(query["capability_id"], "verified-series");
+    assert_eq!(query["constraints"], json!({"term":"CPI"}));
+    let mut invalid = group.clone();
+    invalid["use"] = json!(2);
+    let error = decode_with_input(
+        &request,
+        &reply("query_page", json!([group, invalid])),
+        "site_plan",
+        &input,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.details["_rejected_result"]["pages"][0]["queries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let skipped = decode_with_input(
+        &request,
+        &reply("query_page", json!({"unavailable":"No price data"})),
+        "site_plan",
+        &input,
+    )
+    .unwrap();
+    assert_eq!(skipped["pages"][0]["applicable"], false);
 }
 #[test]
 fn all_internal_stages_have_closed_strict_tools_and_validate_real_shapes() {
@@ -289,4 +395,32 @@ fn duplicate_dynamic_fields_and_forbidden_browser_actions_cannot_dispatch() {
     )
     .unwrap_err();
     assert!(!format!("{error:?}").contains("private-canary"));
+}
+
+#[test]
+fn script_operations_keep_scope_optional_inputs_and_author_validation_in_planning() {
+    let page = json!({"id":"node","name":"Forecast","fields":[{"key":"city","type":"text","required":true},{"key":"units","type":"enum","required":false,"choices":["C","F"]}],"capabilities":[{"id":"js_node","mode":"query","inputs":["city","units"],"required_inputs":["city"],"checks":[],"outputs":["Forecast"],"description":"Current forecast; historical data is unavailable","validation":"script_author"}]});
+    let schema = page_call::definition(&page);
+    closed(&schema["function"]["parameters"]);
+    let result = json!({"result":[{"use":1,"inputs":{"city":"Tokyo","units":null},"checks":{}}]});
+    assert!(jsonschema::is_valid(
+        &schema["function"]["parameters"],
+        &result
+    ));
+    let expanded = page_call::expand(&page, &result["result"]).unwrap();
+    assert_eq!(
+        expanded["pages"][0]["queries"][0]["parameters"],
+        json!({"city":"Tokyo"})
+    );
+    assert_eq!(
+        expanded["pages"][0]["queries"][0]["constraints"],
+        json!({"city":"Tokyo"})
+    );
+    let messages = page_call::messages(&json!({"query":"Tokyo weather"}), &page);
+    let prompt: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(prompt["operations"][0]["validation"], "script_author");
+    assert_eq!(
+        prompt["operations"][0]["description"],
+        page["capabilities"][0]["description"]
+    );
 }

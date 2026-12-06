@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub struct FlowPublication<'a> {
     pub recipes: &'a Value,
+    pub superseded: &'a Value,
     pub sample: &'a Value,
     pub access: &'a Value,
     pub result: &'a Value,
@@ -14,13 +15,14 @@ pub struct FlowPublication<'a> {
 }
 
 pub(crate) fn view(page: &mut Value) {
+    crate::site_nodes::view(page);
     let flow = page
         .as_object_mut()
         .and_then(|p| p.remove("_flow"))
         .unwrap_or(json!({}));
     page["flow"] = json!({"state":flow["state"].as_str().unwrap_or("unverified"),"version":flow["generation"].as_u64().unwrap_or(0),
         "task_id":flow["task"],"error":flow["error"],"verified_at":flow["verified_at"],"attempts":flow["attempts"].as_u64().unwrap_or(0)});
-    page["enabled"] = json!(page["enabled"] == true && flow["state"] == "ready");
+    page["enabled"] = json!(page["enabled"] == true && page["node"]["can_enable"] == true);
 }
 async fn page(tx: &mut PgConnection, owner: Option<Uuid>, key: &str) -> Result<Value> {
     sqlx::query_scalar("SELECT body FROM site_resources WHERE id=$1 AND kind='pages' AND NOT archived AND (project_id IS NULL OR project_id=$2) FOR UPDATE")
@@ -86,6 +88,9 @@ impl Repository {
             }
         }
         let generation = body["_flow"]["generation"].as_u64().unwrap_or(0) + 1;
+        if body["enabled"] == true && body["_flow"]["state"] == "ready" {
+            input["_prior_ready_task"] = body["_flow"]["task"].clone();
+        }
         if !body["_flow"].is_object() {
             body["_flow"] = json!({"recipes":[]});
         }
@@ -112,6 +117,7 @@ impl Repository {
     ) -> Result<Value> {
         let FlowPublication {
             recipes,
+            superseded,
             sample,
             access,
             result,
@@ -150,24 +156,36 @@ impl Repository {
             return Err(site_flow::failed());
         }
         crate::sites::check_grants(&mut tx, owner, access, true).await?;
-        let retained = body["_flow"]["recipes"]
+        let definition = site_flow::definition(&body);
+        let replaced = input["_repair_reason"]
+            .is_string()
+            .then(|| input["capability_id"].as_str())
+            .flatten();
+        let obsolete: std::collections::HashSet<_> = superseded
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|old| {
-                old["definition"] == site_flow::definition(&body)
-                    && !recipes.as_array().unwrap().contains(old)
-            })
-            .take(16 - recipes.as_array().unwrap().len())
-            .cloned()
-            .collect::<Vec<_>>();
-        let retained = recipes
+            .filter_map(Value::as_str)
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let retained: Vec<_> = recipes
             .as_array()
             .unwrap()
             .iter()
+            .chain(
+                body["_flow"]["recipes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| {
+                        replaced.is_none_or(|old| site_flow::capability_id(r) != old)
+                            && !obsolete.contains(site_flow::program_id(r).as_str())
+                    }),
+            )
+            .filter(|r| r["definition"] == definition && seen.insert(site_flow::program_id(r)))
+            .take(16)
             .cloned()
-            .chain(retained)
-            .collect::<Vec<_>>();
+            .collect();
         body["_flow"]["state"] = json!("ready");
         body["_flow"]["recipes"] = json!(retained);
         body["_flow"]["sample"] = sample.clone();
@@ -187,6 +205,15 @@ impl Repository {
         task: &str,
         error: &Value,
     ) -> Result<()> {
+        self.site_flow_failure(owner, task, error, false).await
+    }
+    pub async fn site_flow_failure(
+        &self,
+        owner: Option<Uuid>,
+        task: &str,
+        error: &Value,
+        planning_only: bool,
+    ) -> Result<()> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         let row=sqlx::query_scalar::<_,Value>("SELECT body FROM site_tasks WHERE id=$1 AND project_id IS NOT DISTINCT FROM $2 AND kind IN ('trial','repair') AND state<>'complete' AND (state<>'cancelled' OR $3='CANCELLED') FOR UPDATE")
             .bind(Uuid::parse_str(task).map_err(|_|missing())?).bind(owner).bind(error["code"].as_str().unwrap_or("")).fetch_optional(&mut *tx).await.map_err(db)?;
@@ -198,12 +225,22 @@ impl Repository {
             && (input["_flow_generation"].is_null()
                 || body["_flow"]["generation"] == input["_flow_generation"])
         {
-            body["_flow"]["state"] = json!(if error["code"] == "SITE_LOGIN_REQUIRES_USER" {
-                "needs_login"
+            if planning_only
+                && body["enabled"] == true
+                && body["_flow"]["state"] == "learning"
+                && input["_prior_ready_task"].is_string()
+            {
+                body["_flow"]["state"] = json!("ready");
+                body["_flow"]["task"] = input["_prior_ready_task"].clone();
+                body["_flow"]["error"] = Value::Null;
             } else {
-                "blocked"
-            });
-            body["_flow"]["error"] = json!({"code":error["code"],"message":error["message"]});
+                body["_flow"]["state"] = json!(if error["code"] == "SITE_LOGIN_REQUIRES_USER" {
+                    "needs_login"
+                } else {
+                    "blocked"
+                });
+                body["_flow"]["error"] = json!({"code":error["code"],"message":error["message"]});
+            }
             save(&mut tx, &body).await?;
         }
         tx.commit().await.map_err(db)

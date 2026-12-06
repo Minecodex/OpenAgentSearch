@@ -191,12 +191,24 @@ impl Repository {
         ))
     }
     pub async fn site_catalog(&self, project_id: Option<Uuid>) -> Result<Value> {
-        self.read_site_catalog(project_id, false).await
+        self.read_site_catalog(project_id, false, false).await
     }
     pub async fn effective_site_catalog(&self, project_id: Option<Uuid>) -> Result<Value> {
-        self.read_site_catalog(project_id, true).await
+        self.execution_site_catalog(project_id, true).await
     }
-    async fn read_site_catalog(&self, pid: Option<Uuid>, effective: bool) -> Result<Value> {
+    pub async fn execution_site_catalog(
+        &self,
+        owner: Option<Uuid>,
+        include_public: bool,
+    ) -> Result<Value> {
+        self.read_site_catalog(owner, include_public, true).await
+    }
+    async fn read_site_catalog(
+        &self,
+        pid: Option<Uuid>,
+        effective: bool,
+        execution: bool,
+    ) -> Result<Value> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         project(&mut tx, pid).await?;
         let resources=sqlx::query("SELECT kind,body FROM site_resources WHERE (project_id IS NULL OR project_id=$1) AND NOT archived ORDER BY created_at,id")
@@ -245,7 +257,17 @@ impl Repository {
             page["verified_at"] = session
                 .map(|s| json!(s.get::<Option<DateTime<Utc>>, _>("verified_at")))
                 .unwrap_or(Value::Null);
+            if execution {
+                page["capabilities"] = json!(oas_domain::site_flow::capabilities(page));
+            }
             crate::site_flows::view(page);
+            if execution && page["node"].is_object() {
+                page["capabilities"] = json!(
+                    oas_domain::site_node::capability(page)
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                );
+            }
         }
         tx.commit().await.map_err(db)?;
         Ok(catalog)
@@ -375,9 +397,16 @@ impl Repository {
             if revoked {
                 sqlx::query("UPDATE site_sessions SET state='expired',generation=generation+1,profile=NULL,lease_id=NULL,lease_until=NULL,lease_project_id=NULL WHERE project_id IS NOT DISTINCT FROM $1 AND account_id=$2")
                     .bind(pid).bind(key).execute(&mut *tx).await.map_err(db)?;
+                sqlx::query("UPDATE site_resources SET body=jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(body,'{enabled}','false'),'{_node,state}','\"pending_trial\"'),'{_node,trial}','null'),'{_node,trial_task}','null'),'{_node,epoch}',to_jsonb(COALESCE((body#>>'{_node,epoch}')::bigint,0)+1)),updated_at=now() WHERE kind='pages' AND NOT archived AND body->>'account_id'=$1 AND jsonb_typeof(body->'_node')='object'")
+                    .bind(key.to_string()).execute(&mut *tx).await.map_err(db)?;
             }
         }
         if kind == "pages" {
+            for field in ["allowed_origins", "login_origins"] {
+                if body.get(field).is_none() {
+                    body[field] = json!([]);
+                }
+            }
             let category = sites::text(&body, "category_id", 80)?;
             body["category_id"] =
                 current(tx, pid, "categories", uuid(category)?).await?["id"].clone();
@@ -388,7 +417,9 @@ impl Repository {
                 let account = Uuid::parse_str(account).map_err(|_| Error::invalid("account_id"))?;
                 body["account_id"] = visible(tx, pid, "accounts", account).await?["id"].clone();
             }
-            body["enabled"] = json!(body["enabled"].as_bool().unwrap_or(true));
+            body["enabled"] = json!(old.is_some() && body["enabled"].as_bool().unwrap_or(false));
+            let activating =
+                body["enabled"] == true && old.as_ref().is_some_and(|p| p["enabled"] != true);
             body["protected"] = json!(body["protected"].as_bool().unwrap_or(false));
             body["country"] = json!(body["country"].as_str().unwrap_or(""));
             let fields: Vec<sites::Field> =
@@ -414,17 +445,31 @@ impl Repository {
                 .map(|v| v["_flow"].clone())
                 .filter(Value::is_object)
                 .unwrap_or(json!({"state":"unverified","generation":0,"recipes":[]}));
+            if let Some(node) = old.as_ref().and_then(|page| page.get("_node")) {
+                body["_node"] = node.clone();
+            }
             let changed = old.as_ref().is_some_and(|v| {
-                oas_domain::site_flow::definition(v) != oas_domain::site_flow::definition(&body)
+                oas_domain::site_node::definition(v) != oas_domain::site_node::definition(&body)
             });
             if changed {
                 body["_flow"] = json!({"state":"unverified","generation":body["_flow"]["generation"].as_u64().unwrap_or(0)+1,"recipes":[]});
             }
             if changed {
                 body["enabled"] = json!(false);
+                if body["_node"].is_object() {
+                    body["_node"]["authoring_status"] = json!("unverified");
+                }
             }
-            if old.is_some() && body["enabled"] == true && body["_flow"]["state"] != "ready" {
-                return Err(oas_domain::site_flow::needs_trial());
+            if (body["enabled"] == true || activating)
+                && !oas_domain::site_node::trial_passed(&body, &body["_node"])
+            {
+                return Err(oas_domain::site_node::failure(
+                    if body["_node"].is_object() {
+                        "SITE_NODE_NOT_READY"
+                    } else {
+                        "SITE_NODE_REQUIRED"
+                    },
+                ));
             }
             // Any explicit edit fences an in-flight learning/repair publisher.
             body["_flow"]["task"] = Value::Null;
@@ -530,6 +575,11 @@ impl Repository {
             self.site_check_access(project_id, &result["_access"], false)
                 .await?;
         }
+        if ["complete", "error", "cancelled", "expired"]
+            .contains(&row.get::<String, _>("state").as_str())
+        {
+            self.site_node_finish_trial(project_id, key).await?;
+        }
         Ok(
             json!({"id":row.get::<Uuid,_>("id"),"project_id":project_id,"scope":scope(project_id),"kind":row.get::<String,_>("kind"),"state":row.get::<String,_>("state"),
             "input":row.get::<Value,_>("body"),"result":row.get::<Option<Value>,_>("result"),"error":row.get::<Option<Value>,_>("error"),
@@ -556,6 +606,9 @@ impl Repository {
     ) -> Result<bool> {
         let changed=sqlx::query("UPDATE site_tasks SET state=$3,result=COALESCE($4,result),error=$5,updated_at=now() WHERE project_id IS NOT DISTINCT FROM $1 AND id=$2 AND state NOT IN ('cancelled','expired','error','complete') AND expires_at>now()")
             .bind(project_id).bind(uuid(key)?).bind(state).bind(result).bind(error).execute(&self.pool).await.map_err(db)?.rows_affected();
+        if changed == 1 && ["complete", "error", "cancelled", "expired"].contains(&state) {
+            self.site_node_finish_trial(project_id, key).await?;
+        }
         Ok(changed == 1)
     }
     pub async fn site_task_cancel(
@@ -607,6 +660,7 @@ impl Repository {
         }
         sqlx::query("UPDATE site_tasks SET state='cancelled',updated_at=now() WHERE project_id IS NOT DISTINCT FROM $1 AND id=$2 AND kind<>'login' AND state IN ('pending','running','waiting_user')")
             .bind(owner).bind(task_id).execute(&self.pool).await.map_err(db)?;
+        self.site_node_finish_trial(owner, key).await?;
         Ok((self.session_site_task(owner, key, session).await?, None))
     }
     pub async fn site_confirm(
@@ -707,7 +761,7 @@ impl Repository {
         }
         let sid: Uuid = row.get("id");
         sqlx::query("UPDATE site_sessions SET lease_id=$2,lease_until=now()+make_interval(secs=>$3),account_version=$4,lease_project_id=$5 WHERE id=$1")
-            .bind(sid).bind(uuid(lease)?).bind(if manual{900.0}else{ttl_ms.clamp(1000,sites::TASK_JOB_TTL_MS) as f64/1000.0}).bind(version).bind(pid).execute(&mut *tx).await.map_err(db)?;
+            .bind(sid).bind(uuid(lease)?).bind(if manual{900.0}else{ttl_ms.clamp(1000,oas_domain::request_timeouts::MAX_MS + oas_domain::request_timeouts::JOB_GRACE_MS) as f64/1000.0}).bind(version).bind(pid).execute(&mut *tx).await.map_err(db)?;
         let profile = if row.get::<i64, _>("account_version") == version {
             row.get::<Option<Vec<u8>>, _>("profile")
                 .map(|s| self.secrets.decrypt(&s))

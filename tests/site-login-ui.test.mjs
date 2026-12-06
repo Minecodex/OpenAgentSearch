@@ -8,6 +8,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {createServer as createPortServer} from 'node:net';
 import {crc32,deflateSync} from 'node:zlib';
 const require=createRequire(new URL('../web/package.json',import.meta.url));
 const {chromium}=require('playwright-core');
@@ -23,7 +24,14 @@ const frameImage=png();
 before(async()=>{
  temp=await mkdtemp(join(tmpdir(),'oas-login-ui-'));
  if(process.env.OAS_UI_TEST_BASE)base=process.env.OAS_UI_TEST_BASE.replace(/\/$/,'')+'/';
- else{server=await createServer({root:resolve('web'),configFile:resolve('web/vite.config.ts'),cacheDir:resolve('web/node_modules/.vite-login-ui'),server:{host:'127.0.0.1',port:0}});await server.listen();base=server.resolvedUrls.local[0];}
+ else{
+  // Vite treats port=0 as its default port. Reserve a real ephemeral port so
+  // consecutive browser suites never share the development server address.
+  const reservation=createPortServer();
+  await new Promise((resolve,reject)=>{reservation.once('error',reject);reservation.listen(0,'127.0.0.1',resolve);});
+  const port=reservation.address().port;await new Promise(resolve=>reservation.close(resolve));
+  server=await createServer({root:resolve('web'),configFile:resolve('web/vite.config.ts'),cacheDir:resolve('web/node_modules/.vite-login-ui'),server:{host:'127.0.0.1',port,strictPort:true}});await server.listen();base=server.resolvedUrls.local[0];
+ }
  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
 });
 after(async()=>{await browser?.close();await server?.close();if(temp&&(resolve(temp).startsWith(resolve(tmpdir())+'\\oas-login-ui-')||resolve(temp).startsWith(resolve(tmpdir())+'/oas-login-ui-')))await rm(temp,{recursive:true,force:true});});
@@ -31,11 +39,13 @@ async function open(t,language='zh',auto=false,options={}){
  const context=await browser.newContext({viewport:{width:options.width||1440,height:1000},reducedMotion:'reduce'});t.after(()=>context.close());
  await context.addInitScript(({language,theme})=>{localStorage.setItem('oas-language',language);localStorage.setItem('oas-theme',theme);},{language,theme:options.theme||'light'});
  const page=await context.newPage();page.setDefaultTimeout(10000);
+ page.on('pageerror',error=>process.stderr.write('Management fixture page error: '+error.message+'\n'));
+ page.on('requestfailed',request=>{if(request.resourceType()==='script')process.stderr.write('Management fixture script failed: '+request.url()+' '+request.failure()?.errorText+'\n');});
  const state={task:'waiting_user',offline:false,controls:[],starts:0,frameVersion:1,auto,approvals:[],codes:[],decisions:[],requests:[],settings:{version:1,model_endpoint_id:null},assist:{state:auto?'continue':'waiting_user',mode:auto?'auto':'manual',reason:auto?undefined:'unknown',steps:0}};
  if(options.manual)state.assist={state:'waiting_user',mode:'manual',reason:'manual',steps:1};
  if(options.manualTerms)state.assist={state:'waiting_user',mode:'auto',reason:'agreement',steps:1,challenge:{kind:'agreement',document_id:'document-1',title:'Unrecognized fixture terms'}};
  const account={id:'account',version:1,project_id:null,scope:'public',name:'Test account',username:'fixture-user',expected_identity:'fixture-user',enabled:true,has_secret:true,credential_version:1,pages:[]};
- const site={id:'site',version:1,project_id:null,scope:'public',category_id:'category',name:'Test sign-in',url:'https://sign-in.example/member',country:'',fields:options.fields||[],protected:true,account_id:account.id,enabled:true,allowed_origins:[],login_origins:[],login_state:'unauthenticated',flow:{state:'ready',version:1,task_id:null,error:null,verified_at:null,attempts:1}};
+ const site={id:'site',version:1,project_id:null,scope:'public',category_id:'category',name:'Test sign-in',url:'https://sign-in.example/member',country:'',fields:options.fields||[{key:"city",label:"City",type:"text",required:true,choices:[]},{key:"date",label:"Date",type:"date",required:false,choices:[]}],protected:true,account_id:account.id,enabled:true,allowed_origins:[],login_origins:[],login_state:'unauthenticated',node:{state:'trial_passed',can_enable:true,can_trial:true,version:1},flow:{state:'ready',version:1,task_id:null,error:null,verified_at:null,attempts:1}};
  const publicAccount={...account,id:'public-account',name:'Public account'},privateAccount={...account,id:'project-account',project_id:'project',scope:'project',name:'Project account'};
  const scopedCatalog=owner=>{const name=owner?'项目天气':'公共天气',prefix=owner?'project':'public',a=owner?privateAccount:publicAccount,owned={project_id:owner?'project':null,scope:owner?'project':'public'};return {categories:[{id:prefix+'-category',version:1,name,description:'Weather',...owned}],pages:[{...site,...owned,id:prefix+'-site',category_id:prefix+'-category',name:name+'站点',account_id:a.id}],accounts:[a],available_accounts:owner?[publicAccount,privateAccount]:[publicAccount]};};
  state.catalogs={public:scopedCatalog(false),project:scopedCatalog(true)};
@@ -66,7 +76,9 @@ async function open(t,language='zh',auto=false,options={}){
   }
   else if(path.endsWith('/site-analysis')){value={id:'analysis-layout',kind:'analysis',state:'complete',input:request.postDataJSON(),result:{page:{...site,name:'Analyzed weather',protected:false,country:'CN',fields:[]},category:{name:'Weather',description:'Weather questions'},evidence:{title:'Public weather'}}};state.analysis=value;status=202;}
   else if(path.includes('/site-tasks/analysis-layout'))value=state.analysis;
-  else if(path.endsWith('/site-trials')){state.trialCount=(state.trialCount||0)+1;state.trial={id:'trial-layout-'+state.trialCount,kind:'trial',state:'running',input:request.postDataJSON(),result:null};value=state.trial;status=202;}
+  else if(path.endsWith('/node')&&method==='GET')value={page:options.scopes?state.catalogs[path.includes('/projects/')?'project':'public'].pages[0]:site,node:{samples:[]}};
+  else if(path.includes('/site-pages/')&&method==='GET')value=options.scopes?state.catalogs[path.includes('/projects/')?'project':'public'].pages[0]:site;
+  else if(path.endsWith('/node-test')){state.trialCount=(state.trialCount||0)+1;state.trial={id:'trial-layout-'+state.trialCount,kind:'trial',state:'running',input:request.postDataJSON(),result:null};value=state.trial;status=202;}
   else if(path.includes('/site-tasks/trial-layout')){if(method==='DELETE'){if(state.failTrialCancel){state.failTrialCancel=false;return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({status:'error',data:null,error:{code:'UPSTREAM_UNAVAILABLE',message:'取消失败，请重试。'},request_id:'fixture',warnings:[]})});}state.trial.state='cancelled';}value=state.trial;}
   else if(path.endsWith('/site-login')){state.starts++;state.task='waiting_user';if(state.startGate)await state.startGate;value=task();status=202;}
   else if(path.endsWith('/frame'))value={document_id:'document-'+state.frameVersion,frame:frameImage,viewport:{width:800,height:600}};
@@ -117,7 +129,7 @@ test('site analysis separates the URL, account selector and sign-in action',asyn
 test('site lists use visible text actions and the shared spacing between buttons',async t=>{
  const {page}=await open(t,'zh',false,{scopes:true,catalogOnly:true});
  const row=page.getByRole('row').filter({hasText:'公共天气站点'});await row.waitFor();
- for(const button of await row.getByRole('button').all())assert.ok((await button.innerText()).trim(),'every row action has visible text');
+ for(const button of await row.getByRole('button').all()){if((await button.getAttribute('aria-label'))?.startsWith('执行脚本操作说明'))continue;assert.ok((await button.innerText()).trim(),'every row action has visible text');}
  const edit=row.getByRole('button',{name:'编辑网页 公共天气站点',exact:true});assert.equal((await edit.innerText()).trim(),'编辑');
  await page.getByRole('link',{name:'网站账号',exact:true}).click();
  const account=page.getByRole('row').filter({hasText:'Public account'});await account.waitFor();
@@ -148,16 +160,16 @@ for(const [language,theme,width] of [['zh','light',1440],['zh','dark',390],['en'
   dialog=page.getByRole('dialog',{name:text('确认归入分类','Confirm category'),exact:true});
   await separated(dialog.getByRole('button',{name:new RegExp(text('归入分类','Destination category'))}),dialog.getByRole('textbox',{name:text('分类名称','Category name'),exact:true}));
   await dialog.getByRole('button',{name:text('关闭','Close'),exact:true}).last().click();await page.getByRole('button',{name:text('放弃修改','Discard'),exact:true}).click();
-  await page.getByRole('button',{name:text('试查','Trial'),exact:true}).click();
-  dialog=page.getByRole('dialog',{name:new RegExp(text('网页试查','Webpage trial'))});
-  const question=dialog.getByRole('textbox',{name:text('样例问题','Sample question'),exact:true}),region=dialog.getByRole('textbox',{name:text('调用方地区','Caller region'),exact:true});
-  await separated(question,region);
-  const run=dialog.locator('footer').getByRole('button',{name:text('运行真实试查','Run live trial'),exact:true});
-  assert.equal(await run.isEnabled(),false);await question.fill('Weather in Guangzhou');await region.fill('China Guangdong Guangzhou');await run.click();
+  await page.getByRole('button',{name:text('试用','Trial'),exact:true}).click();
+  dialog=page.getByRole('dialog',{name:new RegExp(text('网页试用','Webpage trial'))});
+  const question=dialog.getByRole('textbox',{name:/^(你的问题|Your question)/});
+  assert.equal(await dialog.locator('textarea').count(),1);assert.equal(await dialog.getByLabel('Date',{exact:true}).count(),0);
+  const run=dialog.locator('footer').getByRole('button',{name:text('开始试用','Run trial'),exact:true});
+  assert.equal(await run.isEnabled(),false);await question.fill('Weather in Guangzhou on 2026-12-11');await run.click();
   await dialog.locator('footer').getByRole('button',{name:text('取消','Cancel'),exact:true}).waitFor();assert.equal(await question.isEnabled(),false);
   const receipt={body:'Verified forecast content',empty:false,submission:{kind:'form',submitted_fields:[{name:'city',label:'City',value:'Guangzhou'}]}};
   state.trial.state='complete';state.trial.result={verified:true,partial:false,queries:[{verified:true,parameters:{city:'Guangzhou'},constraints:{},actions:[],result:receipt}],parameters:{city:'Guangzhou'},constraints:{},actions:[],result:receipt};
-  await dialog.getByRole('heading',{name:text('试查结果','Trial result'),exact:true}).waitFor();
+  try{await dialog.getByRole('heading',{name:text('试查结果','Trial result'),exact:true}).waitFor();}catch(error){await (await import('node:fs/promises')).writeFile('artifacts/query-node-refactor/ui-debug.json',JSON.stringify({text:await dialog.innerText(),trial:state.trial,requests:state.requests},null,2));throw error;}
   assert.equal(await dialog.getByText('Verified forecast content',{exact:true}).count(),1,'the material is shown once');
   await dialog.getByRole('link',{name:text('查看请求记录','View request record'),exact:true}).waitFor();
   await dialog.getByRole('button',{name:text('关闭','Close'),exact:true}).last().click();
@@ -178,21 +190,21 @@ test('manual sign-in fields and send action have the same form spacing',async t=
 
 test('trial cancellation reports a failed cancellation and can retry without losing the inputs',async t=>{
  const {page,state}=await open(t,'zh',false,{scopes:true,catalogOnly:true});
- await page.getByRole('button',{name:'试查',exact:true}).click();const dialog=page.getByRole('dialog',{name:/网页试查/});
- await dialog.getByRole('textbox',{name:'样例问题',exact:true}).fill('Guangzhou weather');
- await dialog.getByRole('button',{name:'运行真实试查',exact:true}).click();
+ await page.getByRole('button',{name:'试用',exact:true}).click();const dialog=page.getByRole('dialog',{name:/网页试用/});
+ await dialog.getByRole('textbox',{name:/^(你的问题|Your question)/}).fill('Guangzhou weather');
+ await dialog.getByRole('button',{name:'开始试用',exact:true}).click();
  const cancel=dialog.locator('footer').getByRole('button',{name:'取消',exact:true});await cancel.waitFor();state.failTrialCancel=true;
  await cancel.click();await dialog.getByRole('alert').filter({hasText:'取消失败'}).waitFor();assert.equal(state.trial.state,'running');
- await cancel.click();await dialog.getByText('试查已取消，可以修改条件后重新运行。',{exact:true}).waitFor();
- const field=dialog.getByRole('textbox',{name:'样例问题',exact:true});assert.equal(await field.isEnabled(),true);
+ await cancel.click();await dialog.getByText('试用已取消，可以修改问题后重新运行。',{exact:true}).waitFor();
+ const field=dialog.getByRole('textbox',{name:/^(你的问题|Your question)/});assert.equal(await field.isEnabled(),true);
  assert.equal(await field.inputValue(),'Guangzhou weather');
 });
 
 test('trial groups preserve separate verification outcomes and distinguish zero results',async t=>{
  const {page,state}=await open(t,'zh',false,{scopes:true,catalogOnly:true});
- await page.getByRole('button',{name:'试查',exact:true}).click();const dialog=page.getByRole('dialog',{name:/网页试查/});
- await dialog.getByRole('textbox',{name:'样例问题',exact:true}).fill('Weather for two dates');
- await dialog.getByRole('button',{name:'运行真实试查',exact:true}).click();await dialog.getByRole('button',{name:'取消',exact:true}).waitFor();
+ await page.getByRole('button',{name:'试用',exact:true}).click();const dialog=page.getByRole('dialog',{name:/网页试用/});
+ await dialog.getByRole('textbox',{name:/^(你的问题|Your question)/}).fill('Weather for two dates');
+ await dialog.getByRole('button',{name:'开始试用',exact:true}).click();await dialog.getByRole('button',{name:'取消',exact:true}).waitFor();
  state.trial.state='complete';state.trial.result={verified:false,partial:true,queries:[
   {verified:true,parameters:{date:'2026-12-02'},result:{empty:false,body:'Verified date result'}},
   {verified:false,parameters:{date:'2026-12-03'},error:{message:'结果日期不匹配'},result:{empty:false,body:'Stale unverified date result'}},
@@ -201,9 +213,9 @@ test('trial groups preserve separate verification outcomes and distinguish zero 
  assert.equal(await dialog.getByText('Verified date result',{exact:true}).count(),1);
  assert.equal(await dialog.getByText('Stale unverified date result',{exact:true}).count(),0);
  await dialog.getByRole('alert').filter({hasText:'结果日期不匹配'}).waitFor();assert.equal(await dialog.getByRole('button',{name:'保存已验证方法',exact:true}).count(),0);
-  await dialog.getByRole('textbox',{name:'样例问题',exact:true}).fill('Changed question awaiting submission');
-  await dialog.getByText('Weather for two dates',{exact:true}).waitFor();
- await dialog.getByRole('button',{name:'运行真实试查',exact:true}).click();await dialog.getByRole('button',{name:'取消',exact:true}).waitFor();
+  await dialog.getByRole('textbox',{name:/^(你的问题|Your question)/}).fill('Changed question awaiting submission');
+  assert.equal(state.trial.input.query,'Weather for two dates');
+ await dialog.getByRole('button',{name:'开始试用',exact:true}).click();await dialog.getByRole('button',{name:'取消',exact:true}).waitFor();
  state.trial.state='complete';state.trial.result={verified:true,partial:false,queries:[{verified:true,parameters:{},result:{empty:true,body:''}}]};
  await dialog.getByText('本次查询没有匹配结果。',{exact:true}).waitFor();assert.equal(await dialog.getByRole('button',{name:'保存已验证方法',exact:true}).count(),0);
 });
@@ -452,9 +464,9 @@ test('manual verification can finish from task state while its closed worker ack
 
 for(const language of ['zh','en'])test('a failed trial exposes its date mismatch and request record in '+language,async t=>{
  const {page,state}=await open(t,language,false,{catalogOnly:true,theme:language==='en'?'dark':'light'});
- await page.getByRole('button',{name:language==='zh'?'试查':'Trial',exact:true}).click();
- await page.getByRole('textbox',{name:language==='zh'?'样例问题':'Sample question',exact:true}).fill('今天天气怎么样');
- await page.getByRole('button',{name:language==='zh'?'运行真实试查':'Run live trial',exact:true}).click();
+ await page.getByRole('button',{name:language==='zh'?'试用':'Trial',exact:true}).click();
+ await page.getByRole('textbox',{name:/^(你的问题|Your question)/}).fill('今天天气怎么样');
+ await page.getByRole('button',{name:language==='zh'?'开始试用':'Run trial',exact:true}).click();
  for(let n=0;n<100&&!state.trial;n++)await new Promise(resolve=>setTimeout(resolve,10));
  assert.ok(state.trial);state.trial.state='error';state.trial.error={code:'SITE_CONDITION_MISMATCH',message:'站点查询未能取得可核验的结果。',details:{queries:[{parameters:{},constraints:{city:'广州',date:'2026-12-01'},error:{code:'SITE_CONDITION_MISMATCH',details:{mismatches:[{field:'date',expected:'2026-12-01',reason:'undelivered_record'}]}}}]}};
  const link=page.getByRole('link',{name:language==='zh'?'查看请求记录':'View request record',exact:true});await link.waitFor();

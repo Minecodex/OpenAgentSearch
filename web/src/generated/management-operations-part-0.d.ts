@@ -2,7 +2,350 @@ import type { paths } from "./management-paths";
 import type { webhooks } from "./management-webhooks";
 import type { components } from "./management-components";
 import type { $defs } from "./management-$defs";
+import type { WithRequired } from "./management-WithRequired";
 export interface Part0 {
+    getPublicSiteNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SiteNodeDocument"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    savePublicSiteNode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteNodeInput"];
+            };
+        };
+        responses: {
+            /** @description 操作结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SitePage"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    removePublicSiteNode: {
+        parameters: {
+            query: {
+                expected_version: number;
+            };
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SitePage"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    exportPublicSiteNodeTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    preparePublicSiteNodeTask: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteNodeTaskOptions"];
+            };
+        };
+        responses: {
+            /** @description 包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    testPublicSiteNode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteNodeTestInput"];
+            };
+        };
+        responses: {
+            /** @description 操作结果。 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SiteTask"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    getProjectSiteNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SiteNodeDocument"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    saveProjectSiteNode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                project: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteNodeInput"];
+            };
+        };
+        responses: {
+            /** @description 操作结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SitePage"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    removeProjectSiteNode: {
+        parameters: {
+            query: {
+                expected_version: number;
+            };
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                project: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作结果。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SitePage"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    exportProjectSiteNodeTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    prepareProjectSiteNodeTask: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                project: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteNodeTaskOptions"];
+            };
+        };
+        responses: {
+            /** @description 包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
+    testProjectSiteNode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-CSRF-Token": string;
+            };
+            path: {
+                project: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteNodeTestInput"];
+            };
+        };
+        responses: {
+            /** @description 操作结果。 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteEnvelope"] & {
+                        data?: components["schemas"]["SiteTask"];
+                    };
+                };
+            };
+            default: components["responses"]["SiteErrorResponse"];
+        };
+    };
     getSiteLoginAssist: {
         parameters: {
             query?: never;
@@ -1390,346 +1733,6 @@ export interface Part0 {
                 content: {
                     "application/json": components["schemas"]["AdminEnvelope"] & {
                         data?: components["schemas"]["ProjectView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    listEndpoint: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["Limit"];
-                cursor?: components["parameters"]["Cursor"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 分页查询接入点 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: {
-                            items: components["schemas"]["EndpointView"][];
-                            next_cursor: string | null;
-                        };
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    createEndpoint: {
-        parameters: {
-            query?: never;
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EndpointCreate"];
-            };
-        };
-        responses: {
-            /** @description 创建接入点 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["EndpointView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    getEndpoint: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 读取接入点 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["EndpointView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    updateEndpoint: {
-        parameters: {
-            query?: never;
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EndpointUpdate"];
-            };
-        };
-        responses: {
-            /** @description 更新接入点 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["EndpointView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    deleteEndpoint: {
-        parameters: {
-            query: {
-                expected_version: components["parameters"]["ExpectedVersion"];
-            };
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 检查引用并归档接入点 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["Deleted"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    testEndpoint: {
-        parameters: {
-            query?: never;
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 测试已保存的接入点 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["TestResult"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    listProxy: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["Limit"];
-                cursor?: components["parameters"]["Cursor"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 分页查询VPN 代理 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: {
-                            items: components["schemas"]["ProxyView"][];
-                            next_cursor: string | null;
-                        };
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    createProxy: {
-        parameters: {
-            query?: never;
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProxyCreate"];
-            };
-        };
-        responses: {
-            /** @description 创建VPN 代理 */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["ProxyView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    getProxy: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 读取VPN 代理 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["ProxyView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    updateProxy: {
-        parameters: {
-            query?: never;
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProxyUpdate"];
-            };
-        };
-        responses: {
-            /** @description 更新VPN 代理 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["ProxyView"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    deleteProxy: {
-        parameters: {
-            query: {
-                expected_version: components["parameters"]["ExpectedVersion"];
-            };
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 检查引用并归档VPN 代理 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["Deleted"];
-                    };
-                };
-            };
-            default: components["responses"]["Failure"];
-        };
-    };
-    testProxy: {
-        parameters: {
-            query?: never;
-            header: {
-                Origin: components["parameters"]["SameOriginHeader"];
-            };
-            path: {
-                id: components["parameters"]["ConfigId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 测试已保存的VPN 代理 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminEnvelope"] & {
-                        data?: components["schemas"]["TestResult"];
                     };
                 };
             };

@@ -236,8 +236,8 @@ test('A19 reader provenance retains every dispatched failure and successful or s
 
 test('completed search branches remain queryable after cancellation and a sibling timeout',async()=>{
  for(const cancel of [true,false]){
-  const search=await endpoint('search','fanout',{timeout_ms:cancel?2000:250});const made=await project({rewrite_count:1},{search});const id=crypto.randomUUID();const start=server.requests.length;
-  const pending=business(made,'summary',{query:'rain'},cancel?499:200,{'X-Request-ID':id});
+  const search=await endpoint('search','fanout',{timeout_ms:cancel?2000:250});const made=await project({rewrite_count:1,summary_timeout_ms:cancel?45000:2000},{search});const id=crypto.randomUUID();const start=server.requests.length;
+  const pending=business(made,'summary',{query:'rain'},cancel?499:504,{'X-Request-ID':id});
   try{
    for(let n=0;n<100&&!(server.fanoutHeld?.length);n++)await sleep(20);
    assert.ok(server.fanoutHeld?.length);assert.ok(server.requests.slice(start).some(r=>r.input?.query==='rain'));await sleep(100);

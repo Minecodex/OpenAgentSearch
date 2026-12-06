@@ -1,0 +1,416 @@
+{
+  "version": 2,
+  "categories": [
+    {
+      "key": "weather",
+      "name": "天气预报",
+      "description": "城市天气、近期预报、气温和天气现象"
+    },
+    {
+      "key": "rail",
+      "name": "铁路车次与余票",
+      "description": "铁路列车、车次时刻、座席余票及票价"
+    },
+    {
+      "key": "flights",
+      "name": "航班与机票",
+      "description": "航空公司航班、起降时刻和机票价格"
+    },
+    {
+      "key": "finance",
+      "name": "证券与经济数据",
+      "description": "股票证券行情、宏观经济数据、公司申报及公开公告"
+    }
+  ],
+  "pages": [
+    {
+      "key": "us_fred",
+      "name": "FRED 美国宏观经济数据查询",
+      "url": "https://fred.stlouisfed.org/",
+      "country": "US",
+      "category": "finance",
+      "fields": [
+        {
+          "key": "search_term",
+          "type": "text",
+          "label": "搜索经济数据",
+          "choices": [
+            "gdp",
+            "cpi",
+            "pce",
+            "m2",
+            "sofr",
+            "vix",
+            "unemployment",
+            "gold price"
+          ],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://fred.stlouisfed.org"
+      ],
+      "description": "输入关键词并进入FRED经济数据系列检索结果页；名称、频率、更新信息及链接由平台按问题读取。",
+      "requested_outputs": [
+        "平台按问题读取的实际查询结果及来源"
+      ],
+      "samples": [
+        {
+          "search_term": "CPI"
+        },
+        {
+          "search_term": "GDP"
+        }
+      ],
+      "script": "scripts/us_fred.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "在FRED搜索{search_term}，列出当前结果页前10个经济序列名称和链接，并保留可见的频率及更新信息。"
+    },
+    {
+      "key": "us_nws",
+      "name": "美国国家气象局本地天气预报查询",
+      "url": "https://www.weather.gov/",
+      "country": "US",
+      "category": "weather",
+      "fields": [
+        {
+          "key": "location",
+          "type": "text",
+          "label": "城市与州",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://www.weather.gov",
+        "https://forecast.weather.gov"
+      ],
+      "description": "按城市与州进入NWS本地预报页；平台读取相关预报、当前条件与来源时间，不提供历史观测查询。",
+      "requested_outputs": [
+        "平台按问题读取的实际查询结果及来源"
+      ],
+      "samples": [
+        {
+          "location": "Boston, MA"
+        },
+        {
+          "location": "Seattle, WA"
+        }
+      ],
+      "script": "scripts/us_nws.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "查看{location}当前的本地天气预报，说明天气、气温、风力以及来源更新时间。"
+    },
+    {
+      "key": "cn_12306",
+      "name": "中国铁路12306余票与列车查询",
+      "url": "https://kyfw.12306.cn/otn/leftTicket/init",
+      "country": "CN",
+      "category": "rail",
+      "fields": [
+        {
+          "key": "from_station",
+          "type": "text",
+          "label": "出发地",
+          "choices": [],
+          "required": true
+        },
+        {
+          "key": "to_station",
+          "type": "text",
+          "label": "目的地",
+          "choices": [],
+          "required": true
+        },
+        {
+          "key": "train_date",
+          "type": "date",
+          "label": "出发日期",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://kyfw.12306.cn"
+      ],
+      "description": "按精确出发站、到达站和日期执行12306查询；平台按问题读取本次列车表和可见席别、时刻与票价。",
+      "requested_outputs": [
+        "平台按问题读取的实际查询结果及来源"
+      ],
+      "samples": [
+        {
+          "from_station": "上海虹桥",
+          "to_station": "杭州东",
+          "train_date": "2026-12-10"
+        },
+        {
+          "from_station": "上海虹桥",
+          "to_station": "杭州东",
+          "train_date": "2026-12-11"
+        }
+      ],
+      "script": "scripts/cn_12306.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "sample_date_offsets": [
+        {
+          "train_date": 6
+        },
+        {
+          "train_date": 7
+        }
+      ],
+      "query_template": "查询{train_date}从{from_station}到{to_station}的列车，列出前10趟的出发到达时刻和二等座余票，保留实际车站和查询日期。"
+    },
+    {
+      "key": "cn_nmc",
+      "name": "中央气象台城市天气查询",
+      "url": "https://www.nmc.cn/",
+      "country": "CN",
+      "category": "weather",
+      "fields": [
+        {
+          "key": "city",
+          "type": "text",
+          "label": "中文城市名称",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://www.nmc.cn",
+        "http://www.nmc.cn"
+      ],
+      "description": "按中文城市进入中央气象台当前预报页，读取页面实际可见的预报日期、天气、温度和风向风力。当天白天结束后通常只展示当晚最低温，后续完整日有最高/最低温；按可见数据查询时，已过且未显示的时段仅说明未提供，不要求补出。页面未显示预报发布时刻，不能将访问时间或版权年份当更新时间；用户未要求发布时间时不额外添加。用户明确要求的具体日期或时段若未提供仍不支持，不查询历史天气。",
+      "requested_outputs": [
+        "页面实际展示的逐日期和时段的天气、温度、风向风力及来源，未显示项如实注明"
+      ],
+      "samples": [
+        {
+          "city": "北京"
+        },
+        {
+          "city": "上海"
+        }
+      ],
+      "script": "scripts/cn_nmc.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "查看{city}未来几天的天气预报，按页面实际可见数据说明天气现象、温度和风向风力，保留各预报日期。"
+    },
+    {
+      "key": "cn_weather",
+      "name": "中国天气网城市当天预报查询",
+      "url": "https://www.weather.com.cn/weather1d/101280101.shtml",
+      "country": "CN",
+      "category": "weather",
+      "fields": [
+        {
+          "key": "city",
+          "type": "text",
+          "label": "城市",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://www.weather.com.cn",
+        "http://www.weather.com.cn"
+      ],
+      "description": "切换本站热门城市并查询当天预报。目标城市今天夜间预报可给天气、温度和风力；页面实况区有自己的观测时刻。周边地区列表的18:00等更新时间只属于周边列表，不能当目标城市预报发布时间。当天预报区未显示独立发布时间时明确说明未标注，不能用访问时间、实况时刻或周边更新时间补造；可同时报告已标注的实况时间并区分。用户必须取得精确预报发布时间时本站不支持；不查询历史天气。",
+      "requested_outputs": [
+        "目标城市当日预报的实际可见数据、实况时间及各自时间归属，未标注预报发布时间时如实说明"
+      ],
+      "samples": [
+        {
+          "city": "广州"
+        },
+        {
+          "city": "北京"
+        }
+      ],
+      "script": "scripts/cn_weather.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "查看{city}今天夜间的天气，告诉我气温、风力和天气现象；附页面实况时间，并如实说明页面是否标注了预报发布时间。"
+    },
+    {
+      "key": "cn_eastmoney",
+      "name": "东方财富行情中心股票及指数行情查询",
+      "url": "https://quote.eastmoney.com/center/",
+      "country": "CN",
+      "category": "finance",
+      "fields": [
+        {
+          "key": "keyword",
+          "type": "text",
+          "label": "股票代码、名称或简拼",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://quote.eastmoney.com"
+      ],
+      "description": "根据精确A股代码选择真实证券候选并进入行情页；平台读取价格、涨跌幅、交易指标和状态。",
+      "requested_outputs": [
+        "平台按问题读取的实际查询结果及来源"
+      ],
+      "samples": [
+        {
+          "keyword": "300059"
+        },
+        {
+          "keyword": "600519"
+        }
+      ],
+      "script": "scripts/cn_eastmoney.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "查询A股{keyword}的行情，说明证券名称、最新价、涨跌幅、页面可见的最高价、最低价和交易状态，并注明更新时间。"
+    },
+    {
+      "key": "cn_cninfo",
+      "name": "巨潮资讯上市公司公告全文检索",
+      "url": "https://www.cninfo.com.cn/new/fulltextSearch",
+      "country": "CN",
+      "category": "finance",
+      "fields": [
+        {
+          "key": "keyword",
+          "type": "text",
+          "label": "代码/简称/拼音/关键字",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://www.cninfo.com.cn"
+      ],
+      "description": "按关键词执行巨潮资讯标题+全文检索，平台读取当前结果页的公告名称、代码、日期和详情链接；不提供精确公司或日期筛选。",
+      "requested_outputs": [
+        "平台按问题读取的实际查询结果及来源"
+      ],
+      "samples": [
+        {
+          "keyword": "年度报告"
+        },
+        {
+          "keyword": "半年度报告"
+        }
+      ],
+      "script": "scripts/cn_cninfo.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "在巨潮资讯用标题+全文搜索{keyword}，列出当前结果前5条公告的名称、证券代码、发布时间和详情链接。"
+    },
+    {
+      "key": "us_sec",
+      "name": "SEC EDGAR 美国公司公告财报全文检索",
+      "url": "https://www.sec.gov/edgar/search/",
+      "country": "US",
+      "category": "finance",
+      "fields": [
+        {
+          "key": "query",
+          "type": "text",
+          "label": "全文关键词",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://www.sec.gov"
+      ],
+      "description": "执行SEC EDGAR全文关键词查询，按当前结果页读取主体、类型、日期与文件链接，不是精确公司筛选。表格当前可见的100行等只是本页记录数，不能当全站总命中数；只有读到明确的搜索总数回显才能报告总命中数，否则只说明本次前N条及未翻页。保留页面实际默认日期范围。",
+      "requested_outputs": [
+        "平台按问题读取的实际查询结果及来源"
+      ],
+      "samples": [
+        {
+          "query": "Apple"
+        },
+        {
+          "query": "Microsoft"
+        }
+      ],
+      "script": "scripts/us_sec.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "query_template": "在SEC EDGAR全文搜索{query}这个关键词，列出前5条命中记录的申报主体、类型、申报日期和文件链接，不按公司精确筛选。"
+    },
+    {
+      "key": "cn_csair",
+      "name": "南航国内与国际航班查询",
+      "url": "https://www.csair.com/cn/",
+      "country": "CN",
+      "category": "flights",
+      "fields": [
+        {
+          "key": "departure_city",
+          "type": "text",
+          "label": "出发城市",
+          "choices": [],
+          "required": true
+        },
+        {
+          "key": "arrival_city",
+          "type": "text",
+          "label": "到达城市",
+          "choices": [],
+          "required": true
+        },
+        {
+          "key": "departure_date",
+          "type": "date",
+          "label": "出发日期",
+          "choices": [],
+          "required": true
+        }
+      ],
+      "allowed_origins": [
+        "https://www.csair.com",
+        "https://b2c.csair.com"
+      ],
+      "description": "按出发候选、到达热门城市和日期查询南航国内单程航班，读取本页机场、当地起降时刻和可见票价列表。当前能力不提供已核验的舱位对应关系：不为价格附加头等、公务或经济舱名，不能忽略空白槽位把价格左移；若用户必须指定舱位报价则不支持。不下单。",
+      "requested_outputs": [
+        "航班的机场、当地起降时间与可见票价列表，不声明未核验的舱位价格对应"
+      ],
+      "samples": [
+        {
+          "departure_city": "广州",
+          "arrival_city": "南京",
+          "departure_date": "2026-12-10"
+        },
+        {
+          "departure_city": "广州",
+          "arrival_city": "南京",
+          "departure_date": "2026-12-11"
+        }
+      ],
+      "script": "scripts/cn_csair.js",
+      "enabled": false,
+      "authoring_status": "complete",
+      "reason": null,
+      "sample_date_offsets": [
+        {
+          "departure_date": 6
+        },
+        {
+          "departure_date": 7
+        }
+      ],
+      "query_template": "查询{departure_date}从{departure_city}到{arrival_city}的南航单程航班，列出前6班的起降时间、机场和可见票价。"
+    }
+  ]
+}

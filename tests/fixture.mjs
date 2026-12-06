@@ -22,6 +22,10 @@ export function fixture(port=18780, host='0.0.0.0'){
     if(mode==='login')body='<html><body><form><h1>Sign in</h1><input type="password"><button>Login</button></form></body></html>';
     if(mode==='business-error'){json({code:19,results:[],data:null});return;}
     if(mode==='slowread'&&['/v1/extract','/extract'].includes(url.pathname))await new Promise(r=>setTimeout(r,250));
+    if(mode==='project-content-delay'&&url.pathname==='/v1/extract'){
+      await new Promise(resolve=>{const timer=setTimeout(resolve,1600);res.once('close',()=>{clearTimeout(timer);resolve();});});
+      if(res.destroyed)return;
+    }
     if(url.pathname.startsWith('/requires-key/')){if(req.headers.authorization!=='Bearer sample-native-key'){json({error:{code:'invalid_api_key'}},401);return;}url.pathname=url.pathname.slice('/requires-key'.length);}
     if(url.pathname.startsWith('/upstream-denied/')){json({error:{code:'permission_denied'}},403);return;}
     if(url.pathname.startsWith('/searx-failed/')){json({results:[],unresponsive_engines:[['fixture','timeout']]});return;}
@@ -62,6 +66,10 @@ export function fixture(port=18780, host='0.0.0.0'){
       const key=mode+':'+system.slice(0,50)+':'+(task.query||'');const n=(counts.get(key)||0)+1;counts.set(key,n);
       if(mode==='bad-model'){json({choices:[{message:{content:'not JSON'}}]});return;}
       if(mode==='slow-model')await new Promise(r=>setTimeout(r,5000));
+      if(task.kind==='score'&&task.query.includes('project-timeout-score')){
+        await new Promise(resolve=>{const timer=setTimeout(resolve,4000);res.once('close',()=>{clearTimeout(timer);resolve();});});
+        if(res.destroyed)return;
+      }
       if(mode==='rewrite-failed' && task.kind==='rewrite'){json({error:{code:'temporarily_unavailable'}},503);return;}
       if(task.kind==='cache_summary')output={summary:'A rain gauge measures rainfall in millimetres.'};
       else if(task.kind==='rewrite' && task.query.includes('plan2-three'))output={queries:[task.query+' east',task.query+' west']};

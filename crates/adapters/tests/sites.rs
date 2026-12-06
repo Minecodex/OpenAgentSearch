@@ -13,8 +13,104 @@ mod history;
 mod migration;
 #[path = "site_cases/model.rs"]
 mod model;
+#[path = "site_cases/nodes.rs"]
+mod nodes;
 #[path = "site_cases/scopes.rs"]
 mod scopes;
+
+// Authorization tests start from a known approved execution. Publication itself
+// is covered by nodes::only_current_formal_trial_unlocks_activation_and_replacement_invalidates_it.
+async fn approve_fixture_page(repo: &Repository, owner: Option<uuid::Uuid>, page: &Value) -> Value {
+    let key = page["id"].as_str().unwrap();
+    let saved=repo.site_node_save(owner,key,json!({"source":"module.exports=async function query(){return {status:'ready'};};","expected_version":page["version"]})).await.unwrap();
+    let task=repo.site_task_create(owner,"trial","fixture-executor",json!({"page_id":key,"query":"Read authorized fixture material","_node_execution":true,"_node_page_version":saved["version"]})).await.unwrap();
+    let tid = task["id"].as_str().unwrap();
+    repo.site_node_begin_trial(owner, key, tid, &saved["version"])
+        .await
+        .unwrap();
+    repo.site_task_update(owner,tid,"complete",Some(json!({"planning_mode":"natural_language","queries":[{"verified":true,"node":{"status":"ready","contract_valid":true,"sha256":saved["node"]["sha256"]},"result":{"collection":{"owner":"platform"},"answer":{"supported":true},"documents":[{"text":"Authorized fixture material","markdown":"Authorized fixture material","url":page["url"]}]}}]})),None).await.unwrap();
+    let mut input = json!({"enabled":true,"expected_version":saved["version"]});
+    for field in [
+        "name",
+        "url",
+        "country",
+        "fields",
+        "category_id",
+        "account_id",
+        "protected",
+        "allowed_origins",
+        "login_origins",
+    ] {
+        input[field] = saved[field].clone();
+    }
+    repo.site_save(owner, "pages", Some(key), input)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn project_session_lease_covers_the_longest_request_and_revocation_still_fences_it() {
+    let (repo, project_id) = fixture().await;
+    let project = Some(uuid::Uuid::parse_str(&project_id).unwrap());
+    let account = repo
+        .site_save(
+            project,
+            "accounts",
+            None,
+            json!({"name":"Request lease","username":"member","enabled":true}),
+        )
+        .await
+        .unwrap();
+    let account_id = account["id"].as_str().unwrap();
+    let initial = repo
+        .site_checkout(
+            project,
+            "https://weather.example",
+            account_id,
+            true,
+            &id(),
+            50000,
+        )
+        .await
+        .unwrap();
+    repo.site_release(
+        project,
+        &initial,
+        Some(json!("authenticated-profile")),
+        Some(json!({"selector":"#identity","expected":"member"})),
+        false,
+    )
+    .await
+    .unwrap();
+    let budget = oas_domain::request_timeouts::MAX_MS + oas_domain::request_timeouts::JOB_GRACE_MS;
+    let active = repo
+        .site_checkout(
+            project,
+            "https://weather.example",
+            account_id,
+            false,
+            &id(),
+            budget,
+        )
+        .await
+        .unwrap();
+    let remaining: f64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM lease_until-now())::double precision FROM site_sessions WHERE id=$1")
+        .bind(uuid::Uuid::parse_str(active["id"].as_str().unwrap()).unwrap())
+        .fetch_one(&repo.pool).await.unwrap();
+    assert!(remaining > 3590.0 && remaining <= 3605.0);
+    assert!(repo.site_lease_valid(project, &active).await.unwrap());
+    repo.site_save(
+        project,
+        "accounts",
+        Some(account_id),
+        json!({"name":"Request lease","username":"member","enabled":false,
+            "expected_version":account["version"],"secret_action":"keep"}),
+    )
+    .await
+    .unwrap();
+    assert!(!repo.site_lease_valid(project, &active).await.unwrap());
+}
 
 #[tokio::test]
 async fn failed_task_evidence_is_unreadable_after_credential_revocation() {
@@ -34,6 +130,7 @@ async fn failed_task_evidence_is_unreadable_after_credential_revocation() {
         .await
         .unwrap();
     let page=repo.site_save(project,"pages",None,json!({"name":"Private source","url":"https://weather.example/search","category_id":category["id"],"fields":[],"country":"","protected":true,"account_id":account["id"],"enabled":true})).await.unwrap();
+    let page = approve_fixture_page(&repo, project, &page).await;
     let task = repo
         .site_task_create(
             project,

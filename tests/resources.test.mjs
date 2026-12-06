@@ -6,6 +6,11 @@ import {join} from 'node:path';
 import * as resources from './resources.mjs';
 const {cargoJobs,resourceFlags,resourceParent,ensureImageBuilder,verifyBrowserRuntime,verifyDevelopmentRuntime}=resources;
 
+test('owned image builder names cannot select an unbounded or unrelated default builder',()=>{
+ assert.equal(resources.builderName('oas-query-natural-private'),'oas-query-natural-private');
+ for(const name of ['default','other-builder','oas-../shared','oas-bad name','oas-'+'x'.repeat(80)])assert.throws(()=>resources.builderName(name));
+});
+
 test('development and every acceptance service use the shared hard budget without swap',()=>{
  assert.equal(cargoJobs,1);
  for(const role of ['build','api','browser','db','index','hot','objects','web']){

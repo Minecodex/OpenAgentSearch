@@ -1,4 +1,4 @@
-use super::fixture;
+use super::{approve_fixture_page, fixture};
 use oas_application::engine::Execution;
 use oas_domain::{RequestStart, id, success};
 use serde_json::{Value, json};
@@ -26,6 +26,7 @@ async fn terminal_history_keeps_authorization_even_when_async_recording_is_lost(
         .await
         .unwrap();
     let page = repo.site_save(project,"pages",None,json!({"name":"Private history","url":"https://weather.example/report","category_id":category["id"],"fields":[],"country":"","protected":true,"account_id":account["id"],"enabled":true})).await.unwrap();
+    let page = approve_fixture_page(&repo, project, &page).await;
     let request = id();
     let (_, start) = repo
         .prepare(

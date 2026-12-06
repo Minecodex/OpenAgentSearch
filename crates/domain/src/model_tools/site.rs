@@ -135,8 +135,176 @@ fn action(input: &Value) -> Value {
     }
     json!({"anyOf":results})
 }
+fn bound_entries(keys: &Value, require_all: bool) -> Value {
+    let mut fields = entries(scalar());
+    let keys = keys.as_array().cloned().unwrap_or_default();
+    fields["maxItems"] = json!(keys.len());
+    if require_all {
+        fields["minItems"] = json!(keys.len());
+    }
+    if !keys.is_empty() {
+        fields["items"]["properties"]["key"] = enumeration(keys);
+    }
+    fields
+}
+
+fn planned_queries(input: &Value) -> Value {
+    let capabilities = input["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|page| page["capabilities"].as_array().into_iter().flatten());
+    let mut variants: Vec<_> = capabilities
+        .map(|cap| {
+            object(&[
+                ("capability_id", enumeration(vec![cap["id"].clone()])),
+                ("mode", enumeration(vec![cap["mode"].clone()])),
+                (
+                    "parameters",
+                    if cap["validation"] == "platform_collection" {
+                        let mut fields = bound_entries(&cap["inputs"], false);
+                        fields["minItems"] =
+                            json!(cap["required_inputs"].as_array().map_or(0, Vec::len));
+                        fields
+                    } else {
+                        bound_entries(&cap["inputs"], true)
+                    },
+                ),
+                (
+                    "constraints",
+                    if cap["validation"] == "platform_collection" {
+                        entries(scalar())
+                    } else {
+                        bound_entries(&cap["checks"], false)
+                    },
+                ),
+                ("requested_outputs", array(text())),
+            ])
+        })
+        .collect();
+    let mut open = vec![
+        ("mode", choice(&["read", "query"])),
+        ("parameters", entries(scalar())),
+        ("constraints", entries(scalar())),
+        ("requested_outputs", array(text())),
+    ];
+    if variants.is_empty() {
+        return array(object(&open));
+    }
+    if input["allow_learning"] == true {
+        open.push(("capability_id", json!({"type":"null"})));
+        variants.push(object(&open));
+    }
+    array(json!({"anyOf":variants}))
+}
+
+/// Both function-argument envelopes carry the same strictly typed list.
+/// Define it once, including the bindings of each verified capability.
+pub(super) fn plan_parameters(input: &Value) -> Value {
+    let pages = array(object(&[
+        ("page_id", text()),
+        ("applicable", boolean()),
+        ("reason", text()),
+        ("queries", planned_queries(input)),
+    ]));
+    object(&[(
+        "result",
+        json!({"anyOf":[
+            pages, object(&[("pages",pages.clone())]), object(&[("error",text())])
+        ]}),
+    )])
+}
+
 pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
     let success = match task {
+        "site_collect" => {
+            let refs = input["observation"]["regions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| r["ref"].clone())
+                .collect::<Vec<_>>();
+            let mut selected = array(enumeration(refs));
+            selected["minItems"] = json!(1);
+            selected["maxItems"] = json!(20);
+            selected["uniqueItems"] = json!(true);
+            object(&[
+                ("region_refs", selected),
+                (
+                    "max_records",
+                    nullable(json!({"type":"integer","minimum":1,"maximum":500})),
+                ),
+                ("reason", text()),
+            ])
+        }
+        "site_answer" => {
+            let refs = input["documents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| r["id"].clone())
+                .collect::<Vec<_>>();
+            let citations = array(enumeration(refs));
+            let conditions = input["constraints"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(key, value)| {
+                    let kind = if value.is_string() {
+                        "string"
+                    } else if value.is_boolean() {
+                        "boolean"
+                    } else {
+                        "number"
+                    };
+                    object(&[
+                        ("field", enumeration(vec![json!(key)])),
+                        ("value", json!({"type":kind,"enum":[value]})),
+                        ("source_ids", citations.clone()),
+                    ])
+                })
+                .collect::<Vec<_>>();
+            let mut checks = array(if conditions.is_empty() {
+                object(&[
+                    ("field", text()),
+                    ("value", scalar()),
+                    ("source_ids", citations.clone()),
+                ])
+            } else {
+                json!({"anyOf":conditions})
+            });
+            checks["maxItems"] = json!(
+                input["constraints"]
+                    .as_object()
+                    .map_or(0, serde_json::Map::len)
+            );
+            let wanted = input["requested_outputs"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let mut outputs = array(object(&[
+                (
+                    "name",
+                    if wanted.is_empty() {
+                        text()
+                    } else {
+                        enumeration(wanted.clone())
+                    },
+                ),
+                ("source_ids", citations.clone()),
+            ]));
+            outputs["maxItems"] = json!(wanted.len());
+            object(&[
+                ("supported", boolean()),
+                ("answer", text()),
+                ("citations", citations.clone()),
+                ("conditions", checks),
+                ("outputs", outputs),
+                ("missing", array(text())),
+                ("empty", boolean()),
+                ("scope", text()),
+            ])
+        }
         "site_understand" => object(&[
             ("category_ids", array(text())),
             (
@@ -154,23 +322,6 @@ pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
                 ])),
             ),
         ]),
-        "site_plan" => object(&[(
-            "pages",
-            array(object(&[
-                ("page_id", text()),
-                ("applicable", boolean()),
-                ("reason", text()),
-                (
-                    "queries",
-                    array(object(&[
-                        ("mode", choice(&["read", "query"])),
-                        ("parameters", entries(scalar())),
-                        ("constraints", entries(scalar())),
-                        ("requested_outputs", array(text())),
-                    ])),
-                ),
-            ])),
-        )]),
         "site_analyze" => object(&[
             ("title", text()),
             (
@@ -219,6 +370,9 @@ pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
 }
 
 pub(super) fn normalize(task: &str, value: &mut Value) -> Result<()> {
+    if task == "site_plan" && value.is_array() {
+        *value = json!({"pages":value.take()});
+    }
     if value["error"].is_string() {
         return Ok(());
     }
@@ -259,14 +413,14 @@ pub(super) fn normalize(task: &str, value: &mut Value) -> Result<()> {
 /// contribute bounded candidates for the application's correction-retention
 /// check; that check still validates each candidate against its webpage.
 pub(super) fn query_candidates(value: &Value) -> Value {
-    let pages=value["pages"].as_array().into_iter().flatten().take(16).filter_map(|page| {
+    let pages=value.as_array().or_else(||value["pages"].as_array()).into_iter().flatten().take(16).filter_map(|page| {
         let id=page["page_id"].as_str().filter(|s|!s.is_empty()&&s.len()<=128)?;
         if page["applicable"]!=true {return None;}
         let queries=page["queries"].as_array().into_iter().flatten().take(64).filter_map(|q| {
             let mode=q["mode"].as_str().filter(|m|["read","query"].contains(m))?;
             let mut parameters=q["parameters"].clone();let mut constraints=q["constraints"].clone();
             map(&mut parameters).ok()?;map(&mut constraints).ok()?;
-            Some(json!({"mode":mode,"parameters":parameters,"constraints":constraints,"requested_outputs":q["requested_outputs"]}))
+            Some(json!({"mode":mode,"parameters":parameters,"constraints":constraints,"requested_outputs":q["requested_outputs"],"capability_id":q["capability_id"]}))
         }).collect::<Vec<_>>();
         Some(json!({"page_id":id,"applicable":true,"queries":queries}))
     }).collect::<Vec<_>>();

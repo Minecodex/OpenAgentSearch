@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { useApp } from "./state";
+import { RawPayload, TraceDisclosure, TraceFacts } from "./trace-values";
+import { nodeName, object, rows, str } from "./trace-payload";
 import { write } from "./api";
 import { Btn, Dialog, Field, Notice, Select, Status, Toggle } from "./ui";
 import { SiteCountry, SiteFields } from "./site-fields";
 import { sitePath, siteAccountLabel, type SiteCatalog } from "./site-types";
 import { cancelSiteTask, startSiteTask, useSiteTask } from "./site-task";
 import { SiteLogin } from "./site-login";
-import { SiteLoginOrigins } from "./site-login-origins";
+import { SiteLoginOrigins, SiteOrigins } from "./site-login-origins";
 
 export function SiteAnalysis({
   project,
@@ -209,16 +211,18 @@ export function SiteAnalysis({
               />
             )}
             {draft.protected && <SiteLoginOrigins value={draft.login_origins} change={value => change("login_origins", value)} />}
+            <SiteOrigins purpose="navigation" httpsOnly={draft.protected} value={draft.allowed_origins} change={value => change("allowed_origins", value)} />
             <SiteFields
               value={draft.fields}
               change={(v) => change("fields", v)}
             />
-            <details>
-              <summary>{t("页面依据", "Page evidence")}</summary>
-              <pre className="json">
-                {JSON.stringify(task.data?.result.evidence, null, 2)}
-              </pre>
-            </details>
+            <TraceDisclosure title={t("页面依据", "Page evidence")}>
+              <TraceFacts items={rows(task.data?.result.evidence).map(row => [
+                str(rows(task.data?.result.page?.fields).find(field => field.key === row.field)?.label) || str(row.field),
+                nodeName(object(row.observed)) || str(row.ref) || t("未记录", "Not recorded"),
+              ])}/>
+              <RawPayload title={t("原始页面依据", "Raw page evidence")} value={task.data?.result.evidence}/>
+            </TraceDisclosure>
             <Toggle label={t("需要登录", "Requires sign-in")} value={draft.protected}
               change={value => change("protected", value)} disabled={busy} />
           </>

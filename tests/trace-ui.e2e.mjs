@@ -65,6 +65,12 @@ async function pageFor(language='zh',theme='light',width=1440,overrides={}) {
      if(span===overrides.failedSpan)return denied(route,500,'Could not load the span');
      data=(overrides.payloads||fixture.payloads)[span];
    }
+   else if(path.endsWith('/document')){
+     if(overrides.denyDocument)return denied(route,403,'Access to this site record was revoked');
+     data=overrides.document || (path.includes('page-one') ?
+       {markdown:'# 雨量计说明\n\n记录降水。',text:'雨量计说明\n记录降水。'} :
+       {markdown:'# Archived tomorrow',text:'Archived tomorrow'});
+   }
    else if(path.endsWith('/layout')){
      layoutReads.push(path);
      if(overrides.waitForLayout)await overrides.waitForLayout();
@@ -150,7 +156,7 @@ test('webpage materials group readers by page and load the successful archive in
    assert.equal(await p.locator('.stage-inspect iframe').getAttribute('sandbox'),'');
    assert.equal(await p.getByRole('dialog').count(),0);
    const formats=p.getByRole('tablist',{name:'归档格式'}).getByRole('tab');
-   assert.equal(await formats.count(),5);
+   assert.equal(await formats.count(),6);
    assert.ok(await formats.nth(4).evaluate(e=>e.getBoundingClientRect().top===e.parentElement.firstElementChild.getBoundingClientRect().top));
    assert.equal(await frame.getByAltText('归档图片不可用').count(),1);
    await p.getByRole('tab',{name:'Markdown 预览',exact:true}).click();
@@ -196,6 +202,7 @@ test('snippet fallback remains visible alongside failed reader attempts',async()
    await p.getByRole('tablist',{name:'网页材料',exact:true}).getByRole('tab').nth(1).click();
    await p.locator('.final-snippet .markdown').waitFor();
    assert.ok((await p.locator('.final-snippet').innerText()).includes('观测站搜索简介'));
+   assert.equal(await p.locator('.final-snippet').getByRole('tab',{name:'网页源文',exact:true}).count(),0);
    assert.equal(await p.getByRole('tablist',{name:'取文尝试',exact:true}).getByRole('tab').count(),1);
  }finally{await context.close();}
 });
@@ -249,11 +256,12 @@ test('historical site trial displays saved verified text without a layout reques
  p.on('request',request=>{if(request.url().includes('weather.example'))remoteRequests.push(request.url());});
  try {
    assert.ok((await p.locator('.trace-summary-grid').innerText()).includes('Saved today.'));
+   assert.doesNotMatch(await p.locator('.execution-overview').innerText(),/Queries · deduplication|Score batches|Answer source|Search endpoints/);
    const pages=p.getByRole('tablist',{name:'Webpage materials',exact:true}).getByRole('tab');
    await pages.first().waitFor();
    assert.equal(await pages.count(),4);
    assert.equal(await pages.first().getAttribute('aria-selected'),'true');
-   assert.match(await pages.first().innerText(),/Guangzhou forecast.*day.*1/s);
+   assert.match(await pages.first().innerText(),/Guangzhou forecast.*Day 1/s);
    const preview=p.getByRole('region',{name:'Historical replay'});
    await preview.getByText('saved radar').waitFor();
    assert.match(await preview.innerText(),/no historical layout was captured/i);
@@ -307,6 +315,32 @@ test('classified business history selects the real archive for its call and keep
    await p.getByText('saved radar').waitFor();
    assert.equal(await pages.first().getAttribute('aria-selected'),'true');
  } finally {await context.close();}
+});
+
+test('full page Markdown comes from the selected HTML and the recorded query excerpt stays distinct',async()=>{
+ const data=siteFixture(),doc={markdown:'## Observation\n\n29.7℃ · 52%',text:'Observation\n29.7℃ · 52%'};
+ const {page:p,context}=await pageFor('en','dark',420,{...data,search:'?stage=tomorrow',document:doc});
+ try{
+   const preview=p.getByRole('region',{name:'Historical replay'});
+   await preview.getByRole('tab',{name:'Markdown preview',exact:true}).click();
+   await preview.getByRole('heading',{name:'Observation'}).waitFor();
+   await preview.getByRole('tab',{name:'Markdown source',exact:true}).click();
+   assert.equal(await preview.locator('pre').innerText(),doc.markdown);
+   await preview.getByRole('tab',{name:'Plain text',exact:true}).click();
+   assert.equal(await preview.locator('pre').innerText(),doc.text);
+   await preview.getByRole('tab',{name:'Verified query excerpt',exact:true}).click();
+   await preview.getByRole('heading',{name:'Archived tomorrow'}).waitFor();
+   assert.doesNotMatch(await preview.innerText(),/29.7℃/);
+ }finally{await context.close();}
+});
+
+test('revoked HTML conversion cannot show a cached query excerpt as a page document',async()=>{
+ const {page:p,context}=await pageFor('en','light',1440,{...siteFixture(),search:'?stage=tomorrow',denyDocument:true});
+ try{
+   await p.getByRole('tab',{name:'Markdown preview',exact:true}).click();
+   await p.getByRole('alert').filter({hasText:'Access to this site record was revoked'}).waitFor();
+   assert.equal(await p.locator('.stage-inspect,iframe').count(),0);
+ }finally{await context.close();}
 });
 
 test('site archive capture loss preserves verified Markdown and shows the snapshot reason',async()=>{
@@ -467,7 +501,7 @@ test('a layout 404 supersedes a successful detail response held from before expi
    await refocus(p);
    await oldStarted.promise;
    expired=true;
-   await p.getByRole('tab',{name:/Guangzhou forecast.*day=2/}).click();
+   await p.getByRole('tab',{name:/Guangzhou forecast.*Day 2/}).click();
    await p.getByRole('alert').filter({hasText:'This archived layout is missing'}).waitFor();
 
    const oldSuccess=p.waitForResponse(response=>isDetail(response)&&response.ok());
@@ -542,7 +576,7 @@ for (const variant of ['legacy','modern','segments']) test(`a classified ${varia
    assert.match(await snippet.innerText(),/Final search snippet/);
    assert.equal(await p.locator('.stage-inspect iframe').count(),0);
    assert.doesNotMatch(await p.locator('.stage-inspect').innerText(),/Complete archived forecast|Unretained candidate preview|Tail beyond saved body limit/);
-   await p.getByRole('tab',{name:/Guangzhou forecast.*day=2/}).click();
+   await p.getByRole('tab',{name:/Guangzhou forecast.*Day 2/}).click();
    const full=p.getByRole('region',{name:'Historical replay'});
    await full.getByText(variant==='legacy'?'Old tomorrow text':'Complete archived forecast').waitFor();
    assert.doesNotMatch(await full.innerText(),/Retained title|Body limit/);
@@ -572,9 +606,91 @@ test('synthesis strategy and passage labels are localized while raw model exchan
    assert.ok(text.includes('总结方式')&&text.includes('原文一次性总结')&&text.includes('段落分析结果'));
    assert.ok(!text.includes('whole_sources'));
    await p.getByRole('tab',{name:'模型输入',exact:true}).waitFor();
-   assert.ok((await p.locator('.model-replay').innerText()).includes('messages'));
+   const replay=p.getByRole('region',{name:'历史回放'});
+   assert.equal(await replay.locator('pre').count(),0);
+   await replay.getByText('rainfall',{exact:true}).waitFor();
+   await replay.getByText('原始模型请求',{exact:true}).click();
+   assert.match(await replay.locator('pre').innerText(),/messages/);
    await p.getByRole('tab',{name:'模型输出',exact:true}).click();
-   assert.ok((await p.locator('.model-replay').innerText()).includes('choices'));
+   assert.equal(await replay.locator('pre').count(),0);
+   await replay.getByText('记录降水。',{exact:true}).waitFor();
+   await replay.getByText('原始模型响应',{exact:true}).click();
+   assert.match(await replay.locator('pre').innerText(),/choices/);
+ }finally{await context.close();}
+});
+
+function modelTraceFixture() {
+ const record=structuredClone(fixture.record),payloads={},calls=[];
+ record.spans=[];
+ function add(id,stage,input,output,status='success',wireResult=output){
+   const span={span_id:id,stage,status,start_offset_ms:record.spans.length*10,duration_ms:8,parent_id:null};
+   const name='oas_'+stage;
+   record.spans.push(span);
+   payloads[id]={span,input,output,diagnostics:{call_id:id},replay:[{
+     kind:'model',state:'complete',material_id:'material-'+id,call_id:id,task:stage,
+     model_input:{model:'Model',messages:[{role:'user',content:JSON.stringify(input)}],
+       tools:[{type:'function',function:{name,parameters:{additionalProperties:false}}}]},
+     model_output:{choices:[{finish_reason:status==='error'?'length':'tool_calls',message:{tool_calls:[{
+       type:'function',function:{name,arguments:JSON.stringify({result:wireResult})}}]}}]},
+   }]};
+   calls.push({...fixture.calls[0],span_id:id,call_id:id,stage,status,kind:'model',endpoint_name:'Model'});
+ }
+ const search={id:'forecast',name:'城市预报',url:'https://forecast.example/',fields:[{key:'zip',label:'目的地邮编',required:true,type:'text'}]};
+ const input={query:'查两地的气温',region:'广州',pages:[search,{id:'news',name:'天气新闻',url:'https://news.example/'}]};
+ const group=zip=>({mode:'query',parameters:{zip},constraints:{date:'2026-12-04'},requested_outputs:['最高气温']});
+ const output={pages:[{page_id:'news',applicable:false,reason:'只提供新闻',queries:[]},
+   {page_id:'forecast',applicable:true,reason:'可按邮编查预报',queries:[group('10001'),group('94103')]}]};
+ add('plan','site_plan',input,output);
+ const browser={query:input.query,page_title:search.name,parameters:{zip:'10001'},observation:{
+   controls:[{ref:'doc:4',label:'输入邮编',type:'text'}],results:[{ref:'doc:8',text:'最高气温为 21°C'}]}};
+ add('fill','site_step',browser,{actions:[{action:'fill',ref:'doc:4',value:'10001'}],parameter_refs:{zip:'doc:4'}});
+ add('finish','site_step',browser,{action:{action:'finish'},facts:[{field:'date',value:'2026-12-04',ref:'old:8'}],content_refs:['doc:8','old:8']});
+ add('bad','site_plan',input,{code:'MODEL_FORMAT_INVALID'},'error');
+ return {record,payloads,calls,evidence:{sites:[],candidates:[]}};
+}
+
+test('page planning shows per-site decisions and every parameter group before raw model data',async()=>{
+ const {page:p,context}=await pageFor('zh','light',1440,{...modelTraceFixture(),search:'?stage=plan'});
+ try{
+   const panel=p.getByRole('region',{name:'阶段详情'}), selected=panel.locator('.trace-decision').filter({hasText:'可按邮编查预报'});
+   await selected.getByText('已选用').waitFor();
+   assert.match(await selected.innerText(),/城市预报/);
+   assert.equal(await selected.getByText('目的地邮编',{exact:true}).count(),2);
+   assert.deepEqual(await selected.locator('.trace-query-group').allInnerTexts().then(groups=>groups.map(v=>v.match(/10001|94103/)[0])),['10001','94103']);
+   const excluded=panel.locator('.trace-decision').filter({hasText:'天气新闻'});
+   assert.match(await excluded.innerText(),/不适用[\s\S]*只提供新闻/);
+   assert.doesNotMatch(await panel.innerText(),/additionalProperties|page_id|\[object Object\]/);
+   await panel.getByText('技术诊断',{exact:true}).click();
+   const replay=panel.getByRole('region',{name:'历史回放'});
+   await replay.getByText('目的地邮编',{exact:true}).waitFor();
+   await replay.getByRole('tab',{name:'模型输出',exact:true}).click();
+   await replay.getByText('判断适用',{exact:true}).waitFor();
+   assert.equal(await replay.locator('pre').count(),0);
+   await replay.getByText('原始模型响应',{exact:true}).click();
+   assert.match(await replay.locator('pre').innerText(),/oas_site_plan/);
+ }finally{await context.close();}
+});
+
+test('browser action references resolve to the chosen control and result only in their own observation',async()=>{
+ const {page:p,context}=await pageFor('en','dark',390,{...modelTraceFixture(),search:'?stage=fill'});
+ try{
+   const panel=p.getByRole('region',{name:'Stage details'});
+   const action=panel.locator('.trace-action-row');
+   await action.getByText('Fill',{exact:true}).waitFor();
+   assert.match(await action.innerText(),/输入邮编[\s\S]*10001/);
+   assert.equal(await panel.locator('pre').count(),0);
+   await panel.getByRole('tablist',{name:'Stage executions'}).getByRole('tab').nth(1).click();
+   await panel.getByText('Extract results',{exact:true}).waitFor();
+   assert.equal(await panel.getByText('最高气温为 21°C',{exact:true}).count(),1);
+   await panel.getByText('No content recorded for this reference').waitFor();
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await stage(p,'site_plan');
+   await panel.getByRole('tablist',{name:'Stage executions'}).getByRole('tab').last().click();
+   await panel.getByText('MODEL_FORMAT_INVALID',{exact:true}).waitFor();
+   assert.equal(await panel.getByText('Selected',{exact:true}).count(),0);
+   await panel.getByText('Technical diagnostics',{exact:true}).click();
+   await panel.getByRole('tab',{name:'Model output',exact:true}).click();
+   await panel.getByText('The model output was truncated.').waitFor();
  }finally{await context.close();}
 });
 
@@ -597,3 +713,23 @@ for(const language of ['zh','en'])for(const theme of ['light','dark']){
    }finally{await context.close();}
  });
 }
+
+
+for(const [language,theme,width] of [['zh','light',1440],['en','dark',390]])test('script query stages show readable results and one diagnostics entry '+language,async()=>{
+ const data=modelTraceFixture(),values={city:'广州',date:'2026-12-06',time_period:'夜间'};
+ for(const [id,stage,output] of [['collect','site_collect',{region_refs:['internal:1','internal:2'],reason:'已选取广州夜间预报区',max_records:null}],['answer','site_answer',{supported:true,answer:'广州夜间气温23°C，风力小于3级。',scope:'仅本次夜间预报',missing:[],conditions:[{field:'city',value:'广州'}],outputs:[{name:'夜间气温'}],citations:['internal-document:0']}]]){
+  const span={span_id:id,stage,status:'success',duration_ms:10,start_offset_ms:100,parent_id:null};data.record.spans.push(span);data.payloads[id]={span,input:{query:'查看广州今天夜间的天气',page_title:'城市预报',parameters:{city:'广州'},constraints:values},output,diagnostics:{},replay:[]};
+ }
+ const {page:p,context}=await pageFor(language,theme,width,{...data,search:'?stage=answer'});
+ try{const panel=p.getByRole('region',{name:language==='zh'?'阶段详情':'Stage details'});await panel.getByRole('heading',{name:language==='zh'?'AI 回答':'AI answer',exact:true}).waitFor();assert.match(await panel.innerText(),/23°C/);assert.doesNotMatch(await panel.innerText(),/supported|missing \(0\)|outputs \(1\)|conditions \(1\)|scope|internal-document|region refs|max records/);assert.equal(await panel.locator('pre').count(),0);await panel.getByText(language==='zh'?'技术诊断':'Technical diagnostics',{exact:true}).click();await panel.getByText(language==='zh'?'原始执行载荷':'Raw execution payload',{exact:true}).click();assert.match(await panel.locator('pre').innerText(),/internal-document:0/);await p.locator('.stage-list [data-stage=site_collect]').click();await panel.getByText('已选取广州夜间预报区',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/internal:1|region refs|max records|—/);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}finally{await context.close();}
+});
+
+
+for(const [reason,notice] of [['character_limit','正文超过10万字符'],['model_context','整页回答请求超出所配置模型的输入预算']])test('optional region selection explains its trigger '+reason,async()=>{
+ const data=modelTraceFixture(),span={span_id:'conditional-collect',stage:'site_collect',status:'success',start_offset_ms:100,duration_ms:5,parent_id:null};data.record.spans.push(span);data.payloads[span.span_id]={span,input:{query:'查看广州夜间天气',parameters:{city:'广州'},selection_trigger:{reason,page_characters:100001,character_limit:100000}},output:{region_refs:['ref1'],reason:'选择目标预报区'},diagnostics:{},replay:[]};
+ const {page:p,context}=await pageFor('zh','light',1440,{...data,search:'?stage='+span.span_id});try{await p.getByRole('region',{name:'阶段详情'}).getByText(new RegExp(notice)).waitFor();assert.doesNotMatch(await p.getByRole('region',{name:'阶段详情'}).innerText(),/selection_trigger|character_limit|model_context/);}finally{await context.close();}
+});
+test('direct whole-page answers do not create a region-selection stage',async()=>{
+ const data=modelTraceFixture(),span={span_id:'direct-answer',stage:'site_answer',status:'success',start_offset_ms:100,duration_ms:5,parent_id:null};data.record.spans=[span];data.payloads={[span.span_id]:{span,input:{query:'广州夜间天气',parameters:{city:'广州'},collection:{selection_mode:'full_page'}},output:{supported:true,answer:'广州夜间23°C',scope:'当日预报',missing:[]},diagnostics:{},replay:[]}};
+ const {page:p,context}=await pageFor('zh','light',1440,{...data,calls:[],search:'?stage='+span.span_id});try{await p.getByText('平台直接读取完整网页正文后核对回答。',{exact:true}).waitFor();assert.equal(await p.locator('.stage-list [data-stage=site_collect]').count(),0);}finally{await context.close();}
+});

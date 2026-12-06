@@ -1,6 +1,18 @@
 openapi: 3.1.0
 info: {title: OpenAgentSearch 管理与健康 API, version: 1.0.0-draft}
 paths:
+  /admin/v1/site-pages/{key}/node:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}~1node'
+  /admin/v1/site-pages/{key}/node-task:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}~1node-task'
+  /admin/v1/site-pages/{key}/node-test:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}~1node-test'
+  /admin/v1/projects/{project}/site-pages/{key}/node:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}~1node'
+  /admin/v1/projects/{project}/site-pages/{key}/node-task:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}~1node-task'
+  /admin/v1/projects/{project}/site-pages/{key}/node-test:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}~1node-test'
   /admin/v1/projects/{project}/site-tasks/{task}/assist:
     $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1assist'
   /admin/v1/projects/{project}/site-tasks/{task}/assist/pause:
@@ -992,6 +1004,35 @@ paths:
         '404': {$ref: '#/components/responses/Failure', description: 请求或材料不可见，或该材料没有可读布局。}
         '410': {$ref: '#/components/responses/Failure', description: 已核验归属并确认请求及布局均已达到创建时固定的到期时刻。}
         default: {$ref: '#/components/responses/Failure'}
+  /admin/v1/requests/{id}/replay/{material_id}/document:
+    get:
+      operationId: getReplayDocument
+      summary: 将当次已归档的 HTML 转为网页 Markdown 和纯文本
+      description: 按请求、材料、保留期及当前站点授权读取。只转换已保存的 HTML，不重新访问网站。结果描述页面正文，独立于核验摘录和来源分段的字符坐标。
+      security:
+      - AdminSession: []
+      parameters:
+      - {$ref: '#/components/parameters/RecordId'}
+      - {in: path, name: material_id, required: true, schema: {type: string, minLength: 1}}
+      responses:
+        '200':
+          description: 从保存的 HTML 派生的页面正文。
+          content:
+            application/json:
+              schema:
+                allOf:
+                - {$ref: '#/components/schemas/AdminEnvelope'}
+                - properties:
+                    data:
+                      type: object
+                      additionalProperties: false
+                      required: [markdown, text]
+                      properties:
+                        markdown: {type: string}
+                        text: {type: string}
+        '403': {$ref: '#/components/responses/Failure', description: 站点材料访问权限已撤销。}
+        '404': {$ref: '#/components/responses/Failure', description: 请求、HTML 材料不可见或已过期。}
+        default: {$ref: '#/components/responses/Failure'}
   /admin/v1/requests/{id}/export:
     get:
       operationId: getExport
@@ -1748,7 +1789,7 @@ components:
           anyOf:
           - {type: string, format: uri}
           - {type: 'null'}
-        timeout_ms: {type: integer, minimum: 1}
+        timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
         max_concurrency: {type: integer, minimum: 1}
         rpm: {type: integer, minimum: 1}
         options: {type: object, additionalProperties: true}
@@ -1778,7 +1819,7 @@ components:
           anyOf:
           - {type: string, format: uri}
           - {type: 'null'}
-        timeout_ms: {type: integer, minimum: 1}
+        timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
         max_concurrency: {type: integer, minimum: 1}
         rpm: {type: integer, minimum: 1}
         options: {type: object, additionalProperties: true}
@@ -1818,7 +1859,7 @@ components:
           anyOf:
           - {type: string, format: uri}
           - {type: 'null'}
-        timeout_ms: {type: integer, minimum: 1}
+        timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
         max_concurrency: {type: integer, minimum: 1}
         rpm: {type: integer, minimum: 1}
         options: {type: object, additionalProperties: true}
@@ -1885,6 +1926,27 @@ components:
         source_limit: {type: integer, minimum: 1, maximum: 10}
         body_limit: {type: integer, minimum: 1}
         summary_limit: {type: integer, minimum: 1}
+        list_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: List request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        summary_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 45000
+          description: 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Summary request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        content_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Content request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
         rewrite_count: {type: integer, minimum: 0, maximum: 3}
         search_original_query:
           type: boolean
@@ -1894,8 +1956,8 @@ components:
         summary_snippets_only:
           type: boolean
           default: false
-          description: 综合总结是否直接使用搜索列表标题和简介。开启后跳过正文获取和搜索随附正文，仍评分、按模型上下文总结并保留引用。reader_pools 可为空，单 URL 正文接口仍使用正文池。
-          x-description-en: Summarize search titles and snippets directly. Skips article retrieval and inline articles while retaining scoring, context-aware synthesis and citations. Reader pools may be empty. The single-URL content operation still uses them.
+          description: 普通检索开启后使用标题和简介总结并保留引用。定向站点查询使用当次已核验的正文。reader_pools 可为空，单 URL 正文接口仍使用正文池。
+          x-description-en: Summarize ordinary search titles and snippets with citations. Directed site queries use the verified material from the current run. Reader pools may be empty. The single-URL content operation still uses them.
         allow_snippets: {type: boolean}
         cache_enabled: {type: boolean, default: false, description: 是否启用本项目的列表与正文缓存。}
         cache_policy: {$ref: "#/components/schemas/ProjectCachePolicy"}
@@ -1935,6 +1997,24 @@ components:
         source_limit: {type: integer, minimum: 1, maximum: 10}
         body_limit: {type: integer, minimum: 1}
         summary_limit: {type: integer, minimum: 1}
+        list_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          description: 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。
+          x-description-en: List request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field preserves the current value.
+        summary_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          description: 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。
+          x-description-en: Summary request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field preserves the current value.
+        content_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          description: 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时保留当前值。
+          x-description-en: Content request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field preserves the current value.
         rewrite_count: {type: integer, minimum: 0, maximum: 3}
         search_original_query:
           type: boolean
@@ -1944,8 +2024,8 @@ components:
         summary_snippets_only:
           type: boolean
           default: false
-          description: 综合总结是否直接使用搜索列表标题和简介。开启后跳过正文获取和搜索随附正文，仍评分、按模型上下文总结并保留引用。reader_pools 可为空，单 URL 正文接口仍使用正文池。
-          x-description-en: Summarize search titles and snippets directly. Skips article retrieval and inline articles while retaining scoring, context-aware synthesis and citations. Reader pools may be empty. The single-URL content operation still uses them.
+          description: 普通检索开启后使用标题和简介总结并保留引用。定向站点查询使用当次已核验的正文。reader_pools 可为空，单 URL 正文接口仍使用正文池。
+          x-description-en: Summarize ordinary search titles and snippets with citations. Directed site queries use the verified material from the current run. Reader pools may be empty. The single-URL content operation still uses them.
         allow_snippets: {type: boolean}
         cache_enabled: {type: boolean, default: false, description: 是否启用本项目的列表与正文缓存。}
         cache_policy: {$ref: "#/components/schemas/ProjectCachePolicy"}
@@ -1987,6 +2067,27 @@ components:
         source_limit: {type: integer, minimum: 1, maximum: 10}
         body_limit: {type: integer, minimum: 1}
         summary_limit: {type: integer, minimum: 1}
+        list_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 列表请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: List request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        summary_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 45000
+          description: 综合请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Summary request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
+        content_timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 3600000
+          default: 15000
+          description: 正文请求总超时（毫秒），排队及所有处理步骤共用。省略时使用默认值。
+          x-description-en: Content request timeout in milliseconds, shared by queueing and all processing steps. Omitting this field uses the default.
         rewrite_count: {type: integer, minimum: 0, maximum: 3}
         search_original_query:
           type: boolean
@@ -1996,8 +2097,8 @@ components:
         summary_snippets_only:
           type: boolean
           default: false
-          description: 综合总结是否直接使用搜索列表标题和简介。开启后跳过正文获取和搜索随附正文，仍评分、按模型上下文总结并保留引用。reader_pools 可为空，单 URL 正文接口仍使用正文池。
-          x-description-en: Summarize search titles and snippets directly. Skips article retrieval and inline articles while retaining scoring, context-aware synthesis and citations. Reader pools may be empty. The single-URL content operation still uses them.
+          description: 普通检索开启后使用标题和简介总结并保留引用。定向站点查询使用当次已核验的正文。reader_pools 可为空，单 URL 正文接口仍使用正文池。
+          x-description-en: Summarize ordinary search titles and snippets with citations. Directed site queries use the verified material from the current run. Reader pools may be empty. The single-URL content operation still uses them.
         allow_snippets: {type: boolean}
         cache_enabled: {type: boolean, default: false, description: 是否启用本项目的列表与正文缓存。}
         cache_policy: {$ref: "#/components/schemas/ProjectCachePolicy"}
@@ -2009,6 +2110,7 @@ components:
         search_limit, source_limit, body_limit, summary_limit, rewrite_count, allow_snippets, id, version]
     ProjectView:
       allOf: [{$ref: '#/components/schemas/ProjectFields'}]
+      required: [list_timeout_ms, summary_timeout_ms, content_timeout_ms]
       unevaluatedProperties: false
     RecordedProject:
       description: 执行时保存的项目，历史快照可以包含当时的语言设置。
@@ -2204,7 +2306,7 @@ components:
               kind: {enum: [search, reader, model]}
               adapter: {type: string}
               provider: {anyOf: [{$ref: '#/components/schemas/EndpointProvider'}, {type: 'null'}]}
-              timeout_ms: {type: integer, minimum: 1}
+              timeout_ms: {type: integer, minimum: 1, description: 独立能力测试的总超时（毫秒）；业务请求采用项目总截止。, x-description-en: Standalone capability test timeout in milliseconds. Business requests use the project deadline.}
               max_concurrency: {type: integer, minimum: 1}
               rpm: {type: integer, minimum: 1}
             additionalProperties: false

@@ -40,8 +40,8 @@ fn extension(storage: &Value) -> Result<Vec<u8>> {
     let manifest = json!({"manifest_version":2,"name":"OpenAgentSearch browser controller","version":"1.0.0",
         "browser_specific_settings":{"gecko":{"id":EXTENSION}},
         "permissions":["nativeMessaging","tabs","contextualIdentities","cookies","webRequest","webRequestBlocking","<all_urls>"],
-        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","site-freshness.js","site-background.js","background.js"]},
-        "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","site-dom.js","site-auth.js","site-freshness.js","site-archive.js","content.js"],"run_at":"document_start"}]});
+        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","site-freshness.js","query-node-pure.js","site-background.js","background.js"]},
+        "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","site-dom.js","site-auth.js","site-freshness.js","site-archive.js","query-node.js","content.js"],"run_at":"document_start"}]});
     let files = [
         ("manifest.json", manifest.to_string()),
         (
@@ -70,6 +70,11 @@ fn extension(storage: &Value) -> Result<Vec<u8>> {
             include_str!("native/site-freshness.js").into(),
         ),
         ("site-dom.js", include_str!("native/site-dom.js").into()),
+        ("query-node.js", include_str!("native/query-node.js").into()),
+        (
+            "query-node-pure.js",
+            include_str!("native/query-node-pure.js").into(),
+        ),
         ("site-auth.js", include_str!("native/site-auth.js").into()),
         (
             "site-archive.js",
@@ -268,7 +273,7 @@ impl Browser {
                 std::process::Stdio::null()
             });
         let process = BrowserProcess::spawn(&mut command)?;
-        let connection = tokio::time::timeout(Duration::from_secs(12), async {
+        let connection = async {
             loop {
                 let (mut connection, _) = listener.accept().await?;
                 let hello =
@@ -278,9 +283,8 @@ impl Browser {
                     return Ok::<_, anyhow::Error>(connection);
                 }
             }
-        })
-        .await
-        .context("native host connection timed out")??;
+        }
+        .await?;
         let (mut read, mut write) = connection.into_split();
         let (tx, mut rx) = mpsc::channel::<Value>(16);
         let replies: Replies = Arc::new(Mutex::new(HashMap::new()));
@@ -372,7 +376,10 @@ impl Browser {
             id,
             replies: self.replies.clone(),
         };
-        self.tx.send(json!({"id":id,"op":op,"args":args,"timeout_ms":timeout.as_millis().min(45000) as u64})).await.context("native host disconnected")?;
+        self.tx
+            .send(json!({"id":id,"op":op,"args":args,"timeout_ms":timeout.as_millis() as u64}))
+            .await
+            .context("native host disconnected")?;
         let value = tokio::time::timeout(timeout, rx)
             .await
             .map_err(|_| anyhow::anyhow!("UPSTREAM_TIMEOUT"))?

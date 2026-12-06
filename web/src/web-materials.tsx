@@ -10,11 +10,14 @@ import { retryRequestRead, useRequestRead } from "./request-access";
 import { testOutcome } from "./request-display";
 import { traceValue } from "./trace-labels";
 import { MarkdownView } from "./search";
+import { traceLabel } from "./trace-labels";
+import { pairs, str } from "./trace-payload";
+import { TraceFacts } from "./trace-values";
+import { RecordedQueryConditions } from "./trace-site-result";
 
-function siteParameters(parameters?: Entity) {
-  return Object.entries(parameters || {}).map(([key, value]) =>
-    `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`
-  ).join(" · ");
+function parameterCaption(parameters: unknown, t: (zh:string, en:string)=>string) {
+  return pairs(parameters).filter(([, v]) => typeof v === "string" || typeof v === "number")
+    .map(([key, value]) => traceLabel(key, t) + " " + value).join(" · ");
 }
 
 export function WebMaterials({requestId, pages, activeSpanId, calls, record, evidence, siteDetail, select, openCandidate, openCall}: {
@@ -69,29 +72,35 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
     <Notice error={detail?.error}/>
     {detail?.isLoading && <Empty>{t("读取网页材料…", "Loading webpage materials…")}</Empty>}
     {detail?.data && page.attempts.length > 0 && <StagePresentation span={detail.data} record={record} evidence={evidence} openCandidate={openCandidate}/>}
-    <ArchivedMaterials key={page.id} requestId={requestId} materials={uniqueReplay} historical={historical}/>
+    <ArchivedMaterials key={page.id} requestId={requestId} materials={uniqueReplay} historical={historical} siteResult={!!page.site}/>
     {!siteSnippet && detail?.data && !uniqueReplay.length && !historical && <p className="muted">{t("此次处理未保存可回放的网页材料。", "No archived webpage was saved for this attempt.")}</p>}
     {page.site && detail?.data && !detail.error && <details>
       <summary>{t("执行诊断", "Execution diagnostics")}</summary>
       <StagePresentation span={detail.data} record={record} evidence={evidence} openCandidate={openCandidate}/>
     </details>}
-    {!!related.length && <div className="stage-endpoints">{related.map(call => <button className="text-link" key={call.call_id} onClick={() => openCall(call.call_id)}>
+    {!page.site && !!related.length && <div className="stage-endpoints">{related.map(call => <button className="text-link" key={call.call_id} onClick={() => openCall(call.call_id)}>
       {call.endpoint_name} · {call.execution_ms} {t("毫秒", "ms")} ↗
     </button>)}</div>}
   </>;
   return <ExecutionTabs kind="page" label={t("网页材料", "Webpage materials")} items={pages.map(page => {
-    const parameters = page.site && siteParameters(page.site.parameters);
+    const parameters = page.site && parameterCaption(page.site.parameters, t);
     const title = page.title || t("网页材料", "Webpage material");
     return {id:page.id, title: parameters ? `${title} · ${parameters}` : title, status:page.status, duration:page.duration};
   })} value={page.id} change={id => {const next=pages.find(page => page.id===id);if(next)select(preferredMaterialSpan(next).span_id);}}>
     <div className="web-material-page">
       <h3 className="web-material-title">{page.title || t("网页材料", "Webpage material")}</h3>
       <p className="source-address">{page.url}</p>
-      {page.site ? <Facts items={[
+      {page.site ? <div className="trace-reading"><TraceFacts items={[
         [t("材料结果", "Material result"), <Status value={page.status}/>],
-        ...(siteParameters(page.site.parameters) ? [[t("查询参数", "Query parameters"), siteParameters(page.site.parameters)] as [string, string]] : []),
-        ...(siteParameters(page.site.constraints) ? [[t("结果约束", "Result constraints"), siteParameters(page.site.constraints)] as [string, string]] : []),
-      ]}/> : <Facts items={[
+        [t("核验结果", "Verification result"), page.site.verified === true ? t("已核验", "Verified") :
+          page.site.verified === false ? t("未通过", "Not verified") : null],
+      ]}/>
+        <RecordedQueryConditions input={{parameters:page.site.parameters,constraints:page.site.constraints,fields:page.site.fields}}/>
+        {!!page.site.submissionFields?.length && <details><summary>{t("实际提交的表单值", "Submitted form values")}</summary>
+          <TraceFacts items={page.site.submissionFields.map(f => [str(f.label) || str(f.name),
+            f.type === "password" ? t("已隐藏", "Hidden") : String(f.display_value ?? f.value ?? "—")])}/>
+        </details>}
+      </div> : <Facts items={[
         [t("材料结果", "Material result"), <Status value={page.status}/>],
         [t("最终采用", "Final material"), kind === "search_snippet" ? t("搜索简介", "Search snippet") :
           kind ? traceValue("material",kind,t) : root ? t("未取得可用材料", "No usable material") : t("正在读取", "Loading")],
@@ -101,7 +110,7 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
       {reason && <p className="notice">{t("材料处理原因：", "Material processing reason: ")}{testOutcome(reason,t)}</p>}
       {snippet && <section className="final-snippet">
         <h3>{t("最终采用的搜索简介", "Final search snippet")}</h3>
-        {finalSnippet.length ? <ArchivedMaterials requestId={requestId} materials={finalSnippet}/> : siteSnippet ?
+        {finalSnippet.length ? <ArchivedMaterials requestId={requestId} materials={finalSnippet} projectionOnly/> : siteSnippet ?
           snippetText ? <pre className="code-box">{snippetText}</pre> :
             <p className="muted">{payloads.some(q => q.isLoading) ? t("正在读取搜索简介…", "Loading the search snippet…") :
               t("未保存完整的最终搜索简介。", "The complete final search snippet was not saved.")}</p> : <>

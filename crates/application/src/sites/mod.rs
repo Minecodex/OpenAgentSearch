@@ -4,8 +4,10 @@ mod agent;
 #[cfg(test)]
 mod analysis_tests;
 mod automatic_login;
+mod collection;
 mod flows;
 mod login_model;
+mod node;
 mod routing;
 use crate::{
     SiteInvocation,
@@ -135,6 +137,7 @@ impl Run<'_> {
         let mut failure = json!({"stage":stage});
         let mut transient_retries = 0;
         let mut model_calls = 0;
+        let mut observation_reduced = false;
         for attempt in 0..2 {
             while !self
                 .request_fits(self.model_endpoint()?, stage, &input)
@@ -143,12 +146,19 @@ impl Run<'_> {
                 if !reduce_observation(&mut input) {
                     return Err(sites::failed("MODEL_CONTEXT_EXCEEDED"));
                 }
+                observation_reduced = true;
             }
             let outcome = loop {
                 let outcome = self.model(stage, &input).await;
                 model_calls += 1;
-                let retry = matches!(stage, "site_plan" | "site_understand" | "site_analyze")
-                    && model_calls < 3
+                let retry = matches!(
+                    stage,
+                    "site_plan"
+                        | "site_understand"
+                        | "site_analyze"
+                        | "site_collect"
+                        | "site_answer"
+                ) && model_calls < 3
                     && outcome.as_ref().is_err_and(|error| {
                         matches!(
                             error.code.as_str(),
@@ -181,6 +191,9 @@ impl Run<'_> {
                         for key in ["_usage", "_model_input", "_model_output"] {
                             object.remove(key);
                         }
+                    }
+                    if stage == "site_collect" && observation_reduced {
+                        value["_observation_reduced"] = json!(true);
                     }
                     return Ok(value);
                 }
@@ -369,6 +382,53 @@ impl Run<'_> {
                     .cloned()
                     .ok_or_else(|| Error::invalid("page_id"))?;
                 page["_flow_force"] = json!(input["relearn"] == true);
+                if input["_node_page_version"].is_number()
+                    && input["_node_page_version"] != page["version"]
+                {
+                    return Err(sites::conflict());
+                }
+                if let Some(source) = input["node_source"].as_str() {
+                    let metadata = oas_domain::site_node::metadata(source)?.unwrap_or(json!({}));
+                    let description = metadata
+                        .get("description")
+                        .filter(|v| v.is_string())
+                        .cloned()
+                        .or_else(|| {
+                            page["node"]
+                                .get("description")
+                                .filter(|v| v.is_string())
+                                .cloned()
+                        })
+                        .unwrap_or(page["name"].clone());
+                    let outputs = metadata
+                        .get("requested_outputs")
+                        .filter(|v| v.is_array())
+                        .cloned()
+                        .or_else(|| {
+                            page["node"]
+                                .get("requested_outputs")
+                                .filter(|v| v.is_array())
+                                .cloned()
+                        })
+                        .unwrap_or(json!(["查询结果与来源"]));
+                    page["_node_override"] = json!({"source":source,"sha256":oas_domain::cache::hash(source),"sdk_version":oas_domain::site_node::SDK_VERSION,
+                        "description":description,"requested_outputs":outputs});
+                }
+                page["_node_debug"] = json!(input["parameters"].is_object());
+                if input["_node_epoch"].is_number() {
+                    page["_node_formal_trial"] = json!(true);
+                    page["_node_expected_epoch"] = input["_node_epoch"].clone();
+                }
+                if page["node"].is_object() || page["_node_override"].is_object() {
+                    let node = if page["_node_override"].is_object() {
+                        &page["_node_override"]
+                    } else {
+                        &page["node"]
+                    };
+                    let capability = oas_domain::site_node::execution_capability(&page, node)
+                        .ok_or_else(|| sites::failed("SITE_QUERY_UNSUPPORTED"))?;
+                    page["capabilities"] = json!([capability]);
+                }
                 let planned = if input["parameters"].is_object() {
                     let parameters = if input["mode"] == "read" {
                         if input["parameters"]
@@ -387,6 +447,17 @@ impl Run<'_> {
                         .unwrap_or_else(|| parameters.clone());
                     let mut source = page.clone();
                     source["query_mode"] = json!(input["mode"].as_str().unwrap_or("query"));
+                    source["capability_id"] = input["capability_id"].clone();
+                    source["reference_date"] = json!(oas_domain::site_flow::reference_date(
+                        input["query"].as_str().unwrap_or(""),
+                        &self.query_context
+                    ));
+                    let constraints = routing::query_constraints(
+                        &source,
+                        &json!({
+                            "mode":source["query_mode"],"parameters":parameters,"constraints":constraints
+                        }),
+                    )?;
                     source["requested_outputs"] =
                         input.get("requested_outputs").cloned().unwrap_or(json!([]));
                     vec![(source, parameters, constraints)]
@@ -400,6 +471,9 @@ impl Run<'_> {
                 };
                 if planned.is_empty() {
                     return Err(sites::failed("SITE_QUERY_UNSUPPORTED"));
+                }
+                if page["_node_formal_trial"] == true {
+                    self.site_io("task_progress",&json!({"progress":{"phase":"executing","query":input["query"],"planned_queries":planned.iter().map(|(p,params,conditions)|json!({"page_id":p["id"],"parameters":params,"constraints":conditions,"requested_outputs":p["requested_outputs"]})).collect::<Vec<_>>()}})).await?;
                 }
                 let query = input["query"].as_str().unwrap_or("");
                 let group_cancel = self.cancel.child_token();
@@ -459,22 +533,35 @@ impl Run<'_> {
                         }
                     }
                     self.site_validate_access(true).await?;
-                    publication = json!({"recipes":recipes,"sample":input,
+                    let superseded: std::collections::BTreeSet<_> = results
+                        .iter()
+                        .flat_map(|r| r["_superseded_programs"].as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .collect();
+                    publication = json!({"recipes":recipes,"sample":input,"superseded":superseded,
                         "attempts":results.iter().filter_map(|r|r["flow"]["attempts"].as_u64()).max().unwrap_or(1)});
                 }
                 for result in &mut results {
                     if let Some(object) = result.as_object_mut() {
                         object.remove("_flow_recipe");
+                        object.remove("_superseded_programs");
                     }
                 }
-                let Some(mut result) = results.iter().find(|r| r["verified"] == true).cloned()
+                let Some(mut result) = results.iter().find(|r| sites::query_completed(r)).cloned()
                 else {
                     let mut error = last.unwrap_or_else(|| sites::failed("SITE_QUERY_UNSUPPORTED"));
                     error.details = Box::new(json!({"queries":results,"cause":error.details}));
                     return Err(error);
                 };
                 result["partial"] = json!(last.is_some());
-                result["verified"] = json!(last.is_none());
+                result["verified"] =
+                    json!(last.is_none() && results.iter().all(|r| r["verified"] == true));
+                result["planning_mode"] = json!(if input["parameters"].is_object() {
+                    "parameter_debug"
+                } else {
+                    "natural_language"
+                });
+                result["question"] = input["query"].clone();
                 result["queries"] = json!(results);
                 result["_workflow"] = publication;
                 Ok(result)
@@ -484,6 +571,61 @@ impl Run<'_> {
     }
 }
 fn reduce_observation(input: &mut Value) -> bool {
+    let terms: Vec<String> = ["parameters", "constraints"]
+        .iter()
+        .flat_map(|key| {
+            input[*key]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(_, v)| v)
+        })
+        .filter_map(|value| {
+            value
+                .as_str()
+                .map(str::to_lowercase)
+                .or_else(|| value.is_number().then(|| value.to_string()))
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(regions) = input["observation"]["regions"].as_array_mut() {
+        let mut changed = false;
+        for region in regions.iter_mut() {
+            if let Some(text) = region["text"].as_str().filter(|s| s.chars().count() > 200) {
+                region["text"] = json!(oas_domain::truncate(
+                    text,
+                    (text.chars().count() / 2).max(200)
+                ));
+                changed = true;
+            }
+        }
+        if changed {
+            input["observation"]["preview_truncated"] = json!(true);
+        } else if regions.len() > 8 {
+            // Short previews can still overflow the context through sheer count.
+            // Rank the current real references; never synthesize or truncate material.
+            regions.sort_by_cached_key(|region| {
+                let text = region["text"].as_str().unwrap_or("").to_lowercase();
+                let semantic = match region["tag"].as_str() {
+                    Some("main" | "article") => 40,
+                    Some("table" | "tbody" | "ul" | "ol" | "dl") => 25,
+                    Some("h1" | "h2" | "h3" | "h4") => 15,
+                    _ => 5,
+                };
+                std::cmp::Reverse(
+                    semantic
+                        + 24 * terms
+                            .iter()
+                            .filter(|term| text.contains(term.as_str()))
+                            .count(),
+                )
+            });
+            regions.truncate(regions.len().div_ceil(2).max(8));
+            input["observation"]["truncated"] = json!(true);
+            return true;
+        }
+        return changed;
+    }
     let view = if input["observation"].is_object() {
         "observation"
     } else {
@@ -650,7 +792,6 @@ impl Engine {
         run.cache_blocked
             .store(true, std::sync::atomic::Ordering::SeqCst);
         run.query_context = json!({"region":input["region"],"current_time":input["current_time"],"local_time":chrono::Local::now().to_rfc3339()});
-        run.workflow_question = input["workflow_question"].as_str().map(str::to_owned);
         let outcome = tokio::time::timeout_at(context.deadline, async {
             let value = run.site_management(kind, &input).await;
             run.site_validate_access(true).await?;
@@ -776,5 +917,27 @@ mod tests {
             input["observation"]["controls"].as_array().unwrap().len(),
             80
         );
+    }
+    #[test]
+    fn short_region_lists_reduce_by_relevance_without_losing_the_actual_query_result() {
+        let mut regions: Vec<_> = (0..120).map(|n|json!({"ref":format!("paragraph:{n}"),"tag":"p","text":format!("Neighboring paragraph {n}")})).collect();
+        regions.push(json!({"ref":"actual-result","tag":"main","text":"Query conditions: Tokyo | 2026-12-06 | Temperature; Forecast value: 12 degrees"}));
+        let mut input = json!({"parameters":{"city":"Tokyo","date":"2026-12-06","metric":"Temperature"},"requested_outputs":["Forecast value"],"observation":{"regions":regions}});
+        let mut steps = 0;
+        while reduce_observation(&mut input) {
+            steps += 1;
+            assert!(steps < 10);
+            assert!(
+                input["observation"]["regions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["ref"] == "actual-result")
+            );
+        }
+        assert_eq!(input["observation"]["regions"].as_array().unwrap().len(), 8);
+        assert_eq!(input["observation"]["truncated"], true);
+        assert_eq!(input["parameters"]["date"], "2026-12-06");
+        assert_eq!(input["requested_outputs"], json!(["Forecast value"]));
     }
 }

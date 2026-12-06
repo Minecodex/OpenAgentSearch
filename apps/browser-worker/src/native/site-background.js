@@ -111,6 +111,44 @@ browser.webRequest.onCompleted.addListener(details=>{
   if(oasSiteNetwork.length>64)oasSiteNetwork.shift();
 },{urls:['<all_urls>']});
 async function oasSiteBackground(command,args) {
+  if(command.op==='site_node_receipt')return {network:oasSiteNetwork.map(({sequence,type,status,at,started_at,route})=>({sequence,type,status,at,started_at,route})),bounded:true};
+  if(command.op==='site_node_pure')return {value:oasNodePure(args.method,args.args)};
+  if(command.op==='site_node_handles')return {tabs:(await browser.tabs.query({cookieStoreId:oasSiteContainer||'firefox-default'})).map(tab=>tab.id)};
+  if(command.op==='site_node_follow'){
+    const tabs=await browser.tabs.query({cookieStoreId:oasSiteContainer||'firefox-default'});
+    const fresh=tabs.filter(tab=>!(args.tabs||[]).includes(tab.id));
+    if(fresh.length>1)throw Error('SITE_NODE_LOCATOR_COUNT');
+    if(fresh.length===1){oasSiteTab=fresh[0].id;await browser.tabs.update(oasSiteTab,{active:true});}
+    return poll(command,async()=>{
+      oasSiteCheckStatus();
+      try{const state=(await message(oasSiteTab,'site_node_dom',{method:'inspect'})).value;return ['interactive','complete'].includes(state.ready)?state:null;}catch(error){if(String(error.message).includes('SITE_LOGIN_REQUIRES_USER'))throw error;return null;}
+    });
+  }
+  if(command.op==='site_node_dom'){
+    oasSiteCheckStatus();
+    if(['captureRead','capturePage'].includes(args.method)&&args.options?.freeze===true){
+      if(oasSiteManual)throw Error('SITE_ACTION_FORBIDDEN');
+      const captured=oasSiteArchive?pageCaptures.get(oasSiteTab):null;
+      const sameDocument=captured?.document_id===args.options.generation;
+      const expires=Math.min(command.expires-750,Date.now()+400);
+      // Freeze only bytes captured in this document; no resource waits or fetches.
+      args={...args,options:{...args.options,archive:{resources:sameDocument&&Date.now()<expires?captured.resources:{},
+        missing:sameDocument?captured.missing+captured.pending.size:1,expires}}};
+    }
+    if(!['url','inspect','read','exists','value','capture','captureRead','capturePage'].includes(args.method))return message(oasSiteTab,'site_node_dom',args);
+    return poll(command,async()=>{
+      oasSiteCheckStatus();
+      try{return await message(oasSiteTab,'site_node_dom',args);}
+      catch(error){
+        const reason=String(error?.message||'');
+        if(/receiving end does not exist|could not establish connection|message (?:port|channel).*closed|message manager.*disconnect|went out of scope/i.test(reason))return null;
+        if(/^(?:SITE_|BROWSER_|ACCESS_|ENDPOINT_|UPSTREAM_|URL_)[A-Z0-9_]+$/.test(reason))throw error;
+        throw Error('SITE_NODE_OBSERVATION_FAILED');
+      }
+    });
+  }
+  const nodeNavigation=command.op==='site_node_goto';
+  if(nodeNavigation)command={...command,op:'site_navigate'};
   if(command.op==='site_reset'){
     if(oasSiteArchive)pageCaptures.delete(oasSiteTab);
     oasSiteArchive=false;
@@ -167,7 +205,7 @@ async function oasSiteBackground(command,args) {
     }
     oasSiteStatus.delete(oasSiteTab);
     const current=await browser.tabs.get(oasSiteTab);
-    if(command.op==='site_navigate'&&!oasSiteManual)await message(oasSiteTab,'site_allow_navigation',{document_id:args.document_id,ref:args.ref,url:args.url});
+    if(command.op==='site_navigate'&&!oasSiteManual&&!nodeNavigation)await message(oasSiteTab,'site_allow_navigation',{document_id:args.document_id,ref:args.ref,url:args.url});
     const opening={url:args.url.split('#')[0],request:null,failed:false};
     oasSiteOpening=opening;
     try{

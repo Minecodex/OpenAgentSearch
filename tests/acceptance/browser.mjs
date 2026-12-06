@@ -22,6 +22,7 @@ async function isolateExits(reset=true){
  if(reset)sql('DELETE FROM browser_engine_health;');
  const {items}=await admin('proxies?limit=100');
  for(const proxy of items.filter(p=>p.enabled))await admin('proxies/'+proxy.id,{...proxyBody(proxy),enabled:false,expected_version:proxy.version,secret_action:'keep'},'PUT');
+ await waitForIdleBrowser();
 }
 beforeEach(isolateExits);
 
@@ -64,7 +65,9 @@ test('A21 language starts at the first matching pool regardless of eligibility a
  const risk=await business(fallback,'list',{query:'browser-risk'});await recorded(risk.request_id);const riskCalls=(await admin('endpoint-calls?request_id='+risk.request_id)).items;
  check('A23.both_engines_fail',()=>{assert.equal(riskCalls.length,3);assert.equal(riskCalls.filter(c=>c.endpoint_id===searchId&&c.status==='error').length,2);assert.ok(riskCalls.some(c=>c.endpoint_id===a.id&&c.status==='success'));});
  const next=await business(fallback,'list',{query:'rainfall'});await recorded(next.request_id);await prove('A21.browser_search_exempt',async()=>assert.equal((await admin('endpoint-calls?request_id='+next.request_id)).items[0].endpoint_id,searchId));
+ await waitForIdleBrowser();
  const readerRisk=await business(fallback,'content',{url:upstream+'/risk-article'});await recorded(readerRisk.request_id);assert.equal((await admin('endpoint-calls?request_id='+readerRisk.request_id)).items.length,2);
+ await waitForIdleBrowser();
  const readerNext=await business(fallback,'content',{url:upstream+'/article'});await recorded(readerNext.request_id);await prove('A21.browser_reader_exempt',async()=>assert.equal((await admin('endpoint-calls?request_id='+readerNext.request_id)).items[0].endpoint_id,readerId));
  assert.equal(sql(`SELECT count(*) FROM endpoint_risk_cooldowns WHERE endpoint_id IN('${searchId}','${readerId}');`),'0');
 });
@@ -91,6 +94,10 @@ async function waitForScheduler(ready, message) {
   await sleep(100);
  } while (Date.now() < deadline);
  assert.fail(message);
+}
+async function waitForIdleBrowser(){
+ await waitForScheduler(state=>state.ready_workers===1&&state.recovering_workers===0&&Object.values(state.active_leases).every(value=>value===0),
+  'the previous browser work must finish recovery before testing a healthy source');
 }
 
 test('A11 late opens stay closed and stale owners cannot close another worker job and crash recovery eventually releases quarantined capacity',async()=>{
@@ -182,7 +189,7 @@ test('a job freezes its egress Google sample while a later request uses the repl
  const update=req=>{if(!changed&&new URL(req.url,'http://fixture').pathname==='/s'){changed=true;probe('default_network',1,true);}};server.on('request',update);
  try{const value=await business(made,'summary',{query:'rain'});await recorded(value.request_id);const calls=(await admin('endpoint-calls?request_id='+value.request_id+'&limit=100')).items.filter(c=>c.kind==='search');check('A23.frozen_sample',()=>{assert.equal(calls.length,2);assert.ok(calls.every(c=>c.browser_job.search_engine==='baidu'&&c.browser_job.google_probe.reachable===false));});}finally{server.off('request',update);}
  const proxy=await proxiesResource();const pool=await admin('proxy-pools',{name:'Engine matrix',members:[{proxy_id:proxy.id,weight:1}]},'POST',201);const bound=await browserProject(pool);
- for(const state of [true,false]){probe(proxy.id,proxy.version,state);const result=await business(bound,'list',{query:'rain'});await recorded(result.request_id);const call=(await admin('endpoint-calls?request_id='+result.request_id)).items[0];check('A23.engine.proxy.'+(state?'google':'baidu'),()=>assert.equal(call.browser_job.search_engine,state?'google':'baidu'));}
+ for(const state of [true,false]){await waitForIdleBrowser();probe(proxy.id,proxy.version,state);const result=await business(bound,'list',{query:'rain'});await recorded(result.request_id);const call=(await admin('endpoint-calls?request_id='+result.request_id)).items[0];check('A23.engine.proxy.'+(state?'google':'baidu'),()=>assert.equal(call.browser_job.search_engine,state?'google':'baidu'));}
 });
 
 
@@ -202,8 +209,9 @@ test('two healthy weighted exits remain bounded when both proxy leases are held'
   while(Date.now()-started<12000&&server.requests.slice(before).filter(r=>r.path==='/hold-article').length<2)await sleep(25);
   const one=server.requests.slice(before).find(r=>r.request_url==='/hold-article?one');check('A10.weighted_choice',()=>assert.equal(one?.egress,'socks'));
   check('A10.shared_proxy_limit',()=>assert.deepEqual(server.requests.slice(before).filter(r=>r.path==='/hold-article').map(r=>r.egress).sort(),['https','socks']));
-  const beforeThird=await admin('diagnostics');const third=await business(made,'content',{url:upstream+'/article'},429);thirdId=third.request_id;
-  check('A10.both_saturated',()=>assert.equal(third.error.code,'CAPACITY_EXHAUSTED'));
+  const overflow=await project({reader_pools:made.project.reader_pools,browser_proxy_pool_id:made.project.browser_proxy_pool_id,content_timeout_ms:1000});
+  const beforeThird=await admin('diagnostics');const third=await business(overflow,'content',{url:upstream+'/article'},504);thirdId=third.request_id;
+  check('A10.both_saturated',()=>assert.equal(third.error.code,'DEADLINE_EXCEEDED'));
   const after=await admin('diagnostics');check('A10.atomic_lease',()=>{assert.equal(after.scheduler.active_leases['proxy:'+high.id],1);assert.equal(after.scheduler.active_leases['proxy:'+low.id],1);assert.equal(after.scheduler.active_leases['worker:local-worker'],beforeThird.scheduler.active_leases['worker:local-worker']);});
  }catch(error){primaryError=error;throw error;}finally{for(const release of server.held||[])release();server.held=[];const results=await Promise.allSettled([first,...(second?[second]:[])]);for(const release of server.held||[])release();server.held=[];if(results.some(r=>r.status==='rejected')){await writeFile('artifacts/failed-weighted-'+ids[0]+'.json',JSON.stringify(server.requests.slice(before).map(({authorization,...row})=>row),null,2));for(const id of second?ids:[ids[0]])try{await recorded(id);await writeFile('artifacts/failed-browser-'+id+'.json',JSON.stringify(await admin('requests/'+id+'/export'),null,2));}catch(error){console.error('Could not capture failed request',id,error.message);}console.error(docker('logs','--tail','50',owned('OAS_TEST_BROWSER')));}if(!primaryError)for(const result of results)assert.equal(result.status,'fulfilled',String(result.reason));}
  if(thirdId)await recorded(thirdId);
@@ -265,7 +273,7 @@ test('Firefox capability tests and ordinary searches switch engines within the s
    assert.equal(delivered.length,1);assert.equal(delivered[0].browser_job.search_engine,'google');assert.equal(delivered[0].status,'success');assert.ok(delayed.data.items.length);
    server.googleBehavior='slow';
    const slow=await business(project,'list',{query:'slow initial engine'});const timed=await attempts(slow.request_id);
-   check('A23.google_timeout_fallback',()=>{verifySwitch(timed,'UPSTREAM_TIMEOUT');assert.ok(slow.data.items.length);});
+   check('A23.google_shared_deadline',()=>{assert.equal(timed.length,1);assert.equal(timed[0].browser_job.search_engine,'google');assert.equal(timed[0].status,'success');assert.ok(slow.data.items.length);});
    sql('DELETE FROM browser_engine_health;');
    server.googleBehavior='empty';
    const empty=await business(project,'list',{query:'known empty'});const one=await attempts(empty.request_id);

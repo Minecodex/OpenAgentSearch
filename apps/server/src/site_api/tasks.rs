@@ -12,7 +12,6 @@ mod assist;
 pub struct Jobs {
     pub(super) active: Mutex<HashMap<String, CancellationToken>>,
     assist: Mutex<HashMap<String, std::sync::Arc<Mutex<assist::Flow>>>>,
-    pub(super) repair_active: std::sync::atomic::AtomicBool,
 }
 pub fn router() -> Router<App> {
     Router::new()
@@ -52,7 +51,7 @@ async fn start_trial(
 ) -> axum::response::Response {
     start(app, project, h, body, "trial").await
 }
-async fn start(
+pub(super) async fn start(
     app: App,
     project: Option<uuid::Uuid>,
     h: HeaderMap,
@@ -60,8 +59,14 @@ async fn start(
     kind: &str,
 ) -> axum::response::Response {
     let result=async {
-        let input=parse(&body)?;
-        oas_domain::validation::allowed_fields(&input,&["page_id","url","account_id","query","parameters","constraints","region","current_time","mode","requested_outputs","relearn"])?;
+        let mut input=parse(&body)?;
+        oas_domain::validation::allowed_fields(&input,&["page_id","url","account_id","query","parameters","constraints","region","current_time","mode","requested_outputs","relearn","node_source","expected_page_version"])?;
+        if kind=="trial" {sites::text(&input,"page_id",128)?;}
+        if let Some(source)=input.get("node_source"){
+            if kind!="trial"{return Err(Error::invalid("node_source"));}
+            let source=source.as_str().ok_or_else(||Error::invalid("node_source"))?.to_owned();
+            tokio::task::spawn_blocking(move||oas_domain::site_node::validate_source(&source)).await.map_err(|_|Error::internal())??;
+        }
         if input.get("relearn").is_some_and(|v|!v.is_boolean()) {return Err(Error::invalid("relearn"));}
         if input.get("mode").is_some_and(|v|!matches!(v.as_str(),Some("query"|"read"))) {return Err(Error::invalid("mode"));}
         if input.get("requested_outputs").is_some_and(|v|v.as_array().is_none_or(|a|a.len()>64||a.iter().any(|s|s.as_str().is_none_or(|s|s.trim().is_empty()||s.len()>512)))){return Err(Error::invalid("requested_outputs"));}
@@ -73,17 +78,26 @@ async fn start(
         if input.get("current_time").is_some_and(|v|v.as_str().is_none_or(|s|chrono::DateTime::parse_from_rfc3339(s).is_err())){return Err(Error::invalid("current_time"));}
         let who=user(&app,&h).await?;
         let snap=snapshot(&app,project).await?;
-        if let Some(key)=input["page_id"].as_str() {
-            app.repo.site_resource(project,"pages",key).await?;
-        }
+        let page=if let Some(key)=input["page_id"].as_str(){Some(app.repo.site_resource(project,"pages",key).await?)}else{None};
+        let node_trial=kind=="trial"&&(input["node_source"].is_string()||page.as_ref().is_some_and(|p|p["node"].is_object()));
+        if kind=="trial"&&!node_trial{return Err(oas_domain::site_node::failure("SITE_NODE_REQUIRED"));}
+        if node_trial&&input.get("mode").is_some_and(|v|v!="query"){return Err(Error::invalid("mode"));}
+        if let Some(version)=input.get("expected_page_version") && (!node_trial||page.as_ref().is_none_or(|p|p["version"]!=*version)){return Err(sites::conflict());}
+        if node_trial {input["_node_execution"]=json!(true);input["_node_page_version"]=page.as_ref().unwrap()["version"].clone();}
         if let Some(key)=input["account_id"].as_str() {
             app.repo.visible_site_resource(project,"accounts",key).await?;
         }
         let assist_available=snap.project.model_endpoint_id.is_some();
-        if kind!="login" && snap.project.model_endpoint_id.is_none(){return Err(Error::new("MODEL_NOT_CONFIGURED",409,"请先为当前资源归属配置生成模型。","Configure a generation model for this resource scope first."));}
+        if kind!="login" && !(node_trial&&input["parameters"].is_object()) && snap.project.model_endpoint_id.is_none(){return Err(Error::new("MODEL_NOT_CONFIGURED",409,"请先为当前资源归属配置生成模型。","Configure a generation model for this resource scope first."));}
         let task=app.repo.create_bound_task(project,kind,&who,input.clone(),Some(&cookie(&h))).await?;
         let key=task["id"].as_str().unwrap().to_owned();
-        if kind=="trial" && let Err(error)=app.repo.site_flow_begin(project,&key).await {
+        if node_trial&&!input["node_source"].is_string()&&!input["parameters"].is_object(){
+            match app.repo.site_node_begin_trial(project,input["page_id"].as_str().unwrap(),&key,&page.as_ref().unwrap()["version"]).await{
+                Ok(epoch)=>input["_node_epoch"]=json!(epoch),
+                Err(error)=>{app.repo.site_task_update(project,&key,"error",None,Some(error.envelope(&key,lang(&h))["error"].clone())).await?;return Err(error);}
+            }
+        }
+        if kind=="trial" && !node_trial && let Err(error)=app.repo.site_flow_begin(project,&key).await {
             app.repo.site_task_update(project,&key,"error",None,Some(error.envelope(&key,lang(&h))["error"].clone())).await?;return Err(error);
         }
         let start=if kind=="login"{None}else{
@@ -107,11 +121,11 @@ async fn start(
         tokio::spawn(async move{
             let _=app.repo.site_task_update(project,&key,"running",None,None).await;
             let clock=std::time::Instant::now();
-            let deadline=tokio::time::Instant::now()+Duration::from_secs(if task_kind=="login"{45}else{sites::TASK_BUDGET_SECONDS});
+            let deadline=tokio::time::Instant::now()+Duration::from_secs(if task_kind=="login"{45}else if node_trial{120}else{sites::TASK_BUDGET_SECONDS});
             let context=ExecutionContext{request_id:key.clone(),ui_language:language.clone(),cancel:token,deadline};
             let stage=if task_kind=="login"{"login_open"}else{task_kind.as_str()};
             let mut execution=app.engine.site_task(stage,input,snap,context).await;
-            let flow_saved=if task_kind=="trial"{Some(super::completion::finish(&app,project,&key,&mut execution,&language).await)}else{None};
+            let flow_saved=if task_kind=="trial"&&!node_trial{Some(super::completion::finish(&app,project,&key,&mut execution,&language).await)}else{None};
             let response=execution.response.clone();
             let failed=!response["error"].is_null();
             let value=if task_kind=="login" && !failed {Some(json!({"handle":response["data"]["handle"],"account":response["data"]["account"],"assist_available":assist_available,"_access":response["data"]["_access"]}))}else if failed && execution.evidence["site_access"].as_array().is_some_and(|a|!a.is_empty()){Some(json!({"_access":execution.evidence["site_access"]}))}else{response.get("data").filter(|d|!d.is_null()).cloned()};
@@ -420,7 +434,6 @@ async fn accept_method(
 pub async fn supervise(app: App) {
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        super::repair::tick(app.clone()).await;
         let expired=sqlx::query_scalar::<_,uuid::Uuid>("SELECT id FROM site_tasks WHERE expires_at<=now() AND state IN ('pending','running','waiting_user')")
             .fetch_all(&app.repo.pool).await.unwrap_or_default();
         for key in expired {
@@ -438,5 +451,6 @@ pub async fn supervise(app: App) {
             let _ = app.repo.site_flow_expire(&key.to_string()).await;
         }
         let _ = app.providers.site_sweep(&app.scheduler).await;
+        let _ = app.repo.recover_site_node_trials().await;
     }
 }

@@ -72,3 +72,5 @@ Firefox Pod 就绪后，系统自动登记内置搜索和正文实例。用 `GET
 模型 options 可选 reasoning_effort，允许 none、minimal、low、medium、high、xhigh、max，须使用具体模型支持的值。省略时不发送该参数。GLM-5.3-Flash 可使用 low、high 或 max，默认 max；短时改写、评分与总结可选择 low。实际模型调用与回放保留该选项。[模型参数](https://help.aliyun.com/en/model-studio/glm-zhipu)
 
 项目字段 summary_snippets_only 默认 false。为 true 时，综合总结只依据搜索列表的标题和简介，保留评分、模型上下文规划和引用，跳过正文池调用与随附正文。可仅配置搜索池和模型，reader_pools 可为空。关闭后恢复正文获取。allow_snippets 继续表示正文失败后的简介回退，列表总结模式中无需开启它。缺省字段按 false 解读，历史请求快照保留原值。
+
+项目的 `list_timeout_ms`、`summary_timeout_ms`、`content_timeout_ms` 控制三个业务请求的总时限，默认 15000、45000、15000 毫秒，允许 100–3600000 毫秒。管理台按秒编辑。业务中的排队、模型和各接入点共用该请求截止；端点 `timeout_ms` 用于独立能力测试。更新项目省略超时字段时保留现值。

@@ -33,8 +33,12 @@ test('a pending long model remains cancellable without waiting for its reply',as
  const started=Date.now();await admin(path('tasks/'+task.id),undefined,'DELETE');
  assert.equal((await terminal(task.id)).state,'cancelled');assert.ok(Date.now()-started<5000);
 });
-test('ordinary generation still observes the configured endpoint timeout',async()=>{
- const model=await endpoint('model','slow-model',{timeout_ms:1000}),p=await project({}, {model});
- const started=Date.now(),result=await business(p,'summary',{query:'rainfall'},502);
- assert.ok(['MODEL_FAILED','UPSTREAM_TIMEOUT'].includes(result.error.code));assert.ok(Date.now()-started<5000);
+test('standalone capability tests observe the configured endpoint test timeout',async()=>{
+ const model=await endpoint('model','slow-model',{timeout_ms:1000});
+ const started=Date.now();await admin('endpoints/'+model.id+'/test',{},'POST');
+ const saved=await admin('endpoints/'+model.id);
+ assert.equal(saved.last_test.status,'error');
+ assert.ok(['MODEL_FAILED','UPSTREAM_TIMEOUT','DEADLINE_EXCEEDED'].includes(saved.last_test.reason));
+ assert.ok(saved.last_test.elapsed_ms>=900&&saved.last_test.elapsed_ms<2000);
+ assert.ok(Date.now()-started<5000);
 });

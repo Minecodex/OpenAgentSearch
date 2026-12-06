@@ -13,12 +13,14 @@ async function endpoint(name,suffix='',kind='search',timeout=3000){return call('
 async function project(search,reader=[]){return call('/admin/v1/projects',{name:'Regression project',rewrite_count:0,search_pools:search,reader_pools:reader},'POST',201);}
 async function business(made,op,input){const response=await fetch(base+'/v1/search/'+op,{method:'POST',headers:{Authorization:'Bearer '+made.api_key,'Content-Type':'application/json'},body:JSON.stringify(input)});return {http_status:response.status,...await response.json()};}
 async function recorded(id){for(let n=0;n<50;n++){const detail=await call('/admin/v1/requests/'+id);if(detail.metadata.status!=='running'&&!detail.incomplete_reasons?.includes('diagnostics_pending'))return detail;await new Promise(r=>setTimeout(r,40));}assert.fail('diagnostics did not finish');}
-test('source 403 and per-endpoint timeout both fall forward; explicit target denial is terminal',async()=>{
+test('source 403 falls forward and node test timeouts do not truncate a valid business response',async()=>{
   const good=await endpoint('Good');
   for(const [suffix,timeout]of[['/upstream-denied',3000],['/slow',100]]){
     const bad=await endpoint(suffix,suffix,'search',timeout),made=await project([[bad.id,good.id]]);
     const result=await business(made,'list',{query:'rainfall'});assert.equal(result.http_status,200,JSON.stringify(result));await recorded(result.request_id);
-    const calls=await call('/admin/v1/endpoint-calls?request_id='+result.request_id);assert.equal(calls.items.length,2);assert.equal(calls.items.filter(c=>c.status==='error').length,1);
+    const calls=await call('/admin/v1/endpoint-calls?request_id='+result.request_id);
+    assert.equal(calls.items.length,suffix==='/slow'?1:2);
+    assert.equal(calls.items.filter(c=>c.status==='error').length,suffix==='/slow'?0:1);
   }
   const denied=await endpoint('Target denied','/target-denied','reader'),reader=await endpoint('Reader','','reader'),made=await project([],[[denied.id,reader.id]]);
   const result=await business(made,'content',{url:upstream+'/article'});assert.equal(result.error.code,'ACCESS_DENIED');await recorded(result.request_id);

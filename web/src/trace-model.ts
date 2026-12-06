@@ -25,8 +25,11 @@ export type MaterialPage = {
   duration: number;
   site?: {
     callIds: ReadonlySet<string>;
+    fields?: unknown;
     parameters?: Entity;
     constraints?: Entity;
+    verified?: boolean;
+    submissionFields?: Entity[];
     reason?: string;
     replay: Entity[];
     historical?: HistoricalSiteMaterial;
@@ -109,15 +112,18 @@ function savedTrialQueries(response?: Entity, evidence?: Entity) {
 }
 
 function verifiedResult(query?: Entity): Entity | undefined {
-  return query?.verified === true && query.result?.verified === true && !query.error && !query.result.code
-    ? query.result : undefined;
+  const result = query?.result;
+  const assessedNode = query?.node?.contract_valid === true && query.node.business_validation === "platform_model" &&
+    result?.validation?.business === "platform_model" && result.answer?.supported === true;
+  return query?.verified === true && (result?.verified === true || assessedNode) && !query.error && !result?.code
+    ? result : undefined;
 }
 
 export function savedTrialPreview(response?: Entity) {
   const results = savedTrialQueries(response).flatMap(query => verifiedResult(query) || []);
   const result = results.find(result => result.empty !== true && nonblank(result.body)) ||
     results.find(result => result.empty === true && nonblank(result.body));
-  return result?.body as string | undefined;
+  return (nonblank(result?.answer?.answer) ? result.answer.answer : result?.body) as string | undefined;
 }
 
 function normalized(value: unknown): unknown {
@@ -201,8 +207,11 @@ function siteMaterialPages(spans: Entity[], calls: Entity[], details: Entity[], 
         callIds,
         parameters: input.parameters || saved?.parameters,
         constraints: input.constraints || saved?.constraints,
+        verified: typeof detail?.output?.verified === "boolean" ? detail.output.verified :
+          result ? true : saved?.verified === false ? false : undefined,
+        submissionFields: rows(result?.submission?.submitted_fields),
         reason: [detail?.output?.error, saved?.error?.message, saved?.error, related[0]?.error_code].find(nonblank),
-        replay, historical,
+        fields:input.fields, replay, historical,
       },
     };
   });

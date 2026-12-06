@@ -4,6 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY apps apps
+COPY assets/query-nodes assets/query-nodes
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --locked --release --workspace && mkdir -p /output && \
     cp target/release/oas-server target/release/oas-browser-worker target/release/oasctl /output/

@@ -132,6 +132,13 @@ test('a webpage is unavailable until learned actions independently replay, and n
  assert.equal(next.result.queries[0].flow.cache_hit,true);
  const result=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'});
  const businessTrace=await trace(result.request_id);assert.equal(businessTrace.calls.filter(c=>c.stage==='site_step').length,0);
+ const summary=await business(made,'summary',{query:'Please summarize the weather in Beijing',current_time:'2026-11-29T10:00:00+08:00'});
+ const summaryTrace=await trace(summary.request_id);
+ assert.equal(summaryTrace.calls.filter(c=>c.stage==='site_step').length,0);
+ assert.ok(summaryTrace.evidence.sites.some(row=>row.result?.flow?.cache_hit===true));
+ const synthesis=summaryTrace.payloads.find(p=>p.span.stage==='synthesis');
+ assert.ok(synthesis);assert.match(JSON.stringify(synthesis.input),/Please summarize the weather in Beijing/);
+ assert.match(JSON.stringify(synthesis.input),/Forecast value/);
 });
 
 test('a cached table extraction follows changing row counts, filters conflicting rows and rejects a wholly wrong result',async()=>{
@@ -165,7 +172,7 @@ test('observed result-link references deliver names and current URLs and replay 
  const page=await admin(path('pages'),{name:'Series query',url:upstream+'/site/link-flow?flow=link-values',category_id:category.id,country:'CN',fields:[{key:'term',label:'Search',type:'text',required:true}],protected:false,enabled:true,account_id:null,allowed_origins:[]},'POST',201);
  const learned=await trial(page,'Search gdp',{term:'gdp'},{constraints:{search_term:'GDP'}});
  assert.equal(learned.result.verified,true);assert.ok(learned.result.result.body.includes('/site/series/gdp-1'));
- const warm=await trial(page,'Search cpi',{term:'cpi'},{constraints:{search_term:'cpi'}});
+ const warm=await trial(page,'Which series cover inflation? Use the CPI search.',{term:'cpi'},{constraints:{search_term:'cpi'},requested_outputs:['current series links and names']});
  assert.equal(warm.result.verified,true);assert.equal(warm.result.queries[0].flow.cache_hit,true);
  assert.ok(warm.result.result.body.includes('/site/series/cpi-1'));assert.ok(!warm.result.result.body.includes('/site/series/gdp-'));
  assert.equal((await trace(warm.id)).calls.filter(c=>c.stage==='site_step').length,0);
@@ -225,7 +232,7 @@ test('business question understanding can rewrite a learned question without inv
 test('a timed-out dispatched browser schedules repair after the request deadline without holding the caller open',async()=>{
  const page=await webpage('Timeout weather','timeout');const learned=await trial(page);siteFlowModes.set('timeout','slow');
  const reply=await business(made,'list',{query:'Beijing weather',current_time:'2026-11-29T10:00:00+08:00'},504);
- assert.equal(reply.error.code,'STAGE_BUDGET_EXCEEDED','the only source timed out; repair must not turn this response into a false success');
+ assert.equal(reply.error.code,'DEADLINE_EXCEEDED','the request exhausted its shared total deadline');
  const history=await trace(reply.request_id);assert.equal(history.calls.filter(c=>c.stage==='site_step').length,0);
  let source;for(let n=0;n<150;n++){source=await admin(path('pages/'+page.id));if(source.flow.task_id&&source.flow.task_id!==learned.id)break;await sleep(100);}
  assert.notEqual(source.flow.task_id,learned.id,'timeout registration outlives the original stage budget');

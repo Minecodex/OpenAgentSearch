@@ -1,6 +1,7 @@
 import { useApp } from "./state";
 import { Notice } from "./ui";
 import type { SiteTask } from "./site-types";
+import { TraceFieldValues } from "./trace-values";
 
 export function SiteTrialDiagnostics({ error }: { error: SiteTask["error"] }) {
   const { t } = useApp();
@@ -14,13 +15,13 @@ export function SiteTrialDiagnostics({ error }: { error: SiteTask["error"] }) {
     undelivered_record: t("条件证据属于其他结果记录。", "The condition evidence belongs to another result record."),
     different_record_or_column: t("条件证据与所选内容不属于同一条记录或同一列。", "The condition evidence and selected content belong to different records or columns."),
   };
-  if (!groups.length) return null;
+  if (!groups.length) return error?.details?.reason ? <p>{String(error.details.reason)}</p> : null;
   return <section aria-label={t("试查失败详情", "Trial failure details")}>
     {groups.map((group: any, index: number) => <div key={index}>
       {groups.length > 1 && <h3>{t("查询", "Query")} {index + 1}</h3>}
       <dl className="field-map">
-        <div><dt>{t("计划参数", "Planned parameters")}</dt><dd>{JSON.stringify(group.parameters || {})}</dd></div>
-        <div><dt>{t("结果约束", "Result constraints")}</dt><dd>{JSON.stringify(group.constraints || {})}</dd></div>
+        <div><dt>{t("计划参数", "Planned parameters")}</dt><dd><TraceFieldValues value={group.parameters}/></dd></div>
+        <div><dt>{t("结果约束", "Result constraints")}</dt><dd><TraceFieldValues value={group.constraints}/></dd></div>
       </dl>
       <ul>
         {(group.error?.details?.mismatches || []).map((failure: any, item: number) => <li key={item}>
@@ -30,6 +31,8 @@ export function SiteTrialDiagnostics({ error }: { error: SiteTask["error"] }) {
         </li>)}
       </ul>
       {!group.error?.details?.mismatches?.length && <Notice error={group.error?.message} />}
+      {!!group.error?.details?.assessment?.missing?.length && <ul>{group.error.details.assessment.missing.map((reason:string,index:number)=><li key={index}>{reason}</li>)}</ul>}
+      {group.error?.details?.reason && <p>{String(group.error.details.reason)}</p>}
     </div>)}
   </section>;
 }

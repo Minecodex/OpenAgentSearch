@@ -3,6 +3,12 @@
 use crate::{Error, Result, sites};
 use serde_json::{Value, json};
 
+mod capability;
+mod dated_records;
+pub use capability::{
+    accepts, applicable, capabilities, capability_id, program_id, reference_date,
+};
+
 pub const ATTEMPTS: usize = 3;
 pub fn failed() -> Error {
     Error::new(
@@ -196,7 +202,6 @@ impl Learner {
         page: &Value,
         parameters: &Value,
         constraints: &Value,
-        question: &str,
     ) -> Result<Value> {
         let facts = step["facts"]
             .as_array()
@@ -243,9 +248,23 @@ impl Learner {
         if content.is_empty() || self.steps.len() > 32 {
             return Err(failed());
         }
+        let dated_record = (page["query_mode"] == "read")
+            .then(|| {
+                view["results"]
+                    .as_array()?
+                    .iter()
+                    .find(|node| {
+                        references.contains(&node["ref"])
+                            && node["date_context"]["date"].is_string()
+                            && node["date_context"]["scope_ref"].is_string()
+                            && node["locator"].is_object()
+                    })
+                    .map(|node| node["locator"].clone())
+            })
+            .flatten();
         Ok(
             json!({"version":1,"definition":definition(page),"mode":page["query_mode"],"parameter_keys":parameters.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
-            "constraint_keys":constraints.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],"question_hash":question_hash(question),"intent_hash":intent_hash(question,parameters,constraints),"steps":self.steps,"facts":facts,"content":content,
+            "constraint_keys":constraints.as_object().map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),"requested_outputs":page["requested_outputs"],"steps":self.steps,"facts":facts,"content":content,"dated_record":dated_record,
             "empty_target":if step["empty"]==true {locator(view,&step["empty_ref"])?}else{Value::Null}}),
         )
     }
@@ -332,101 +351,6 @@ pub fn default_writes(
     }
     required
 }
-pub fn applicable(
-    recipe: &Value,
-    page: &Value,
-    parameters: &Value,
-    constraints: &Value,
-    question: &str,
-) -> bool {
-    let keys = |v: &Value| {
-        v.as_object()
-            .map(|o| o.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default()
-    };
-    recipe["version"] == 1
-        && recipe["definition"] == definition(page)
-        && recipe["mode"] == page["query_mode"]
-        && recipe["parameter_keys"] == json!(keys(parameters))
-        && recipe["constraint_keys"] == json!(keys(constraints))
-        && (outputs(&recipe["requested_outputs"]) == outputs(&page["requested_outputs"])
-            || question_hash(question).is_some_and(|hash| recipe["question_hash"] == hash)
-            || intent_hash(question, parameters, constraints)
-                .is_some_and(|hash| recipe["intent_hash"] == hash))
-}
-
-fn question_hash(question: &str) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    if question.trim().is_empty() {
-        return None;
-    }
-    let mut hash = Sha256::new();
-    hash.update(b"site-original-question-v1\0");
-    hash.update(question.as_bytes());
-    Some(hex::encode(hash.finalize()))
-}
-
-// A model's free-form output descriptions can drift for the same request.
-// Only declared text values become slots. Numeric limits remain literal, and
-// typed segments prevent user text from impersonating a generated slot.
-pub fn intent_hash(question: &str, parameters: &Value, constraints: &Value) -> Option<String> {
-    let text = question
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    if text.is_empty() {
-        return None;
-    }
-    let mut bindings = std::collections::BTreeMap::<String, Vec<String>>::new();
-    for (namespace, values) in [("parameter", parameters), ("constraint", constraints)] {
-        for (key, value) in values.as_object().into_iter().flatten() {
-            let Some(value) = value.as_str() else {
-                continue;
-            };
-            let value = value.trim().to_lowercase();
-            if value.chars().count() < 2
-                || value.chars().all(|c| c.is_numeric() || c.is_whitespace())
-            {
-                continue;
-            }
-            let mut forms = vec![value.clone()];
-            if let Ok(date) = chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
-                for format in ["%Y年%-m月%-d日", "%Y年%m月%d日", "%Y/%-m/%-d", "%Y/%m/%d"] {
-                    forms.push(date.format(format).to_string());
-                }
-            }
-            forms.sort();
-            forms.dedup();
-            for form in forms {
-                bindings
-                    .entry(form)
-                    .or_default()
-                    .push(format!("{namespace}:{key}"));
-            }
-        }
-    }
-    let mut remaining = text.as_str();
-    let mut parts = Vec::<Value>::new();
-    while !remaining.is_empty() {
-        let next = bindings
-            .iter()
-            .filter_map(|(value, keys)| remaining.find(value).map(|at| (at, value, keys)))
-            .min_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.len().cmp(&a.1.len())));
-        let Some((at, value, keys)) = next else {
-            parts.push(json!(remaining));
-            break;
-        };
-        if at > 0 {
-            parts.push(json!(&remaining[..at]));
-        }
-        parts.push(json!({"binding":keys}));
-        remaining = &remaining[at + value.len()..];
-    }
-    Some(crate::cache::hash(
-        &json!({"version":1,"parts":parts}).to_string(),
-    ))
-}
 pub fn outputs(value: &Value) -> Vec<String> {
     let mut values = value
         .as_array()
@@ -495,16 +419,23 @@ pub fn decision(
     if view["query_pending"] == true {
         return Ok(json!({"action":{"action":"read"}}));
     }
-    let facts=recipe["facts"].as_array().ok_or_else(failed)?.iter().map(|f|{
-        let key=f["field"].as_str().ok_or_else(failed)?;
-        Ok(json!({"field":key,"value":constraints.get(key).ok_or_else(failed)?,"ref":resolve(view,&f["target"],true)?["ref"]}))
-    }).collect::<Result<Vec<_>>>()?;
-    let nodes = recipe["content"]
-        .as_array()
-        .ok_or_else(failed)?
-        .iter()
-        .map(|l| resolve(view, l, true))
-        .collect::<Result<Vec<_>>>()?;
+    let extraction = dated_records::Extraction::new(recipe, view, constraints)?;
+    let mut facts = Vec::new();
+    for proof in recipe["facts"].as_array().ok_or_else(failed)? {
+        let key = proof["field"].as_str().ok_or_else(failed)?;
+        if let Some(value) = constraints.get(key) {
+            let node = extraction.fact(key, &proof["target"], view)?;
+            facts.push(json!({"field":key,"value":value,"ref":node["ref"]}));
+        }
+    }
+    if let Some(date) = constraints.get("date")
+        && !facts.iter().any(|f| f["field"] == "date")
+        && recipe["dated_record"].is_object()
+    {
+        let record = extraction.fact("date", &recipe["dated_record"], view)?;
+        facts.push(json!({"field":"date", "value":date,"ref":record["ref"]}));
+    }
+    let nodes = &extraction.nodes;
     let known_empty = recipe
         .get("empty_target")
         .filter(|t| t.is_object())
@@ -519,18 +450,7 @@ pub fn decision(
                     || facts.iter().any(|fact| fact["ref"] == node["ref"])
             })
         });
-    if empty.is_none()
-        && recipe["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(&nodes)
-            .any(|(target, node)| {
-                target["has_numeric_result"] == true
-                    && node["empty_candidate"] != true
-                    && !result_has_number(node)
-            })
-    {
+    if empty.is_none() && extraction.missing_number {
         return Err(failed());
     }
     let refs = nodes
@@ -556,36 +476,6 @@ fn result_has_number(node: &Value) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn identical_original_questions_survive_city_spelling_changes_without_losing_shape_guards() {
-        let page = json!({"id":"page","version":1,"url":"https://example.org/weather","query_mode":"read","fields":[],"requested_outputs":["Weather"]});
-        let view =
-            json!({"results":[{"ref":"city","text":"广州","locator":{"tag":"p","path":"p#city"}}]});
-        let recipe=Learner::default().finish(&json!({"facts":[{"field":"city","value":"广州市","ref":"city"}],"content_refs":["city"],"empty":false}),&view,&page,&json!({}),&json!({"city":"广州市"}),"广州天气").unwrap();
-        let mut next = page.clone();
-        next["requested_outputs"] = json!(["Current forecast"]);
-        assert!(applicable(
-            &recipe,
-            &next,
-            &json!({}),
-            &json!({"city":"广州"}),
-            "广州天气"
-        ));
-        assert!(!applicable(
-            &recipe,
-            &next,
-            &json!({}),
-            &json!({"city":"广州"}),
-            "广州夜间天气"
-        ));
-        assert!(!applicable(
-            &recipe,
-            &next,
-            &json!({}),
-            &json!({"city":"广州","date":"2026-12-03"}),
-            "广州天气"
-        ));
-    }
-    #[test]
     fn collection_recipes_rebind_the_table_not_initial_rows_and_never_treat_counts_as_numeric_data()
     {
         let page = json!({"id":"page","version":1,"url":"https://example.org/data","query_mode":"read","fields":[],"requested_outputs":[]});
@@ -596,7 +486,7 @@ mod tests {
         };
         let first = make("old", 2, true);
         let constraints = json!({"city":"York"});
-        let recipe=Learner::default().finish(&json!({"facts":[{"field":"city","value":"York","ref":"old:condition"}],"content_refs":["old:table"],"empty":false}),&first,&page,&json!({}),&constraints,"York data").unwrap();
+        let recipe=Learner::default().finish(&json!({"facts":[{"field":"city","value":"York","ref":"old:condition"}],"content_refs":["old:table"],"empty":false}),&first,&page,&json!({}),&constraints).unwrap();
         assert_eq!(recipe["content"][0]["path"], "tbody#rows");
         let step = decision(
             &recipe,
@@ -693,74 +583,6 @@ mod tests {
         assert!(default_writes(&step, &view, &parameters, &json!([])).is_empty());
     }
     #[test]
-    fn output_wording_drift_reuses_the_same_parameterized_question_without_losing_shape_guards() {
-        let page = json!({"url":"https://example.org/search","query_mode":"query","fields":[],"requested_outputs":["Names","Links"]});
-        let parameters = json!({"search":"GDP"});
-        let constraints = json!({"date":"2026-12-02"});
-        let question = "Search GDP for 5 names and links";
-        let recipe = json!({"version":1,"definition":definition(&page),"mode":"query","parameter_keys":["search"],"constraint_keys":["date"],"requested_outputs":page["requested_outputs"],"intent_hash":intent_hash(question,&parameters,&constraints)});
-        let mut next = page.clone();
-        next["requested_outputs"] = json!(["Series titles", "URLs"]);
-        let current = json!({"search":"CPI"});
-        assert!(applicable(
-            &recipe,
-            &next,
-            &current,
-            &constraints,
-            "Search CPI for 5 names and links"
-        ));
-        assert!(!applicable(
-            &recipe,
-            &next,
-            &current,
-            &constraints,
-            "Search CPI for 10 names and links"
-        ));
-        assert!(!applicable(
-            &recipe,
-            &next,
-            &current,
-            &constraints,
-            "Search CPI for 5 prices"
-        ));
-        assert!(!applicable(&recipe, &next, &current, &constraints, ""));
-        assert!(!applicable(
-            &recipe,
-            &next,
-            &current,
-            &json!({"date":"2026-12-02","market":"US"}),
-            question
-        ));
-        next["query_mode"] = json!("read");
-        assert!(!applicable(
-            &recipe,
-            &next,
-            &current,
-            &constraints,
-            "Search CPI for 5 names and links"
-        ));
-        assert_eq!(
-            intent_hash("Today weather", &json!({}), &constraints),
-            intent_hash("Today weather", &json!({}), &json!({"date":"2026-12-03"}))
-        );
-        assert_ne!(
-            intent_hash("Return 5 results", &json!({"count":"5"}), &json!({})),
-            intent_hash("Return 10 results", &json!({"count":"10"}), &json!({}))
-        );
-        assert_eq!(
-            intent_hash(
-                "查询2026年12月3日天气",
-                &json!({"date":"2026-12-03"}),
-                &json!({})
-            ),
-            intent_hash(
-                "查询2026年12月4日天气",
-                &json!({"date":"2026-12-04"}),
-                &json!({})
-            )
-        );
-    }
-    #[test]
     fn navigation_rebinds_an_observed_link_instead_of_reusing_the_old_result_url() {
         let mut learner = Learner::default();
         let view = json!({"controls":[{"ref":"doc:1","tag":"a","navigation_href":"https://example.org/result?a=old","locator":{"path":"main>a","tag":"a"}}]});
@@ -810,14 +632,7 @@ mod tests {
             {"ref":"doc:3","text":"No records","empty_candidate":true,"locator":{"path":"main>table>td","tag":"td"}}]});
         let step = json!({"action":{"action":"finish"},"facts":[{"field":"city","value":"York","ref":"doc:1"}],"content_refs":["doc:1","doc:2"],"empty":true,"empty_ref":"doc:3"});
         let recipe = Learner::default()
-            .finish(
-                &step,
-                &view,
-                &page,
-                &json!({}),
-                &json!({"city":"York"}),
-                "York report",
-            )
+            .finish(&step, &view, &page, &json!({}), &json!({"city":"York"}))
             .unwrap();
         let result = decision(&recipe, &mut 0, &view, &json!({}), &json!({"city":"York"})).unwrap();
         assert_eq!(result["empty"], true);
@@ -861,7 +676,7 @@ mod tests {
                 &json!({"city":"Beijing"}),
             )
             .unwrap();
-        let recipe=learned.finish(&json!({"facts":[{"field":"city","value":"Beijing","ref":"old:2"}],"content_refs":["old:2"],"empty":false}),&view,&page,&json!({"city":"Beijing"}),&json!({"city":"Beijing"}), "Beijing weather").unwrap();
+        let recipe=learned.finish(&json!({"facts":[{"field":"city","value":"Beijing","ref":"old:2"}],"content_refs":["old:2"],"empty":false}),&view,&page,&json!({"city":"Beijing"}),&json!({"city":"Beijing"})).unwrap();
         let mut fresh = view.clone();
         fresh["controls"][0]["ref"] = json!("new:7");
         fresh["results"][0]["ref"] = json!("new:8");

@@ -20,6 +20,11 @@ export type SiteTask = Omit<
 export const sitePath = (project?: string | null) => project
   ? "/admin/v1/projects/" + encodeURIComponent(project)
   : "/admin/v1";
+export function siteFieldLabel(fields: SiteField[], key: string, t: (zh:string,en:string)=>string) {
+  const declared=fields.find(field=>field.key===key)?.label;if(declared)return declared;
+  const common:Record<string,string>={city:t("城市","City"),country:t("国家或地区","Country or region"),date:t("日期","Date"),period:t("时段","Period"),time_period:t("时段","Period"),seat:t("席别","Seat class"),currency:t("币种","Currency"),origin:t("出发地","Origin"),destination:t("目的地","Destination")};
+  return common[key] || key;
+}
 export function sitePageInput(page: Pick<SitePage, "name" | "url" | "country" | "fields" | "category_id" | "account_id" | "protected" | "enabled" | "allowed_origins" | "login_origins">) {
   return {
     name: page.name,

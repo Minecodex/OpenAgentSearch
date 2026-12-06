@@ -79,7 +79,7 @@ test('A14 A18 provider catalog forms preserve fractional seconds and all three p
  for(const[kind,label,provider]of [['search','搜索','anysearch'],['reader','正文','crawl4ai'],['model','模型','openai_compatible']]){
   await p.getByRole('button',{name:label,exact:true}).click();await p.getByRole('button',{name:'新建',exact:true}).click();
   if(kind!=='model')await choose(p,'服务商',provider);
-  const dialog=p.getByRole('dialog');await dialog.getByLabel('名称',{exact:true}).fill('Catalog UI '+kind);await dialog.getByLabel('原生服务基址',{exact:true}).fill(upstream+(kind==='model'?'/v1':''));await dialog.getByLabel('单次超时（秒）',{exact:true}).fill('2.5');if(kind==='model')await dialog.getByLabel('模型标识',{exact:true}).fill('fixture');
+  const dialog=p.getByRole('dialog');await dialog.getByLabel('名称',{exact:true}).fill('Catalog UI '+kind);await dialog.getByLabel('原生服务基址',{exact:true}).fill(upstream+(kind==='model'?'/v1':''));await dialog.getByLabel('能力测试超时（秒）',{exact:true}).fill('2.5');if(kind==='model')await dialog.getByLabel('模型标识',{exact:true}).fill('fixture');
   const sent=p.waitForResponse(r=>r.url().endsWith('/admin/v1/endpoints')&&r.request().method()==='POST');await dialog.getByRole('button',{name:'保存',exact:true}).click();const saved=await(await sent).json();assert.equal(saved.data.timeout_ms,2500);check('A18.catalog.'+kind,()=>{assert.equal(saved.data.provider,provider);assert.equal(saved.data.kind,kind);});check('A18.fractional_timeout',()=>assert.equal(saved.data.timeout_ms,2500));await prove('A20.endpoint_detail',async()=>{const view=await admin('endpoints/'+saved.data.id);assert.equal(view.provider,provider);assert.equal(view.timeout_ms,2500);});await p.getByRole('dialog').waitFor({state:'detached'});await p.goto(base+'/endpoints?resource='+saved.data.id);await p.getByRole('dialog').waitFor();await prove('A20.endpoint_detail',async()=>{const dialog=p.getByRole('dialog');assert.ok((await dialog.innerText()).includes(provider));assert.ok((await dialog.innerText()).includes('2500'));assert.equal(await dialog.getByRole('textbox').count(),0);});await p.keyboard.press('Escape');
  }
  await p.goto(base+'/playground?op=list');await choose(p,'调试项目','Acceptance UI');await p.getByLabel('搜索问题',{exact:true}).fill('rainfall');await p.getByTestId('run').click();await p.locator('.search-hit').first().waitFor();await prove('A18.committed_debug',async()=>assert.ok((await p.locator('.search-hit').first().innerText()).includes('Rainfall')));
@@ -334,7 +334,8 @@ test('ordinary browser cards remain distinct from AI answers in every locale and
  const searchPayload=cardTrace.payloads.find(payload=>payload.span.stage==='search'&&payload.output?.cards?.length&&payload.output?.search_readiness);
  assert.ok(searchPayload,JSON.stringify(cardTrace.calls.map(call=>({stage:call.stage,status:call.status,code:call.error_code}))));
  assert.ok(searchPayload.output.search_readiness);
- await (await import('node:fs/promises')).writeFile('artifacts/material-readiness/ui-card-trace.json',JSON.stringify(cardTrace,null,2));
+ const files=await import('node:fs/promises');await files.mkdir('artifacts/material-readiness',{recursive:true});
+ await files.writeFile('artifacts/material-readiness/ui-card-trace.json',JSON.stringify(cardTrace,null,2));
  const result=await business(made,'summary',{query:'live-value-weather-card'});await recorded(result.request_id);
  assert.ok(result.data.sources[0].url.includes('/search?')||result.data.sources[0].url.includes('/s?'));
  const calls=(await admin('endpoint-calls?request_id='+result.request_id)).items;assert.equal(calls.filter(call=>call.kind==='reader').length,0);
@@ -369,6 +370,32 @@ test('rewrite details distinguish successful model transport from duplicate unus
   await p.locator('.stage-inspect').screenshot({path:`artifacts/rewrite-fallback-${language}-${theme}.png`});await p.context().close();
  }
 });
+
+test('project request timeouts display seconds and persist all three limits in both themes and languages',async()=>prove('A20.project_timeouts',async()=>{
+ for(const [language,theme,width]of [['zh','light',1440],['en','dark',390]]){
+  const made=await project({name:'Timeout UI '+language+' '+crypto.randomUUID().slice(0,8)});
+  const page=await login(width,theme,true);
+  await page.context().addInitScript(({language,theme})=>{localStorage.setItem('oas-language',language);localStorage.setItem('oas-theme',theme);},{language,theme});
+  await page.goto(base+'/projects');
+  const searchLabel=language==='zh'?'按名称查找':'Find by name',editLabel=language==='zh'?'编辑':'Edit';
+  await page.getByLabel(searchLabel,{exact:true}).fill(made.project.name);
+  const card=page.locator('.project-card').filter({hasText:made.project.name});
+  await card.getByRole('button',{name:editLabel,exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  const labels=language==='zh'?['列表总超时（秒）','综合总超时（秒）','正文总超时（秒）']:['List timeout (seconds)','Summary timeout (seconds)','Content timeout (seconds)'];
+  for(const [index,value]of ['15','45','15'].entries())assert.equal(await dialog.getByLabel(labels[index],{exact:true}).inputValue(),value);
+  for(const label of labels)await dialog.getByLabel(label,{exact:true}).fill('120');
+  const response=page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname==='/admin/v1/projects/'+made.project.id);
+  await dialog.getByRole('button',{name:language==='zh'?'保存':'Save',exact:true}).click();
+  const saved=await response;assert.equal(saved.status(),200);const body=(await saved.json()).data;
+  assert.equal(body.list_timeout_ms,120000);assert.equal(body.summary_timeout_ms,120000);assert.equal(body.content_timeout_ms,120000);
+  await page.reload();await page.getByLabel(searchLabel,{exact:true}).fill(made.project.name);
+  await page.locator('.project-card').filter({hasText:made.project.name}).getByRole('button',{name:editLabel,exact:true}).click();
+  for(const label of labels)assert.equal(await page.getByRole('dialog').getByLabel(label,{exact:true}).inputValue(),'120');
+  await page.screenshot({path:'artifacts/project-timeout-ui-'+language+'.png',fullPage:true});
+  await page.context().close();
+ }
+}));
 
 test('A26 HTML layout, captured images/fonts and rendered Markdown remain usable offline and another request cannot read the material',async()=>{
  const exported=await admin('requests/'+content.request_id+'/export');const material=exported.payloads.flatMap(s=>s.replay).find(m=>m.kind==='webpage'&&m.layout_state);const layout=await admin('requests/'+content.request_id+'/replay/'+material.material_id+'/layout');assert.ok(layout.srcdoc.includes('grid-template-columns'));assert.ok(layout.srcdoc.includes('data:image/'));assert.ok(layout.srcdoc.includes('@font-face'));check('A26.archived_layout_assets',()=>{assert.ok(layout.srcdoc.includes('grid-template-columns'));assert.ok(layout.srcdoc.includes('data:image/'));assert.ok(layout.srcdoc.includes('data:font/'));});const modelExchange=await admin('requests/'+summary.request_id+'/export');check('A26.model_exchange',()=>assert.ok(modelExchange.payloads.flatMap(s=>s.replay).some(m=>m.kind==='model'&&m.model_input.messages&&m.model_output.choices)));

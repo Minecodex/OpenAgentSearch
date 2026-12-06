@@ -126,13 +126,13 @@ async fn denied_before_dispatch(during_preflight: bool, global_task: bool, stage
         deadline: tokio::time::Instant::now() + Duration::from_secs(3),
     };
     let run = Run::new(&engine, &snapshot, &context);
-    if stage == "site_step" {
+    if ["site_step", "site_collect", "site_answer"].contains(&stage) {
         run.site_access
         .lock()
         .unwrap()
         .push(json!({"caller_project_id": if global_task { Value::Null } else {json!(snapshot.project.id)}, "page_project_id":null,"account_project_id":null,"page_id":"protected","account_id":"account","credential_version":1}));
     }
-    let input = json!({"observation":{"results":[{"ref":"doc:1","text":"private material"}]}});
+    let input = json!({"observation":{"results":[{"ref":"doc:1","text":"private material"}],"regions":[{"ref":"doc:1","text":"private material"}]},"documents":[{"id":"doc:1","text":"private material"}]});
     let pending = run.model(stage, &input);
     tokio::pin!(pending);
     if !during_preflight {
@@ -148,7 +148,9 @@ async fn denied_before_dispatch(during_preflight: bool, global_task: bool, stage
 }
 #[tokio::test]
 async fn queued_model_rechecks_site_authorization_before_sending() {
-    denied_before_dispatch(false, false, "site_step").await;
+    for stage in ["site_step", "site_collect", "site_answer"] {
+        denied_before_dispatch(false, false, stage).await;
+    }
 }
 #[tokio::test]
 async fn model_preflight_cannot_outlive_site_authorization() {

@@ -2,14 +2,14 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {existsSync,mkdirSync,readFileSync} from 'node:fs';
-import {fixture} from './fixture.mjs';
+import {setup,close,project} from './acceptance/context.mjs';
 const tools=createRequire(new URL('../web/package.json',import.meta.url));
 const {chromium}=tools('playwright-core');
 const base=process.env.OAS_TEST_API||'http://127.0.0.1:18080';
-let browser,server;
+let browser,projectName;
 const errors=[];
-before(async()=>{server=await fixture();browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});});
-after(async()=>{await browser?.close();server?.closeAllConnections();server?.close();assert.deepEqual(errors,[]);});
+before(async()=>{await setup();projectName='Atlas UI research '+crypto.randomUUID().slice(0,8);await project({name:projectName,rewrite_count:0});browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});});
+after(async()=>{await browser?.close();close();assert.deepEqual(errors,[]);});
 async function login(width=1440){
   const context=await browser.newContext({viewport:{width,height:1000},reducedMotion:'reduce'});
   const p=await context.newPage();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(10000);
@@ -19,7 +19,8 @@ async function login(width=1440){
 test('Atlas signs in, executes real synthesis, drills into persisted evidence and preserves modal drafts',async()=>{
   const p=await login();
   await p.getByTestId('nav-projects').click();
-  const card=p.locator('.project-card').filter({hasText:'Integration research'}).first();
+  await p.getByLabel('按名称查找',{exact:true}).fill(projectName);
+  const card=p.locator('.project-card').filter({hasText:projectName});
   await card.getByRole('button',{name:'编辑',exact:true}).click();
   await p.getByRole('dialog').getByLabel('名称',{exact:true}).fill('Unsaved research');
   await p.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).last().click();
@@ -36,10 +37,15 @@ test('Atlas signs in, executes real synthesis, drills into persisted evidence an
   const downloaded=p.waitForEvent('download');await p.getByRole('button',{name:'导出 Markdown',exact:true}).click();const report=await downloaded;const markdown=readFileSync(await report.path(),'utf8');assert.ok(markdown.includes('## 请求参数'));assert.ok(markdown.includes('## 配置快照'));assert.ok(markdown.includes('候选证据'));
   await p.locator('.water-row[data-stage=score]').first().click();const stage=p.locator('.stage-inspect');
   await stage.getByRole('tab',{name:'模型输入',exact:true}).waitFor();
-  assert.ok((await stage.locator('.model-replay').innerText()).includes('messages'));
+  const replay=stage.getByRole('region',{name:'历史回放'});
+  assert.equal(await replay.locator('pre').count(),0);
+  await replay.getByText('原始模型请求',{exact:true}).click();
+  assert.ok((await replay.locator('pre').innerText()).includes('messages'));
   assert.equal(await p.getByRole('dialog').count(),0);
   await stage.getByRole('tab',{name:'模型输出',exact:true}).click();
-  assert.ok((await stage.locator('.model-replay').innerText()).includes('choices'));
+  assert.equal(await replay.locator('pre').count(),0);
+  await replay.getByText('原始模型响应',{exact:true}).click();
+  assert.ok((await replay.locator('pre').innerText()).includes('choices'));
 
   assert.equal(await p.getByRole('dialog').count(),0);
   await p.getByRole('button',{name:'返回',exact:true}).click();await p.locator('.summary-result').waitFor();

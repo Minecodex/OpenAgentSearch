@@ -24,6 +24,7 @@ import { SiteAnalysis } from "./site-analysis";
 import { SiteLogin } from "./site-login";
 import { SiteTrial } from "./site-trial";
 import { SiteFlowStatus } from "./site-flow-status";
+import { SiteNode } from "./site-node";
 import { cancelSiteTask, startSiteTask } from "./site-task";
 import { sitePath, sitePageInput, type SiteCatalog, type SitePage, type SiteScope } from "./site-types";
 
@@ -64,6 +65,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
     null,
   );
   const [trial, setTrial] = useState<SitePage | null>(null);
+  const [node, setNode] = useState<SitePage | null>(null);
   const [removing, setRemoving] = useState<{ kind: string; item: any } | null>(
     null,
   );
@@ -75,6 +77,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
     setEditor(null);
     setAnalysis(false);
     setTrial(null);
+    setNode(null);
     setLogin(null);
     setError(undefined);
   }, [project, mode]);
@@ -321,7 +324,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
                           <DataTable.Cell>
                             <div className="site-enabled-control">
                               <Toggle small hideLabel label={t("启用网页", "Enable webpage") + " " + page.name}
-                                value={page.enabled} change={enabled => void updatePage(page, { enabled })} disabled={!!savingPage || page.flow?.state !== "ready"} />
+                                value={page.enabled} change={enabled => void updatePage(page, { enabled })} disabled={!!savingPage || page.node?.can_enable !== true} />
                               <span>{page.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}</span>
                             </div>
                           </DataTable.Cell>
@@ -349,9 +352,8 @@ function ScopedSites({ project, mode, scope, changeScope }: {
                                     {t("绑定账号", "Bind account")}
                                   </Btn>
                                 ))}
-                              <Btn small onPress={() => setTrial(page)} disabled={!!savingPage || ["learning", "repairing"].includes(page.flow?.state || "")}>
-                                {t("试查", "Trial")}
-                              </Btn>
+                              {page.node && <Btn small onPress={() => setTrial(page)} disabled={!!savingPage || !page.node.can_trial}>{t("试用", "Trial")}</Btn>}
+                              <Btn small onPress={() => setNode(page)} disabled={!!savingPage || page.node?.state === "testing"}>{page.node ? t("更换脚本", "Replace script") : t("上传脚本", "Upload script")}</Btn>
                               <Btn
                                 small
                                 disabled={!!savingPage}
@@ -512,7 +514,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
           project={project}
           page={trial}
           close={() => setTrial(null)}
-          saved={() => void refresh()}
+          saved={() => void catalog.refetch()}
         />
       )}
       {removing && (
@@ -524,6 +526,7 @@ function ScopedSites({ project, mode, scope, changeScope }: {
           {removing.item.name}
         </Confirm>
       )}
+      {node && <SiteNode project={project} page={node} close={() => setNode(null)} saved={() => void refresh()} />}
     </>
   );
 }

@@ -17,6 +17,26 @@ export const siteFlowEmptyTexts=new Map();
 export const siteFlowOutputLabels=new Map();
 export const expireSiteAccount=name=>expired.add(name);
 function model(input){
+ if(input.tool_choice?.function?.name==='oas_query_page'){
+  const data=JSON.parse(input.messages.find(m=>m.role==='user').content);
+  if(data.query_module){
+   const operation={id:'host-bound',mode:'query',validation:'platform_collection',inputs:data.page.fields.map(f=>f.key),required_inputs:data.required_inputs,checks:[],outputs:data.available_outputs};
+   const result=model({messages:[{role:'system',content:'受限网页检索组件：逐项判断全部给定网页'},{role:'user',content:JSON.stringify({query:data.query,pages:[{...data.page,id:'current',capabilities:[operation]}],_correction:data.correction})}]}).pages[0];
+   if(!result.applicable)return {unavailable:result.reason};
+   return result.queries.map(q=>({inputs:q.parameters,constraints:Object.entries(q.constraints).map(([key,value])=>({key,value})),requested_outputs:q.requested_outputs}));
+  }
+  const capabilities=data.operations.map(op=>({...op,id:String(op.use)}));
+  const fixturePage={...data.page,id:'current',capabilities};
+  const planned=model({messages:[{role:'system',content:'受限网页检索组件：逐项判断全部给定网页'},
+    {role:'user',content:JSON.stringify({query:data.query,pages:[fixturePage],_correction:data.correction})}]});
+  const result=planned.pages[0];
+  if(!result.applicable)return {unavailable:result.reason};
+  return result.queries.map(q=>{
+   if(typeof q!=='object')return q;
+   const op=capabilities.find(c=>c.id===q.capability_id)||capabilities[0];
+   return {use:op.use,inputs:q.parameters,checks:Object.fromEntries(op.checks.map(k=>[k,q.constraints[k]??null]))};
+  });
+ }
  const system=input.messages?.[0]?.content||'';
  if(system.includes('选择绑定账号登录的单一步骤')){
   const view=JSON.parse(input.messages.find(m=>m.role==='user').content),controls=view.controls||[];
@@ -38,20 +58,47 @@ function model(input){
   return null;
  }
  let data;try{data=JSON.parse(input.messages.find(m=>m.role==='user').content);}catch{return {error:'bad input'};}
+ const taskName=input.tools?.[0]?.function?.name;
+ if(taskName==='oas_site_collect'){
+  if(data.query.includes('scope check')&&!data.capability_scope?.includes('Fixture city query'))return {error:'The operation scope was lost before collection'};
+  const regions=data.observation.regions||[],whole=regions.find(r=>r.text.includes('Query conditions:')&&(r.text.includes('Forecast value:')||r.text.includes('No results')));
+  return whole?{region_refs:[whole.ref],max_records:null,reason:'Read the complete fixture result, including conditions and value.'}:{error:'No actual query result region'};
+ }
+ if(taskName==='oas_site_answer'){
+  const text=data.documents.map(d=>d.markdown).join('\n'),source=data.documents.map(d=>d.id),expected=[data.parameters.city,data.parameters.date].filter(Boolean);
+  const link=text.match(/\[Forecast details\]\(([^)]+)\)/)?.[1],needsLink=data.query.includes('show the Forecast details link');
+  const actual=text.match(/Query conditions:\s*([^|\n]+)\s*\|\s*(\d{4}-\d{2}-\d{2})/);
+  const supported=expected.every(v=>text.includes(v))&&(!data.parameters.city||actual?.[1]?.trim()===data.parameters.city)&&(!data.parameters.date||actual?.[2]===data.parameters.date)&&(text.includes('Forecast value:')||text.includes('No results'))&&!/unsupported detail/i.test(data.query)&&(!needsLink||Boolean(link))&&(!data.query.includes('scope check')||data.capability_scope?.includes('Fixture city query'));
+  const value=text.includes('No results')?'No results':text.match(/Forecast value:\s*([^\n]+)/)?.[1]||'';
+  return {supported,answer:supported?data.parameters.city+' | '+data.parameters.date+': '+value+(needsLink?' [Forecast details]('+link+')':''):'The requested result is not supported by the captured material.',citations:source,
+    conditions:supported?Object.entries(data.constraints).map(([field,value])=>({field,value,source_ids:source})):[],
+    outputs:supported?data.requested_outputs.map(name=>({name,source_ids:source})):[],missing:supported?[]:['The captured result does not cover the requested conditions or detail.'],empty:text.includes('No results'),scope:'Complete fixture result and its query conditions'};
+ }
  if(system.includes('category_ids=[]')){
   const categories=data.categories.filter(c=>/weather|天气/i.test(c.name));
   return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query.includes('workflow-original')?'Resolved target: '+data.query:data.query,constraints:{}}]};
  }
  if(system.includes('逐项判断全部给定网页')){const planned={pages:data.pages.map(p=>{
-  if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
+  if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:data.query==='今天天气'?{city:'广州'}:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
   const unavailable=p.name.includes('Unsupported')||p.fields.some(f=>f.key==='city'&&f.type==='number');
   return {page_id:p.id,applicable:!unavailable,reason:unavailable?'Required station or numeric place identifier was not provided':'Weather form',
-   queries:unavailable?[]:(/two dates/i.test(data.query)?['2026-11-29','2026-11-30']:['2026-11-29']).map(date=>{
-    const parameters=Object.fromEntries(p.fields.map(f=>[f.key,f.key==='city'?(/Tokyo/i.test(data.query)?'Tokyo':'Beijing'):f.key==='date'?date:f.type==='enum'?f.choices[0]:f.key==='station'?'BJP':f.type==='number'?1:'value']));
-    return {parameters,constraints:{...parameters}};
+   queries:unavailable?[]:(/two dates/i.test(data.query)?['2026-11-29','2026-11-30']:[p.capabilities?.some(c=>c.validation==='platform_collection')?data.query.match(/\d{4}-\d{2}-\d{2}/)?.[0]||'2026-11-29':'2026-11-29']).map(date=>{
+    const parameters=Object.fromEntries(p.fields.map(f=>[f.key,f.key==='city'?(/\bEmpty\b/i.test(data.query)?'Empty':/Tokyo/i.test(data.query)?'Tokyo':'Beijing'):f.key==='date'?date:f.type==='enum'?f.choices[0]:f.key==='station'?'BJP':f.type==='number'?1:'value']));
+    return {parameters,constraints:{...parameters},...(p.capabilities?.some(c=>c.validation==='platform_collection')?{requested_outputs:['Forecast value']}:{})};
    })};
  })};
  for(const page of planned.pages)if(siteFlowOutputLabels.has(page.page_id))for(const query of page.queries)query.requested_outputs=siteFlowOutputLabels.get(page.page_id);
+ if(data.pages.some(page=>page.capabilities?.length)){
+  for(const result of planned.pages){
+   const page=data.pages.find(page=>page.id===result.page_id);
+   for(const query of result.queries){
+    const capability=page.capabilities?.find(cap=>cap.mode===(query.mode||'query')
+      && Object.keys(query.parameters).sort().join() === [...cap.inputs].sort().join()
+      && (['script_author','platform_collection'].includes(cap.validation)||Object.keys(query.constraints).every(key=>cap.checks.includes(key))));
+    query.capability_id=capability?.id??null;
+   }
+  }
+ }
  if(data.query.includes('tool-schema-')){
   if(!data._correction||data.query.includes('tool-schema-repeat-invalid'))planned.pages[0].queries.push('requested_outputs');
   else if(data.query.includes('tool-schema-drop-valid'))planned.pages[0]={...planned.pages[0],applicable:false,reason:'Fixture deliberately drops prior queries',queries:[]};
@@ -75,6 +122,7 @@ function model(input){
    const detached=data.observation.url.includes('detached=1');
    if(detached&&data.observation.observation_window==='date_context')return {action:{action:'read'}};
    const content=forecasts.map(r=>r.ref);
+   if(data.observation.url.includes('capability=1'))content.push(place.ref);
    if(stamp&&!data.observation.url.includes('mode=overnight')&&(!detached||!data.verification_feedback))content.push(stamp.ref);
    return {action:{action:'finish'},facts:[{field:'city',value:'广州',ref:place.ref},{field:'date',value:'2026-12-01',ref:forecasts[0].ref}],content_refs:content,empty:false,empty_ref:null};
   }
@@ -122,6 +170,10 @@ export async function siteHandler(req,res,url,input,raw){
    const user=input.messages?.find(m=>m.role==='user')?.content||'';
    let task;try{task=JSON.parse(user);}catch{}
    const name=input.tool_choice?.function?.name;
+   if(name==='oas_site_understand'&&task?.query?.includes('project-timeout-understand')){
+    await new Promise(resolve=>{const timer=setTimeout(resolve,6500);res.once('close',()=>{clearTimeout(timer);resolve();});});
+    if(res.destroyed)return true;
+   }
    if(name==='oas_site_plan'&&task?.query?.includes('flow-plan-')){
     const key='plan:'+task.query,always=/flow-plan-(down|denied)/.test(task.query);
     if(always||!platformModelFailures.has(key)){
@@ -141,7 +193,12 @@ export async function siteHandler(req,res,url,input,raw){
    if(name==='oas_site_step'&&task?.query?.includes('flow-edit-race')&&!task.history?.length){
     await new Promise(resolve=>{const timer=setTimeout(resolve,2000);res.once('close',()=>{clearTimeout(timer);resolve();});});if(res.destroyed)return true;
    }
-   json(res,toolReply(input,value,{prompt_tokens:400,completion_tokens:100}));return true;
+   const reply=toolReply(input,value,{prompt_tokens:400,completion_tokens:100});
+   if(name==='oas_site_plan'&&task?.query==='今天天气'){
+    const fn=reply.choices[0].message.tool_calls[0].function;
+    fn.arguments=JSON.stringify({result:JSON.parse(fn.arguments).result.pages});
+   }
+   json(res,reply);return true;
   }
  }
  if(!url.pathname.startsWith('/site/'))return false;
@@ -175,9 +232,12 @@ export async function siteHandler(req,res,url,input,raw){
   const overnight=url.searchParams.get('mode')==='overnight';
   const date=url.searchParams.get('mode')==='stale'?'2026-11-01':overnight?'2026-11-30':'2026-12-01';
   const stamp='<p>07:30更新 | 数据来源 中央气象台</p>',detached=url.searchParams.has('detached');
-  const body=`<main><div class="crumbs"><a>全国</a> &gt; <a>广东</a> &gt; <a>广州</a></div>
+  let body=`<main><div class="crumbs"><a>全国</a> &gt; <a>广东</a> &gt; <a>广州</a></div>
    <div><input type="hidden" name="forecast_internal_update_time" value="${date} 07:30"><ul>${overnight?'<li><h1>30日夜间</h1><p>多云 17°C</p></li>':''}<li><h1>1日白天</h1><p>多云 26°C</p></li>${overnight?'':'<li><h1>1日夜间</h1><p>多云 17°C</p></li>'}</ul>${detached?'':stamp}</div>${detached?stamp:''}
    <aside><h1>周边地区 2026-12-01 07:30更新</h1><p>Nearby forecasts</p></aside></main>`;
+  if(url.searchParams.has('capability')&&siteFlowModes.get('daily-forecast')==='evening'){
+   body=body.replaceAll('07:30','18:00').replace(/<ul>.*?<\/ul>/s,'<ul><li><h1>1日夜间</h1><p>多云 19°C</p></li><li><h1>2日白天</h1><p>晴 30°C</p></li></ul>');
+  }
   res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end('<html><head><title>广州今日天气</title></head><body>'+body+'</body></html>');return true;
  }
  if(url.pathname==='/site/result'){
@@ -218,7 +278,12 @@ export async function siteHandler(req,res,url,input,raw){
  else body=(member?'<header id="identity">Signed in as '+escape(user)+'</header><article><h1>Member forecast</h1><p>Member forecast: authenticated weather report.</p>'+ (url.searchParams.has('long')?Array.from({length:120},(_,n)=>'<p>Protected paragraph '+(n+1)+'</p>').join(''):'')+'</article>':'<h1>Weather forecast</h1>')+
   '<form id="weather"><label>City<input required name="city"></label><label>Date<input required type="date" name="date" placeholder="YYYY-MM-DD"></label><label>Metric<select name="metric"><option>Temperature</option><option>Rain</option></select></label><button name="forecast-submit">Search forecast</button></form><main id="results"><p>Query conditions: Beijing | 2026-11-29 | Temperature</p><p>Forecast value: previous result</p></main>'+
   '<script>document.querySelector("#weather").onsubmit=async e=>{e.preventDefault();const params=new URLSearchParams(new FormData(e.target));params.set("mode",new URL(location.href).searchParams.get("mode")||"normal");const data=await(await fetch("/site/result?"+params)).json();if(data.mode==="stale")return;document.querySelector("#results").replaceChildren();for(const text of ["Query conditions: "+data.city+" | "+data.date+" | "+data.metric,(data.city==="Empty"||data.mode==="mixed_empty"&&data.date==="2026-11-30")?"No results":"Forecast value: 12 degrees"]){const p=document.createElement("p");p.textContent=text;document.querySelector("#results").append(p);}};</script>';
+ if(url.searchParams.get('flow')==='query-node')body+='<script>{const form=document.querySelector("#weather"),original=form.onsubmit;form.onsubmit=async e=>{await original(e);const link=document.createElement("a");link.textContent="Forecast details";link.href="/site/details?"+new URLSearchParams(new FormData(form));document.querySelector("#results").append(link);};}</script>';
  if(member&&user)body+='<script>const contextValue='+JSON.stringify('context:'+user)+';if(new URL(location.href).searchParams.has("fresh"))sessionStorage.setItem("site_context",contextValue);if(window.opener){window.opener.sessionStorage.setItem("site_context",contextValue);window.opener.location="/site/member";window.close();}if(sessionStorage.getItem("site_context")!==contextValue)document.body.innerHTML="<h1>Session context missing</h1>";</script>';
+ const adaptive=url.searchParams.get('collection_case');
+ if(adaptive==='context')body+='<aside>'+('budgettoken '.repeat(6500))+'</aside>';
+ if(adaptive==='characters')body+='<aside>'+('A'.repeat(100100))+'</aside>';
+ if(adaptive==='conflict')body+='<aside>Beijing 2026-11-29 Forecast value: 999 degrees, unrelated neighboring panel.</aside>';
  const replay=url.searchParams.get('replay'),assets=replay?'<link rel="stylesheet" href="/site/replay.css?case='+escape(replay)+'">':'';
  if(replay)body+='<aside class="archive-marker">Archive marker '+escape(replay)+'<img alt="Archive marker" src="/site/replay.png?case='+escape(replay)+'"></aside>';
  if(member&&!user&&url.searchParams.has('header'))body='<header><a href="/site/member?header=1&entry=1">Sign in</a></header>'+body;

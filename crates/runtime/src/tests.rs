@@ -502,6 +502,38 @@ async fn cancellation_does_not_leak_admission() {
     assert!(s.admission(&CancellationToken::new()).await.is_ok());
 }
 #[tokio::test]
+async fn project_admission_can_wait_beyond_three_seconds_until_its_own_deadline() {
+    let scheduler = Scheduler::new(1, 1);
+    let occupied = scheduler
+        .admission(&CancellationToken::new())
+        .await
+        .unwrap();
+    let state = scheduler.clone();
+    let waiting = tokio::spawn(async move {
+        state
+            .admission_until(
+                &CancellationToken::new(),
+                tokio::time::Instant::now() + Duration::from_secs(5),
+            )
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(3150)).await;
+    assert!(!waiting.is_finished());
+    drop(occupied);
+    assert!(waiting.await.unwrap().is_ok());
+}
+#[tokio::test]
+async fn expired_project_admission_does_not_take_an_available_slot() {
+    let scheduler = Scheduler::new(1, 1);
+    let token = CancellationToken::new();
+    let error = scheduler
+        .admission_until(&token, tokio::time::Instant::now())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "DEADLINE_EXCEEDED");
+    assert!(scheduler.admission(&token).await.is_ok());
+}
+#[tokio::test]
 async fn a08_full_global_queue_rejects_excess_and_cancels_an_enqueued_waiter() {
     let scheduler = Scheduler::new(1, 1);
     let occupied = scheduler

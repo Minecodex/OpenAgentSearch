@@ -5,6 +5,8 @@ use oas_domain::Error;
 struct Planner {
     enabled: bool,
     dual: bool,
+    builtin: bool,
+    protected: bool,
     replies: Vec<Value>,
     plans: Mutex<Vec<Value>>,
     opens: std::sync::atomic::AtomicUsize,
@@ -17,6 +19,7 @@ impl Transport for Planner {
             "catalog" => {
                 let mut catalog = json!({"categories":[{"id":"weather","name":"Forecast"}],"pages":[{
                     "id":"forecast","category_id":"weather","name":"Forecast","enabled":self.enabled,
+                    "protected":self.protected,"account_id":if self.protected{json!("private-account")}else{Value::Null},"node":if self.builtin{json!({"builtin":true})}else{Value::Null},
                     "fields":[{"key":"days","label":"Days","type":"number","required":true}]
                 }]});
                 if self.dual {
@@ -310,6 +313,7 @@ async fn explicit_empty_trial_still_requires_submission_and_content_reads_the_fu
             &json!({"source_id":"s1","candidate_id":"c1"}),
             None,
             &command,
+            false,
         )
         .await
         .unwrap()
@@ -348,6 +352,8 @@ async fn route_categories(
     let transport = Arc::new(Planner {
         enabled,
         dual,
+        builtin: false,
+        protected: false,
         replies,
         plans: Mutex::new(vec![]),
         opens: Default::default(),
@@ -370,7 +376,7 @@ async fn route_categories(
     };
     let mut run = Run::new(&engine, &snap, &context);
     let command: Command = serde_json::from_value(json!({"query":"Forecast","count":1})).unwrap();
-    let outcome = run.site_search(&command, "list").await.map(|r| r.is_some());
+    let outcome = run.site_search(&command).await.map(|r| r.is_some());
     (outcome, transport)
 }
 #[tokio::test]
@@ -409,6 +415,44 @@ async fn enabled_pages_require_a_configured_model() {
         "MODEL_NOT_CONFIGURED"
     );
     assert!(!route(false, false, vec![]).await.0.unwrap());
+}
+
+#[tokio::test]
+async fn only_anonymous_builtins_allow_ordinary_search_without_a_model() {
+    for protected in [false, true] {
+        let transport = Arc::new(Planner {
+            enabled: true,
+            dual: false,
+            builtin: true,
+            protected,
+            replies: vec![],
+            plans: Mutex::new(vec![]),
+            opens: Default::default(),
+        });
+        let engine = Engine {
+            transport,
+            cache: None,
+            background: false,
+            scheduler: Scheduler::default(),
+        };
+        let mut snap = snapshot();
+        snap.project.model_endpoint_id = None;
+        let ctx = ExecutionContext {
+            request_id: "builtin-model-fallback".into(),
+            ui_language: "en".into(),
+            cancel: CancellationToken::new(),
+            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+        };
+        let mut run = Run::new(&engine, &snap, &ctx);
+        let command: Command =
+            serde_json::from_value(json!({"query":"Forecast","count":1})).unwrap();
+        let result = run.site_search(&command).await;
+        if protected {
+            assert_eq!(result.err().unwrap().code, "MODEL_NOT_CONFIGURED");
+        } else {
+            assert!(result.unwrap().is_none());
+        }
+    }
 }
 #[tokio::test]
 async fn direct_read_is_explicit_and_preserves_required_query_fields() {
@@ -625,7 +669,7 @@ async fn worker_deadlines_keep_local_scope_and_caller_cancellation_remains_termi
 }
 
 #[tokio::test]
-async fn a_slow_source_leaves_time_to_authorize_and_deliver_the_verified_sibling() {
+async fn an_unfinished_source_obeys_the_total_deadline_and_keeps_verified_sibling_evidence() {
     let transport = Arc::new(DocumentSource {
         twin: true,
         delayed_delivery: true,
@@ -657,16 +701,16 @@ async fn a_slow_source_leaves_time_to_authorize_and_deliver_the_verified_sibling
             .load(std::sync::atomic::Ordering::SeqCst)
     );
     assert_eq!(
-        execution.response["status"], "partial",
+        execution.response["error"]["code"], "DEADLINE_EXCEEDED",
         "{}",
         execution.response
     );
-    let items = execution.response["data"]["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
+    assert!(execution.response["data"].is_null());
     assert!(
-        items[0]["snippet"]
-            .as_str()
+        execution.evidence["sites"]
+            .as_array()
             .unwrap()
-            .contains("public-page")
+            .iter()
+            .any(|note| note["status"] == "complete" && note["result"]["verified"] == true)
     );
 }

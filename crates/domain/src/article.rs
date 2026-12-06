@@ -1,7 +1,8 @@
 use crate::{Error, Result};
-use pulldown_cmark::{Event, Options, Parser};
-use scraper::{ElementRef, Html, Selector};
+use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use serde_json::{Value, json};
+
+mod html;
 
 #[derive(Debug, Clone)]
 pub struct Block {
@@ -15,35 +16,17 @@ pub struct Article {
 }
 impl Article {
     pub fn html(body: &str) -> Result<Self> {
-        let doc = Html::parse_document(body);
-        let title = doc
-            .select(&Selector::parse("title").unwrap())
-            .next()
-            .map(|e| e.text().collect::<String>())
-            .unwrap_or_default();
-        let root = doc
-            .select(&Selector::parse("article,main,[role=main]").unwrap())
-            .next()
-            .or_else(|| doc.select(&Selector::parse("body").unwrap()).next())
-            .unwrap_or_else(|| doc.root_element());
-        let mut blocks = Vec::new();
-        walk(root, &mut blocks);
-        let article = Self { title, blocks };
-        if article.text().trim().is_empty() {
-            return Err(Error::new(
-                "CONTENT_UNAVAILABLE",
-                502,
-                "网页没有可提取的正文。",
-                "The page contains no readable article.",
-            ));
-        }
-        Ok(article)
+        Self::html_at(body, None)
+    }
+
+    pub fn html_at(body: &str, url: Option<&str>) -> Result<Self> {
+        html::convert(body, url)
     }
     pub fn markdown(title: &str, body: &str) -> Result<Self> {
         let mut blocks = Vec::new();
         let mut depth = 0;
         let mut start = 0;
-        for (event, range) in Parser::new_ext(body, Options::all()).into_offset_iter() {
+        for (event, range) in Parser::new_ext(body, markdown_options()).into_offset_iter() {
             match event {
                 Event::Start(_) => {
                     if depth == 0 {
@@ -168,13 +151,32 @@ impl Article {
         data
     }
 }
+fn markdown_options() -> Options {
+    // Match the console's GFM renderer. Smart punctuation and math extensions
+    // would rewrite quoted strings and consume literal financial notation.
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_GFM
+}
+
 fn plain(md: &str) -> String {
     let mut out = String::new();
-    for event in Parser::new_ext(md, Options::all()) {
+    for event in Parser::new_ext(md, markdown_options()) {
         match event {
             Event::Text(t) | Event::Code(t) => out.push_str(&t),
             Event::SoftBreak | Event::HardBreak => out.push('\n'),
-            Event::End(_) if !out.ends_with('\n') => out.push('\n'),
+            Event::End(TagEnd::TableCell) => out.push('\t'),
+            Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::CodeBlock
+                | TagEnd::Item
+                | TagEnd::TableHead
+                | TagEnd::TableRow
+                | TagEnd::BlockQuote(_),
+            ) if !out.ends_with('\n') => out.push('\n'),
             _ => {}
         }
     }
@@ -192,151 +194,6 @@ fn escaped(t: &str) -> String {
         out.push(c);
     }
     out
-}
-fn inline(el: ElementRef<'_>) -> (String, String) {
-    let name = el.value().name();
-    if [
-        "script", "style", "nav", "footer", "header", "form", "noscript", "svg", "button",
-    ]
-    .contains(&name)
-    {
-        return (String::new(), String::new());
-    }
-    let mut md = String::new();
-    let mut text = String::new();
-    for n in el.children() {
-        if let Some(t) = n.value().as_text() {
-            md.push_str(t);
-            text.push_str(t);
-        } else if let Some(e) = ElementRef::wrap(n) {
-            let (a, b) = inline(e);
-            md.push_str(&a);
-            text.push_str(&b);
-        }
-    }
-    match name {
-        "strong" | "b" => md = format!("**{}**", md.trim()),
-        "em" | "i" => md = format!("*{}*", md.trim()),
-        "code" => md = format!("`{}`", md.trim().replace('`', "")),
-        "a" => {
-            if let Some(h) = el
-                .value()
-                .attr("href")
-                .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
-            {
-                md = format!("[{}]({})", md.trim(), h.replace(')', "%29"));
-            }
-        }
-        "br" => {
-            md.push_str("  \n");
-            text.push('\n');
-        }
-        _ => {}
-    }
-    (md, text)
-}
-fn walk(el: ElementRef<'_>, blocks: &mut Vec<Block>) {
-    let name = el.value().name();
-    if [
-        "script", "style", "nav", "footer", "header", "form", "noscript", "svg", "button",
-    ]
-    .contains(&name)
-    {
-        return;
-    }
-    if [
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "p",
-        "li",
-        "pre",
-        "blockquote",
-        "table",
-    ]
-    .contains(&name)
-    {
-        let (mut markdown, mut text) = inline(el);
-        if text.trim().is_empty() {
-            return;
-        }
-        if name.starts_with('h') && name.len() == 2 {
-            markdown = format!(
-                "{} {}",
-                "#".repeat(name[1..].parse().unwrap_or(2)),
-                markdown.trim()
-            );
-        }
-        if name == "li" {
-            markdown = format!("- {}", markdown.trim());
-        }
-        if name == "pre" {
-            markdown = format!("```\n{}\n```", text.trim());
-        }
-        if name == "blockquote" {
-            markdown = format!("> {}", markdown.trim());
-        }
-        if name == "table" {
-            text = el
-                .select(&Selector::parse("tr").unwrap())
-                .map(|r| {
-                    r.select(&Selector::parse("th,td").unwrap())
-                        .map(|c| inline(c).1.trim().to_owned())
-                        .collect::<Vec<_>>()
-                        .join("\t")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let rows = el
-                .select(&Selector::parse("tr").unwrap())
-                .map(|r| {
-                    r.select(&Selector::parse("th,td").unwrap())
-                        .map(|c| inline(c).0.trim().replace('|', "\\|"))
-                        .collect::<Vec<_>>()
-                })
-                .filter(|r| !r.is_empty())
-                .collect::<Vec<_>>();
-            if let Some(first) = rows.first() {
-                markdown = format!(
-                    "| {} |\n| {} |",
-                    first.join(" | "),
-                    vec!["---"; first.len()].join(" | ")
-                );
-                for row in rows.iter().skip(1) {
-                    markdown.push_str(&format!("\n| {} |", row.join(" | ")));
-                }
-            }
-        }
-        blocks.push(Block {
-            markdown: markdown.trim().into(),
-            text: text.trim().into(),
-        });
-        return;
-    }
-    let mut direct = String::new();
-    for n in el.children() {
-        if let Some(t) = n.value().as_text() {
-            direct.push_str(t);
-        } else if let Some(e) = ElementRef::wrap(n) {
-            if !direct.trim().is_empty() {
-                blocks.push(Block {
-                    markdown: escaped(direct.trim()),
-                    text: direct.trim().into(),
-                });
-            }
-            direct.clear();
-            walk(e, blocks);
-        }
-    }
-    if !direct.trim().is_empty() {
-        blocks.push(Block {
-            markdown: escaped(direct.trim()),
-            text: direct.trim().into(),
-        });
-    }
 }
 
 #[cfg(test)]
@@ -362,6 +219,12 @@ mod tests {
         .unwrap();
         assert!(a.text().contains("let a=1;"));
         assert!(a.markdown_text().contains("|1|2|"));
+    }
+    #[test]
+    fn page_text_keeps_literal_quotes_ranges_and_prices() {
+        let literal = r#"Owners' "Core CPI" -- $12 to $19..."#;
+        let article = Article::html(&format!("<p>{literal}</p>")).unwrap();
+        assert_eq!(article.text(), literal);
     }
     #[test]
     fn large_punctuation_block_keeps_exact_unicode_and_escaped_prefix_after_code() {

@@ -421,7 +421,8 @@ async fn cancellation_during_segments_keeps_its_terminal_code() {
     assert_eq!(result["error"]["code"], "CANCELLED");
 }
 #[tokio::test]
-async fn endpoint_timeout_falls_over_within_the_request_budget() {
+async fn a_slow_endpoint_uses_the_request_budget_without_a_per_endpoint_timeout() {
+    let started = std::time::Instant::now();
     let (result, t) = execute("timeout", snapshot(), "summary").await;
     assert_eq!(result["status"], "success", "{result}");
     assert_eq!(
@@ -431,8 +432,9 @@ async fn endpoint_timeout_falls_over_within_the_request_budget() {
             .iter()
             .filter(|(task, _)| task == "search")
             .count(),
-        2
+        1
     );
+    assert!(started.elapsed() >= Duration::from_millis(1900));
 }
 
 #[tokio::test]
@@ -514,7 +516,7 @@ async fn a08_parallel_passages_share_a_four_slot_request_limit_and_cancelled_wor
     );
 }
 #[tokio::test]
-async fn a08_slow_material_leaves_synthesis_time_and_completed_evidence_in_the_shared_journal() {
+async fn a08_slow_material_uses_the_total_deadline_and_keeps_completed_evidence() {
     let transport = Arc::new(Fake {
         mode: "budget",
         inputs: Mutex::new(vec![]),
@@ -545,11 +547,10 @@ async fn a08_slow_material_leaves_synthesis_time_and_completed_evidence_in_the_s
             },
         )
         .await;
-    assert_eq!(result.response["status"], "partial", "{} calls={}", result.response,
-        serde_json::json!(result.calls.iter().map(|call|serde_json::json!({"stage":call["stage"],"status":call["status"],"code":call["error_code"],"sent":call["sent"],"tokens":call["estimated_input_tokens"]})).collect::<Vec<_>>()));
+    assert_eq!(result.response["error"]["code"], "DEADLINE_EXCEEDED");
     assert!(!result.evidence["segments"].as_array().unwrap().is_empty());
     assert!(
-        result
+        !result
             .calls
             .iter()
             .any(|c| c["stage"] == "synthesis" && c["sent"] == true)
@@ -562,9 +563,9 @@ async fn a08_slow_material_leaves_synthesis_time_and_completed_evidence_in_the_s
     );
     assert_eq!(scheduler.active("model"), 0);
     crate::proof::check(
-        "A08.synthesis_reserve",
-        result.response["status"] == "partial"
-            && result.calls.iter().any(|c| c["stage"] == "synthesis"),
+        "A08.shared_deadline",
+        result.response["error"]["code"] == "DEADLINE_EXCEEDED"
+            && !result.calls.iter().any(|c| c["stage"] == "synthesis"),
     );
 }
 #[tokio::test]

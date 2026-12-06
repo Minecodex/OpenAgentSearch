@@ -517,11 +517,12 @@
       ]
     },
     {
-      "id": "A08.synthesis_reserve",
-      "description": "取文与段摘要为最终综合预留预算",
+      "id": "A08.shared_deadline",
+      "description": "各处理步骤共用请求总截止，到期报错并保留已完成证据",
       "area": "A08",
       "required_suites": [
-        "rust"
+        "rust",
+        "docker"
       ]
     },
     {
@@ -1837,8 +1838,8 @@
       ]
     },
     {
-      "id": "A23.google_timeout_fallback",
-      "description": "Google 搜索超时时给同一请求保留百度尝试预算",
+      "id": "A23.google_shared_deadline",
+      "description": "Google 搜索等待使用项目总时限，不按固定节点时段提前截断",
       "area": "A23",
       "required_suites": [
         "docker"
@@ -2602,13 +2603,81 @@
       "id": "P40.cross_worker",
       "description": "加密账号快照迁移到不同 Pod UID 的执行器后仍能恢复受保护查询",
       "area": "Plan3",
-      "required_suites": ["docker"]
+      "required_suites": [
+        "docker"
+      ]
     },
     {
       "id": "P40.restore_failure",
       "description": "无法恢复的浏览器快照返回重新登录诊断并清除会话和租约",
       "area": "Plan3",
-      "required_suites": ["docker"]
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "A08.project_timeouts",
+      "description": "项目列表、综合和正文总超时的默认值、持久化、更新与项目隔离",
+      "area": "A08",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "A20.project_timeouts",
+      "description": "项目总超时按秒编辑并支持中英文及深浅主题",
+      "area": "A20",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.builtin_defaults",
+      "description": "首次启动内置公共网页和脚本，契约与作者验收状态分别展示",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.contract_export",
+      "description": "外部 AI 任务 ZIP 使用当前网页可信契约并支持上传和版本冲突检查",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.sdk_replay",
+      "description": "最终同一脚本在全新作业中变参及重复执行，并通过普通业务入口返回实际正文",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.failure_repair",
+      "description": "脚本失败、草稿测试、取消与新版本修复保留诊断并隔离旧结果",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.removable_defaults",
+      "description": "普通 API 删除内置网页后重启不恢复，用户修改保持原状",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.console",
+      "description": "查询脚本界面复用公共和项目资源范围，并覆盖中英与深浅主题",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
     }
   ]
 }

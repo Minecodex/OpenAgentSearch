@@ -134,8 +134,10 @@ async fn main() -> Result<()> {
     if !owns {
         anyhow::bail!("another scheduler owns this database")
     }
+    repo.initialize_site_nodes().await?;
     repo.reconcile_abandoned().await?;
     repo.site_recover().await?;
+    repo.recover_site_node_trials().await?;
     let scheduler = Scheduler::default();
     for row in sqlx::query(
         "SELECT endpoint_id,blocked_until FROM endpoint_risk_cooldowns WHERE blocked_until>now()",
