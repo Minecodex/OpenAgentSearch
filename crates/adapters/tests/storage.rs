@@ -42,16 +42,39 @@ async fn a13_duplicate_calls_are_idempotent_and_conflicting_payloads_roll_back()
         .await
         .unwrap();
     let call = id();
+    let material = id();
     let execution = |preview: &str| Execution {
         response: success(&request, json!({"items":[]})),
         calls: vec![
-            json!({"call_id":call,"request_id":request,"project_id":project,"endpoint_id":endpoint["id"],"endpoint_name":"Idempotence fixture","endpoint_version":1,"kind":"search","operation":"list","origin":"business","stage":"search","queue_ms":3,"execution_ms":20,"sent":true,"status":"success","reason":"primary","language":"en","input_preview":preview,"started_at":now,"finished_at":now,"candidates":null,"evaluated":null,"relevant":null,"retained_chars":null}),
+            json!({"call_id":call,"span_id":"material-span","request_id":request,"project_id":project,"endpoint_id":endpoint["id"],"endpoint_name":"Idempotence fixture","endpoint_version":1,"kind":"search","operation":"list","origin":"business","stage":"search","queue_ms":3,"execution_ms":20,"sent":true,"status":"success","reason":"primary","language":"en","input_preview":preview,"started_at":now,"finished_at":now,"candidates":null,"evaluated":null,"relevant":null,"retained_chars":null}),
         ],
-        spans: vec![],
-        materials: vec![],
+        spans: vec![
+            json!({"span":{"span_id":"material-span","stage":"search","status":"success","duration_ms":20,"start_offset_ms":0,"parent_id":null},"diagnostics":{},"replay":[],"input":{},"output":{}}),
+        ],
+        materials: vec![
+            json!({"material_id":material,"call_id":call,"kind":"webpage","state":"complete","media_type":"text/markdown","body":"Saved query result","text":"Saved query result","markdown":"Saved query result"}),
+        ],
         evidence: json!({"variants":[{"variant_id":"Q0","query":"idempotence","status":"success","call_ids":[call],"result_call_id":call,"hits":[{"url":"https://example.com/","call_id":call}]}],"candidates":[],"sources":[],"segments":[]}),
     };
     repo.finish(&start, execution("same"), 25).await.unwrap();
+    assert_eq!(
+        repo.span(&request, "material-span").await.unwrap()["replay"][0]["material_id"],
+        material
+    );
+    sqlx::query("UPDATE requests SET payload=jsonb_set(payload,'{spans,0,replay}','[]'::jsonb) WHERE id::text=$1").bind(&request).execute(&repo.pool).await.unwrap();
+    assert_eq!(
+        repo.span(&request, "material-span").await.unwrap()["replay"][0]["body"],
+        "Saved query result"
+    );
+    assert_eq!(
+        repo.detail(&request).await.unwrap()["spans"][0]["replay"][0]["material_id"],
+        material
+    );
+    let persisted: i64 = sqlx::query_scalar("SELECT jsonb_array_length(payload#>'{spans,0,replay}')::bigint FROM requests WHERE id::text=$1").bind(&request).fetch_one(&repo.pool).await.unwrap();
+    assert_eq!(
+        persisted, 0,
+        "reading historical material must not rewrite the saved request"
+    );
     let count = || async {
         sqlx::query_scalar::<_,i64>("SELECT (metrics->>'calls')::bigint FROM endpoint_stats_hour WHERE metrics->'dimensions'->>'project_id'=$1").bind(project).fetch_one(&repo.pool).await.unwrap()
     };

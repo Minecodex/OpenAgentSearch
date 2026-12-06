@@ -9,6 +9,7 @@ browser.runtime.onMessage.addListener(message => {
   try {
   const identity=oasIdentity();
   const args=message.args||{};
+  if(message.op==='site_node_dom')return Promise.resolve({...identity,value:oasSiteWithReading(()=>oasNodeDOM(args.method,args.target,args.options))});
   if(message.op==='site_evidence')return Promise.resolve({...identity,...oasSiteVerifiedEvidence(args)});
   if(message.op.startsWith('site_'))return Promise.resolve({...identity,...oasSiteMessage(message.op,args)});
   if(message.op==='state')return Promise.resolve({...identity,document_id:oasDocument,ready:document.readyState,url:location.href,document_uri:document.documentURI});

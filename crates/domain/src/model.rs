@@ -1,7 +1,7 @@
 use crate::{Endpoint, Error, Result, tokens};
 use serde_json::{Value, json};
 
-pub const PROMPT_VERSION: &str = "7";
+pub const PROMPT_VERSION: &str = "11";
 pub const SEGMENT_VERSION: &str = "4";
 pub const CORRECTION: &str =
     "请调用指定函数，在 result 参数中补齐每个必填项，逐字保留本次允许的引用标识。";
@@ -49,7 +49,23 @@ pub fn request(endpoint: &Endpoint, task: &str, input: &Value) -> Result<(Value,
         "max_tokens":output_limit(endpoint, task),
         "tools":[tool],"tool_choice":selection,"parallel_tool_calls":false,"temperature":0,"stream":false});
     if let Some(effort) = endpoint.options.get("reasoning_effort") {
-        payload["reasoning_effort"] = effort.clone();
+        let query_plan = task == "site_plan"
+            && input["pages"].as_array().is_some_and(|pages| {
+                pages.iter().any(|p| {
+                    p["capabilities"].as_array().is_some_and(|ops| {
+                        ops.iter()
+                            .any(|op| op["validation"] == "platform_collection")
+                    })
+                })
+            });
+        let query_chain = matches!(task, "site_collect" | "site_answer") || query_plan;
+        payload["reasoning_effort"] = if query_chain
+            && matches!(effort.as_str(), Some("medium" | "high" | "xhigh" | "max"))
+        {
+            json!("low")
+        } else {
+            effort.clone()
+        };
     }
     Ok((payload, count))
 }
@@ -73,6 +89,10 @@ fn input_limit(endpoint: &Endpoint, task: &str) -> u64 {
             input.min(window.saturating_sub(output_limit(endpoint, task)))
         })
 }
+pub fn input_token_limit(endpoint: &Endpoint, task: &str) -> u64 {
+    input_limit(endpoint, task)
+}
+
 pub fn fits(endpoint: &Endpoint, task: &str, input: &Value) -> Result<bool> {
     Ok(request(endpoint, task, input)?.1 as u64 <= input_limit(endpoint, task))
 }
@@ -93,6 +113,34 @@ mod tests {
     use super::*;
     fn endpoint() -> Endpoint {
         serde_json::from_value(json!({"id":"model","name":"Test","kind":"model","provider":"openai_compatible","adapter":"chat_model","base_url":"https://example.com","timeout_ms":1000,"max_concurrency":1,"rpm":100,"version":1,"managed_by":"administrator","availability":"available","has_secret":false,"last_test":null,"options":{"model":"test","tokenizer":"cl100k_base","max_input_tokens":8192,"max_output_tokens":100}})).unwrap()
+    }
+    #[test]
+    fn bounded_query_chain_caps_effort_without_changing_the_endpoint_or_other_tasks() {
+        let mut endpoint = endpoint();
+        endpoint.options["reasoning_effort"] = json!("max");
+        let input = json!({"allow_learning":false,"pages":[{"id":"p","name":"City query","fields":[{"key":"city","type":"text","required":true}],"capabilities":[{"id":"query","mode":"query","validation":"platform_collection","inputs":["city"],"required_inputs":["city"],"description":"Query city","outputs":["Forecast"]}]}],"observation":{"regions":[{"ref":"current:1","text":"Forecast"}]},"documents":[{"id":"current:1","text":"Forecast"}],"constraints":{},"requested_outputs":[]});
+        for stage in ["site_plan", "site_collect", "site_answer"] {
+            assert_eq!(
+                request(&endpoint, stage, &input).unwrap().0["reasoning_effort"],
+                "low"
+            );
+        }
+        assert_eq!(
+            request(
+                &endpoint,
+                "rewrite",
+                &json!({"query":"rain","rewrite_count":1})
+            )
+            .unwrap()
+            .0["reasoning_effort"],
+            "max"
+        );
+        assert_eq!(endpoint.options["reasoning_effort"], "max");
+        endpoint.options["reasoning_effort"] = json!("minimal");
+        assert_eq!(
+            request(&endpoint, "site_collect", &input).unwrap().0["reasoning_effort"],
+            "minimal"
+        );
     }
     #[test]
     fn a17_four_context_prompts_are_independent_and_values_stay_data() {

@@ -108,6 +108,32 @@ test('failed homepage observations and new main responses each restart the compl
 const siteBackground = ['site-freshness.js','site-background.js'].map(name =>
   readFileSync(new URL('../apps/browser-worker/src/native/'+name,import.meta.url),'utf8')).join('\n');
 
+test('query-node reads survive navigation receiver loss within the same deadline while actions and permanent failures stay single attempts',async()=>{
+ let mode='navigate',calls=0,now=0;
+ const event={addListener(){}};
+ const context=vm.createContext({URL,Date,browser:{runtime:{onMessage:event},webRequest:{onBeforeRequest:event,onHeadersReceived:event,onCompleted:event}},
+  poll:async(command,read)=>{while(now<command.expires){const value=await read();if(value)return value;now+=50;}throw Error('UPSTREAM_TIMEOUT');},
+  message:async()=>{
+   calls++;
+   if(mode==='permanent')throw Error('Unexpected DOM failure');
+   if(mode==='human'&&calls>1)throw Error('SITE_LOGIN_REQUIRES_USER');
+   if(mode==='denied')vm.runInContext('oasSiteStatus.set(7,403)',context);
+   if(mode!=='navigate'||calls<=2)throw Error('Could not establish connection. Receiving end does not exist.');
+   return {value:{generation:'new',text:'current material'}};
+  }});
+ vm.runInContext(siteBackground+'\noasSiteTab=7;',context);
+ const call=vm.runInContext('oasSiteBackground',context);
+ for(const method of ['url','inspect','read','exists','value']){
+  calls=0;now=0;mode='navigate';const command={op:'site_node_dom',expires:200};
+  assert.equal((await call(command,{method})).value.generation,'new');assert.equal(calls,3);assert.equal(command.expires,200);assert.equal(now,100);
+ }
+ calls=0;now=0;mode='lost';await assert.rejects(call({op:'site_node_dom',expires:100},{method:'read'}),/UPSTREAM_TIMEOUT/);assert.equal(now,100);assert.equal(calls,2);
+ for(const method of ['locate','setValue','select']){calls=0;now=0;await assert.rejects(call({op:'site_node_dom',expires:200},{method}),/Receiving end/);assert.equal(calls,1);assert.equal(now,0);}
+ calls=0;now=0;mode='permanent';await assert.rejects(call({op:'site_node_dom',expires:200},{method:'inspect'}),/SITE_NODE_OBSERVATION_FAILED/);assert.equal(calls,1);
+ calls=0;now=0;mode='human';await assert.rejects(call({op:'site_node_dom',expires:200},{method:'read'}),/SITE_LOGIN_REQUIRES_USER/);assert.equal(calls,2);
+ calls=0;now=0;mode='denied';await assert.rejects(call({op:'site_node_dom',expires:200},{method:'read'}),/ACCESS_DENIED/);assert.equal(calls,1);
+});
+
 test('private auth observation survives receiver replacement while permanent failures and uncertain actions remain single attempts',async()=>{
   let mode='change',reads=0,acts=0;
   const event={addListener(){}};

@@ -1,4 +1,6 @@
 use crate::{App, authorized, egress, native, pool, process::BrowserProcess};
+#[path = "node_worker.rs"]
+mod node;
 use anyhow::{Context, Result, bail};
 use axum::{
     Json, Router,
@@ -275,7 +277,7 @@ async fn handle(
         }
     };
     result.map(Json).map_err(|e| {
-        tracing::warn!(action=%request.action,error=%e,"site browser operation failed");
+        tracing::warn!(action=%request.action,method=request.input["method"].as_str().unwrap_or(""),error=%e,"site browser operation failed");
         let code = e.to_string();
         let code = if code.contains("native host connection timed out") {
             "SITE_BRIDGE_TIMEOUT".into()
@@ -394,6 +396,12 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
         bail!("SITE_OWNER_CHANGED");
     }
     let timeout = Duration::from_millis(request.deadline_ms);
+    if request.action == "node_op" {
+        if job.manual {
+            bail!("SITE_ACTION_FORBIDDEN");
+        }
+        return node::operation(&mut job, &request.input, timeout).await;
+    }
     if request.action == "pointer_release" {
         if !job.manual {
             bail!("SITE_ACTION_FORBIDDEN");

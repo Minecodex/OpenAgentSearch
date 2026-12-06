@@ -165,6 +165,26 @@ pub fn covers(checks: &Value, constraints: &Value) -> bool {
 }
 
 pub fn accepts(capability: &Value, mode: &Value, parameters: &Value, constraints: &Value) -> bool {
+    if matches!(
+        capability["validation"].as_str(),
+        Some("script_author" | "platform_collection")
+    ) {
+        return capability["mode"] == *mode
+            && constraints.is_object()
+            && parameters.as_object().is_some_and(|values| {
+                values.keys().all(|key| {
+                    capability["inputs"]
+                        .as_array()
+                        .is_some_and(|keys| keys.iter().any(|v| v == key))
+                }) && capability["required_inputs"]
+                    .as_array()
+                    .is_some_and(|required| {
+                        required
+                            .iter()
+                            .all(|key| key.as_str().is_some_and(|key| values.contains_key(key)))
+                    })
+            });
+    }
     capability["mode"] == *mode
         && accepts_inputs(&capability["inputs"], parameters)
         && covers(&capability["checks"], constraints)
@@ -259,6 +279,8 @@ mod tests {
             "今后天气",
             "2026-12-05 至 2026-12-09",
             "latest CPI value",
+            "查看Boston, MA当前的本地天气预报，说明天气、气温、风力以及来源更新时间。",
+            "查看北京未来几天的天气预报，按页面实际可见数据说明天气现象、温度和风向风力，保留各预报日期。",
         ] {
             assert_eq!(reference_date(q, &clock), None, "{q}");
         }

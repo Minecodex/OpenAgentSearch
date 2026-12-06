@@ -256,6 +256,7 @@ test('historical site trial displays saved verified text without a layout reques
  p.on('request',request=>{if(request.url().includes('weather.example'))remoteRequests.push(request.url());});
  try {
    assert.ok((await p.locator('.trace-summary-grid').innerText()).includes('Saved today.'));
+   assert.doesNotMatch(await p.locator('.execution-overview').innerText(),/Queries · deduplication|Score batches|Answer source|Search endpoints/);
    const pages=p.getByRole('tablist',{name:'Webpage materials',exact:true}).getByRole('tab');
    await pages.first().waitFor();
    assert.equal(await pages.count(),4);
@@ -659,7 +660,7 @@ test('page planning shows per-site decisions and every parameter group before ra
    const excluded=panel.locator('.trace-decision').filter({hasText:'天气新闻'});
    assert.match(await excluded.innerText(),/不适用[\s\S]*只提供新闻/);
    assert.doesNotMatch(await panel.innerText(),/additionalProperties|page_id|\[object Object\]/);
-   await panel.getByText('模型调用详情',{exact:true}).click();
+   await panel.getByText('技术诊断',{exact:true}).click();
    const replay=panel.getByRole('region',{name:'历史回放'});
    await replay.getByText('目的地邮编',{exact:true}).waitFor();
    await replay.getByRole('tab',{name:'模型输出',exact:true}).click();
@@ -687,7 +688,7 @@ test('browser action references resolve to the chosen control and result only in
    await panel.getByRole('tablist',{name:'Stage executions'}).getByRole('tab').last().click();
    await panel.getByText('MODEL_FORMAT_INVALID',{exact:true}).waitFor();
    assert.equal(await panel.getByText('Selected',{exact:true}).count(),0);
-   await panel.getByText('Model call details',{exact:true}).click();
+   await panel.getByText('Technical diagnostics',{exact:true}).click();
    await panel.getByRole('tab',{name:'Model output',exact:true}).click();
    await panel.getByText('The model output was truncated.').waitFor();
  }finally{await context.close();}
@@ -712,3 +713,23 @@ for(const language of ['zh','en'])for(const theme of ['light','dark']){
    }finally{await context.close();}
  });
 }
+
+
+for(const [language,theme,width] of [['zh','light',1440],['en','dark',390]])test('script query stages show readable results and one diagnostics entry '+language,async()=>{
+ const data=modelTraceFixture(),values={city:'广州',date:'2026-12-06',time_period:'夜间'};
+ for(const [id,stage,output] of [['collect','site_collect',{region_refs:['internal:1','internal:2'],reason:'已选取广州夜间预报区',max_records:null}],['answer','site_answer',{supported:true,answer:'广州夜间气温23°C，风力小于3级。',scope:'仅本次夜间预报',missing:[],conditions:[{field:'city',value:'广州'}],outputs:[{name:'夜间气温'}],citations:['internal-document:0']}]]){
+  const span={span_id:id,stage,status:'success',duration_ms:10,start_offset_ms:100,parent_id:null};data.record.spans.push(span);data.payloads[id]={span,input:{query:'查看广州今天夜间的天气',page_title:'城市预报',parameters:{city:'广州'},constraints:values},output,diagnostics:{},replay:[]};
+ }
+ const {page:p,context}=await pageFor(language,theme,width,{...data,search:'?stage=answer'});
+ try{const panel=p.getByRole('region',{name:language==='zh'?'阶段详情':'Stage details'});await panel.getByRole('heading',{name:language==='zh'?'AI 回答':'AI answer',exact:true}).waitFor();assert.match(await panel.innerText(),/23°C/);assert.doesNotMatch(await panel.innerText(),/supported|missing \(0\)|outputs \(1\)|conditions \(1\)|scope|internal-document|region refs|max records/);assert.equal(await panel.locator('pre').count(),0);await panel.getByText(language==='zh'?'技术诊断':'Technical diagnostics',{exact:true}).click();await panel.getByText(language==='zh'?'原始执行载荷':'Raw execution payload',{exact:true}).click();assert.match(await panel.locator('pre').innerText(),/internal-document:0/);await p.locator('.stage-list [data-stage=site_collect]').click();await panel.getByText('已选取广州夜间预报区',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/internal:1|region refs|max records|—/);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));}finally{await context.close();}
+});
+
+
+for(const [reason,notice] of [['character_limit','正文超过10万字符'],['model_context','整页回答请求超出所配置模型的输入预算']])test('optional region selection explains its trigger '+reason,async()=>{
+ const data=modelTraceFixture(),span={span_id:'conditional-collect',stage:'site_collect',status:'success',start_offset_ms:100,duration_ms:5,parent_id:null};data.record.spans.push(span);data.payloads[span.span_id]={span,input:{query:'查看广州夜间天气',parameters:{city:'广州'},selection_trigger:{reason,page_characters:100001,character_limit:100000}},output:{region_refs:['ref1'],reason:'选择目标预报区'},diagnostics:{},replay:[]};
+ const {page:p,context}=await pageFor('zh','light',1440,{...data,search:'?stage='+span.span_id});try{await p.getByRole('region',{name:'阶段详情'}).getByText(new RegExp(notice)).waitFor();assert.doesNotMatch(await p.getByRole('region',{name:'阶段详情'}).innerText(),/selection_trigger|character_limit|model_context/);}finally{await context.close();}
+});
+test('direct whole-page answers do not create a region-selection stage',async()=>{
+ const data=modelTraceFixture(),span={span_id:'direct-answer',stage:'site_answer',status:'success',start_offset_ms:100,duration_ms:5,parent_id:null};data.record.spans=[span];data.payloads={[span.span_id]:{span,input:{query:'广州夜间天气',parameters:{city:'广州'},collection:{selection_mode:'full_page'}},output:{supported:true,answer:'广州夜间23°C',scope:'当日预报',missing:[]},diagnostics:{},replay:[]}};
+ const {page:p,context}=await pageFor('zh','light',1440,{...data,calls:[],search:'?stage='+span.span_id});try{await p.getByText('平台直接读取完整网页正文后核对回答。',{exact:true}).waitFor();assert.equal(await p.locator('.stage-list [data-stage=site_collect]').count(),0);}finally{await context.close();}
+});

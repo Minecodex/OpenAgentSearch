@@ -4,6 +4,114 @@ import type { $defs } from "./management-$defs";
 import type { operations } from "./management-operations";
 import type { WithRequired } from "./management-WithRequired";
 export interface paths {
+    "/admin/v1/site-pages/{key}/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取网页查询脚本、可信参数契约和诊断。 */
+        get: operations["getPublicSiteNode"];
+        /** 检查 JavaScript 与契约后保存脚本，业务验收由作者负责。 */
+        put: operations["savePublicSiteNode"];
+        post?: never;
+        /** 移除查询脚本并停用网页。 */
+        delete: operations["removePublicSiteNode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-pages/{key}/node-task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 下载本站完整单文件 skill.md */
+        get: operations["exportPublicSiteNodeTask"];
+        put?: never;
+        /** 下载本站完整单文件 skill.md */
+        post: operations["preparePublicSiteNodeTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/site-pages/{key}/node-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a complete natural-language trial or parameter-only developer diagnostic */
+        post: operations["testPublicSiteNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-pages/{key}/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取网页查询脚本、可信参数契约和诊断。 */
+        get: operations["getProjectSiteNode"];
+        /** 检查 JavaScript 与契约后保存脚本，业务验收由作者负责。 */
+        put: operations["saveProjectSiteNode"];
+        post?: never;
+        /** 移除查询脚本并停用网页。 */
+        delete: operations["removeProjectSiteNode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-pages/{key}/node-task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 下载本站完整单文件 skill.md */
+        get: operations["exportProjectSiteNodeTask"];
+        put?: never;
+        /** 下载本站完整单文件 skill.md */
+        post: operations["prepareProjectSiteNodeTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/projects/{project}/site-pages/{key}/node-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a complete natural-language trial or parameter-only developer diagnostic */
+        post: operations["testProjectSiteNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/projects/{project}/site-tasks/{task}/assist": {
         parameters: {
             query?: never;

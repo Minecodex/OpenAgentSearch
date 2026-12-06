@@ -1,5 +1,6 @@
 mod completion;
-mod repair;
+mod node_skill;
+mod nodes;
 mod tasks;
 use crate::{
     App,
@@ -63,7 +64,9 @@ async fn update_settings(
 }
 
 fn resources() -> Router<App> {
-    let mut router = tasks::router().route("/site-catalog", get(catalog));
+    let mut router = tasks::router()
+        .merge(nodes::router())
+        .route("/site-catalog", get(catalog));
     for kind in ["categories", "pages", "accounts"] {
         router = router
             .route(&format!("/site-{kind}"), get(list).post(create))

@@ -149,6 +149,15 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
             .await?;
         return Ok(json!({"allowed":true}));
     }
+    if call.action == "task_progress" {
+        if !administration {
+            return Err(missing());
+        }
+        return providers
+            .repo
+            .site_task_progress(pid, call.request, &call.input["progress"])
+            .await;
+    }
     if call.action == "flow_load" {
         return providers
             .repo
@@ -160,6 +169,21 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
                 administration,
             )
             .await;
+    }
+    if call.action == "node_load" {
+        return providers
+            .repo
+            .site_node_load(
+                pid,
+                call.input["page_id"]
+                    .as_str()
+                    .ok_or_else(|| Error::invalid("page_id"))?,
+                administration,
+            )
+            .await;
+    }
+    if call.action == "node_result" {
+        return providers.repo.site_node_result(pid, call.input).await;
     }
     if call.action == "flow_failure" && !administration {
         return providers
@@ -213,6 +237,21 @@ pub async fn operate(providers: &Providers, call: SiteInvocation<'_>) -> Result<
         authorize_handle(providers, pid, handle).await?;
     }
     let input = call.input["input"].clone();
+    if call.action == "node_op" {
+        let page = providers
+            .repo
+            .visible_site_resource(
+                pid,
+                "pages",
+                handle["page_id"]
+                    .as_str()
+                    .ok_or_else(|| Error::invalid("page_id"))?,
+            )
+            .await?;
+        let mut input = input;
+        input["origins"] = page["allowed_origins"].clone();
+        return worker(providers, handle, "node_op", input, remaining).await;
+    }
     if call.action.starts_with("auth_")
         && (handle["manual"] != true
             || !handle["account_id"].is_string()

@@ -19,7 +19,7 @@ function oasSiteVerifiedEvidence(args) {
   return evidence;
 }
 
-const oasSiteArchiveSkip = 'script,style,noscript,template,base,meta,link,form,input,textarea,select,option,button,dialog,[role=dialog],[role=textbox],[contenteditable]:not([contenteditable=false])';
+const oasSiteArchiveSkip = 'script,style,noscript,template,base,meta,link,form,input,textarea,select,option,button,dialog,[role=dialog],[role=textbox],[data-private],[contenteditable]:not([contenteditable=false])';
 const oasSiteArchiveGraphics = 'iframe,frame,object,embed,canvas,video,audio,svg,math';
 const oasSiteStaticTags = new Set('html head title body header footer main nav article section aside h1 h2 h3 h4 h5 h6 div span p br hr a img picture figure figcaption time address table thead tbody tfoot th tr td col colgroup caption ul ol li dl dt dd pre code blockquote b i strong em small sup sub mark del u s ruby rt rp details summary'.split(' '));
 // Build both the archive and the ordinary HTML reader input from rendered

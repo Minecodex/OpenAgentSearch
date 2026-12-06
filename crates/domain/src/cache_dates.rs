@@ -224,6 +224,24 @@ pub(crate) fn constraints(text: &str) -> BTreeSet<String> {
                 return false;
             }
             let raw = m.as_str().trim();
+            let before = &text[..m.start()];
+            let following = &text[m.end()..];
+            // Chinese word compounds can contain a relative-day token:
+            // 说明天气, 当前天气 and 今后天气 do not request a calendar day.
+            if following.starts_with('气')
+                && before
+                    .chars()
+                    .next_back()
+                    .is_some_and(|previous| match raw {
+                        "明天" => "说表声注证阐讲".contains(previous),
+                        "前天" => "目此当之以".contains(previous),
+                        "后天" => "今以之日往".contains(previous),
+                        "今天" => previous == '如',
+                        _ => false,
+                    })
+            {
+                return false;
+            }
             if raw.bytes().next().is_some_and(|c| c.is_ascii_digit()) && raw.contains('.') {
                 let parts = raw.split('.').collect::<Vec<_>>();
                 if parts.len() == 2 && parts[0].len() < 4 {
@@ -238,8 +256,6 @@ pub(crate) fn constraints(text: &str) -> BTreeSet<String> {
                 }
             }
             // Avoid extracting a year from a model identifier such as HP 2000-2302tu.
-            let following = &text[m.end()..];
-            let before = &text[..m.start()];
             !before
                 .chars()
                 .next_back()
@@ -261,6 +277,20 @@ pub(crate) fn constraints(text: &str) -> BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn weather_word_compounds_are_not_calendar_conditions() {
+        for query in [
+            "说明天气、气温与风力",
+            "查看当前天气",
+            "目前天气如何",
+            "今后天气",
+            "注明天气现象",
+        ] {
+            assert!(constraints(query).is_empty(), "{query}");
+        }
+        assert_eq!(constraints("说明明天天气"), constraints("明天"));
+        assert_eq!(constraints("说明明天的气温"), constraints("明天"));
+    }
     #[test]
     fn dotted_releases_are_typed_separately_from_calendar_dates() {
         for sample in [

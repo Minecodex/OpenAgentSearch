@@ -155,11 +155,20 @@ impl Repository {
                 .execute(&mut *tx)
                 .await
                 .map_err(|_| Error::internal())?;
+            let call_span = execution
+                .calls
+                .iter()
+                .find(|c| c["call_id"] == material["call_id"])
+                .map(|c| c["span_id"].clone());
             for span in &mut execution.spans {
                 let cached = material["cache"].is_object();
                 if (cached
                     && span["diagnostics"]["cache_lookup_id"] == material["cache"]["lookup_id"])
-                    || (!cached && span["diagnostics"]["call_id"] == material["call_id"])
+                    || (!cached
+                        && (span["diagnostics"]["call_id"] == material["call_id"]
+                            || call_span
+                                .as_ref()
+                                .is_some_and(|id| *id == span["span"]["span_id"])))
                 {
                     span["replay"]
                         .as_array_mut()
@@ -241,6 +250,10 @@ impl Repository {
         object
             .entry("incomplete_reasons")
             .or_insert_with(|| json!([]));
+        self.site_history_check(id).await?;
+        if let Some(spans) = payload["spans"].as_array_mut() {
+            self.link_recorded_webpages(id, spans).await?;
+        }
         self.site_history_check(id).await?;
         Ok(payload)
     }
@@ -346,10 +359,41 @@ impl Repository {
         Ok(result)
     }
     pub async fn span(&self, request: &str, span: &str) -> Result<Value> {
-        let result=sqlx::query_scalar("SELECT s FROM requests r CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.payload->'spans','[]'::jsonb)) s WHERE r.id=$1 AND r.expires_at>statement_timestamp() AND s->'span'->>'span_id'=$2 LIMIT 1")
+        let mut result: Value=sqlx::query_scalar("SELECT s FROM requests r CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.payload->'spans','[]'::jsonb)) s WHERE r.id=$1 AND r.expires_at>statement_timestamp() AND s->'span'->>'span_id'=$2 LIMIT 1")
             .bind(Uuid::parse_str(request).map_err(|_|missing())?).bind(span).fetch_optional(&self.pool).await.map_err(|_|Error::internal())?.ok_or_else(missing)?;
         self.site_history_check(request).await?;
+        self.link_recorded_webpages(request, std::slice::from_mut(&mut result))
+            .await?;
+        self.site_history_check(request).await?;
         Ok(result)
+    }
+    async fn link_recorded_webpages(&self, request: &str, spans: &mut [Value]) -> Result<()> {
+        let ids: Vec<_> = spans
+            .iter()
+            .filter_map(|s| s["span"]["span_id"].as_str().map(str::to_owned))
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let recorded = sqlx::query("SELECT m.body,c.body->>'span_id' AS span_id FROM materials m JOIN endpoint_calls c ON c.id=m.call_id AND c.request_id=m.request_id JOIN requests r ON r.id=m.request_id WHERE m.request_id=$1 AND r.expires_at>statement_timestamp() AND c.expires_at>statement_timestamp() AND m.body->>'kind'='webpage' AND c.body->>'span_id'=ANY($2) ORDER BY m.material_id")
+            .bind(Uuid::parse_str(request).map_err(|_|missing())?).bind(ids).fetch_all(&self.pool).await.map_err(|_|Error::internal())?;
+        for row in recorded {
+            let material: Value = row.get("body");
+            let span_id: String = row.get("span_id");
+            if let Some(span) = spans.iter_mut().find(|s| s["span"]["span_id"] == span_id) {
+                if !span["replay"].is_array() {
+                    span["replay"] = json!([]);
+                }
+                let replay = span["replay"].as_array_mut().unwrap();
+                if !replay
+                    .iter()
+                    .any(|m| m["material_id"] == material["material_id"])
+                {
+                    replay.push(material);
+                }
+            }
+        }
+        Ok(())
     }
 }
 fn execution_summary(op: &str, calls: &[Value], e: &Value) -> Value {

@@ -159,8 +159,25 @@ fn planned_queries(input: &Value) -> Value {
             object(&[
                 ("capability_id", enumeration(vec![cap["id"].clone()])),
                 ("mode", enumeration(vec![cap["mode"].clone()])),
-                ("parameters", bound_entries(&cap["inputs"], true)),
-                ("constraints", bound_entries(&cap["checks"], false)),
+                (
+                    "parameters",
+                    if cap["validation"] == "platform_collection" {
+                        let mut fields = bound_entries(&cap["inputs"], false);
+                        fields["minItems"] =
+                            json!(cap["required_inputs"].as_array().map_or(0, Vec::len));
+                        fields
+                    } else {
+                        bound_entries(&cap["inputs"], true)
+                    },
+                ),
+                (
+                    "constraints",
+                    if cap["validation"] == "platform_collection" {
+                        entries(scalar())
+                    } else {
+                        bound_entries(&cap["checks"], false)
+                    },
+                ),
                 ("requested_outputs", array(text())),
             ])
         })
@@ -200,6 +217,94 @@ pub(super) fn plan_parameters(input: &Value) -> Value {
 
 pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
     let success = match task {
+        "site_collect" => {
+            let refs = input["observation"]["regions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| r["ref"].clone())
+                .collect::<Vec<_>>();
+            let mut selected = array(enumeration(refs));
+            selected["minItems"] = json!(1);
+            selected["maxItems"] = json!(20);
+            selected["uniqueItems"] = json!(true);
+            object(&[
+                ("region_refs", selected),
+                (
+                    "max_records",
+                    nullable(json!({"type":"integer","minimum":1,"maximum":500})),
+                ),
+                ("reason", text()),
+            ])
+        }
+        "site_answer" => {
+            let refs = input["documents"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| r["id"].clone())
+                .collect::<Vec<_>>();
+            let citations = array(enumeration(refs));
+            let conditions = input["constraints"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(key, value)| {
+                    let kind = if value.is_string() {
+                        "string"
+                    } else if value.is_boolean() {
+                        "boolean"
+                    } else {
+                        "number"
+                    };
+                    object(&[
+                        ("field", enumeration(vec![json!(key)])),
+                        ("value", json!({"type":kind,"enum":[value]})),
+                        ("source_ids", citations.clone()),
+                    ])
+                })
+                .collect::<Vec<_>>();
+            let mut checks = array(if conditions.is_empty() {
+                object(&[
+                    ("field", text()),
+                    ("value", scalar()),
+                    ("source_ids", citations.clone()),
+                ])
+            } else {
+                json!({"anyOf":conditions})
+            });
+            checks["maxItems"] = json!(
+                input["constraints"]
+                    .as_object()
+                    .map_or(0, serde_json::Map::len)
+            );
+            let wanted = input["requested_outputs"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let mut outputs = array(object(&[
+                (
+                    "name",
+                    if wanted.is_empty() {
+                        text()
+                    } else {
+                        enumeration(wanted.clone())
+                    },
+                ),
+                ("source_ids", citations.clone()),
+            ]));
+            outputs["maxItems"] = json!(wanted.len());
+            object(&[
+                ("supported", boolean()),
+                ("answer", text()),
+                ("citations", citations.clone()),
+                ("conditions", checks),
+                ("outputs", outputs),
+                ("missing", array(text())),
+                ("empty", boolean()),
+                ("scope", text()),
+            ])
+        }
         "site_understand" => object(&[
             ("category_ids", array(text())),
             (

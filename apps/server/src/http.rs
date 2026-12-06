@@ -104,7 +104,11 @@ pub async fn api_errors(headers: HeaderMap, mut request: Request, next: Next) ->
             .headers()
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("application/json"))
+            .is_some_and(|v| {
+                v.starts_with("application/json")
+                    || response.status().is_success()
+                        && (v == "application/zip" || v.starts_with("text/markdown"))
+            })
     {
         let error = if response.status() == StatusCode::METHOD_NOT_ALLOWED {
             Error::new(

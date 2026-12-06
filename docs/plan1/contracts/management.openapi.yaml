@@ -1,6 +1,18 @@
 openapi: 3.1.0
 info: {title: OpenAgentSearch 管理与健康 API, version: 1.0.0-draft}
 paths:
+  /admin/v1/site-pages/{key}/node:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}~1node'
+  /admin/v1/site-pages/{key}/node-task:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}~1node-task'
+  /admin/v1/site-pages/{key}/node-test:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1site-pages~1{key}~1node-test'
+  /admin/v1/projects/{project}/site-pages/{key}/node:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}~1node'
+  /admin/v1/projects/{project}/site-pages/{key}/node-task:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}~1node-task'
+  /admin/v1/projects/{project}/site-pages/{key}/node-test:
+    $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-pages~1{key}~1node-test'
   /admin/v1/projects/{project}/site-tasks/{task}/assist:
     $ref: './site.openapi.yaml#/paths/~1admin~1v1~1projects~1{project}~1site-tasks~1{task}~1assist'
   /admin/v1/projects/{project}/site-tasks/{task}/assist/pause:

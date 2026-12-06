@@ -34,6 +34,28 @@ pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
     if let Some(inherited) = page["target_constraints"].as_object() {
         values.extend(inherited.clone());
     }
+    if page["capabilities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|offer| {
+            offer["id"] == query["capability_id"] && offer["validation"] == "platform_collection"
+        })
+    {
+        for (field, value) in plan_parameters(page, query)?
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            if values
+                .get(field)
+                .is_some_and(|condition| condition != value)
+            {
+                return Err(Error::invalid(field));
+            }
+            values.entry(field.clone()).or_insert_with(|| value.clone());
+        }
+    }
     if let Some(day) = page["reference_date"].as_str() {
         let date_fields: Vec<_> = page["fields"]
             .as_array()
@@ -72,6 +94,8 @@ pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
             }
         } else if let [field] = date_fields.as_slice() {
             Some(*field)
+        } else if page["node"].is_object() || page["_node_override"].is_object() {
+            Some("date")
         } else {
             None
         };
@@ -289,6 +313,8 @@ impl Run<'_> {
                 }
                 page["allow_learning"] = json!(
                     allow_learning
+                        && !page["node"].is_object()
+                        && !page["_node_override"].is_object()
                         && (page["_flow_force"] == true
                             || page["capabilities"]
                                 .as_array()
@@ -301,6 +327,20 @@ impl Run<'_> {
         let mut start = 0;
         while start < pages.len() {
             let mut end = (start + 16).min(pages.len());
+            // Query modules have one host-bound entrypoint and page-specific
+            // input types. Keep their model plan page-local for both callers.
+            if let Some(offset) = pages[start..end].iter().position(|p| {
+                p["capabilities"].as_array().is_some_and(|ops| {
+                    ops.iter()
+                        .any(|op| op["validation"] == "platform_collection")
+                })
+            }) {
+                end = if offset == 0 {
+                    start + 1
+                } else {
+                    start + offset
+                };
+            }
             let input = loop {
                 let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"],"capabilities":p["capabilities"],"reference_date":day,"target_constraints":target["constraints"],"allow_learning":p["allow_learning"]})).collect::<Vec<_>>();
                 let input = json!({"query":question,"target":target,"pages":descriptors,"reference_date":day,"allow_learning":pages[start..end].iter().any(|p|p["allow_learning"]==true)});
@@ -329,6 +369,18 @@ impl Run<'_> {
                 self.site_note(
                     json!({"page_id":page["id"],"title":page["name"],"decision":planned}),
                 );
+                if planned["applicable"] == false
+                    && pages.len() == 1
+                    && matches!(
+                        self.snapshot.site_execution,
+                        oas_domain::SiteExecution::Administration { .. }
+                    )
+                    && (page["node"].is_object() || page["_node_override"].is_object())
+                {
+                    let mut error = sites::failed("SITE_QUERY_UNSUPPORTED");
+                    error.details = Box::new(json!({"reason":planned["reason"],"query":question}));
+                    return Err(error);
+                }
                 for query in planned["queries"].as_array().unwrap() {
                     let parameters = plan_parameters(page, query)?;
                     let constraints = query_constraints(page, query)?;
@@ -379,6 +431,14 @@ impl Run<'_> {
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         if self.snapshot.project.model_endpoint_id.is_none() {
+            if pages.iter().all(|page| {
+                page["node"]["builtin"] == true
+                    && page["protected"] != true
+                    && page["account_id"].is_null()
+            }) {
+                self.site_note(json!({"builtin_nodes":"generation_model_not_configured"}));
+                return Ok(None);
+            }
             self.site_note(json!({"classification_error":"MODEL_NOT_CONFIGURED"}));
             return Err(Error::new(
                 "MODEL_NOT_CONFIGURED",
@@ -583,7 +643,11 @@ impl Run<'_> {
                     let body = verified_text(&value["result"]);
                     let result_url = verified_url(&page, &value["result"]);
                     let title = verified_title(&page, &value["result"]);
-                    let article = Article::plain_text(&title, &body)?;
+                    let article = if value["node"].is_object() {
+                        Article::markdown(&title, &body)?
+                    } else {
+                        Article::plain_text(&title, &body)?
+                    };
                     let call = value["call_id"].as_str().unwrap_or("").to_owned();
                     hits.push(Hit {
                         url: result_url,
@@ -691,6 +755,16 @@ impl Run<'_> {
     }
 }
 pub(super) fn verified_url(page: &Value, result: &Value) -> String {
+    if matches!(
+        result["validation"]["business"].as_str(),
+        Some("script_author" | "platform_model" | "not_assessed")
+    ) && let Some(url) = result["url"].as_str().and_then(|s| url::Url::parse(s).ok())
+        && ["http", "https"].contains(&url.scheme())
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        return url.to_string();
+    }
     result["url"]
         .as_str()
         .or(result["final_url"].as_str())
@@ -716,7 +790,11 @@ impl Run<'_> {
         let url = verified_url(page, result);
         let title = verified_title(page, result);
         let body = verified_text(result);
-        let article = if page["target_url"].is_string() && page["query_mode"] == "read" {
+        let article = if page["target_url"].is_string() && page["query_mode"] == "read"
+            || matches!(
+                result["validation"]["business"].as_str(),
+                Some("script_author" | "platform_model" | "not_assessed")
+            ) {
             Article::markdown(&title, &body).or_else(|_| Article::plain_text(&title, &body))
         } else {
             Article::plain_text(&title, &body)
@@ -809,6 +887,17 @@ mod tests {
 #[cfg(test)]
 mod preservation_tests {
     use super::*;
+    #[test]
+    fn query_module_inputs_remain_conditions_even_if_the_model_only_checks_the_search_mode() {
+        let page = json!({"fields":[{"key":"query","label":"Query","type":"text","required":true,"choices":[]}],"capabilities":[{"id":"module","validation":"platform_collection"}]});
+        let mut query = json!({"capability_id":"module","parameters":{"query":"Apple"},"constraints":{"mode":"fulltext"}});
+        assert_eq!(
+            query_constraints(&page, &query).unwrap(),
+            json!({"query":"Apple","mode":"fulltext"})
+        );
+        query["constraints"]["query"] = json!("Microsoft");
+        assert!(query_constraints(&page, &query).is_err());
+    }
     #[test]
     fn only_an_implicit_country_proven_by_the_place_resolver_and_every_entry_is_used_for_routing_alone()
      {

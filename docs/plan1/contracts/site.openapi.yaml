@@ -2373,6 +2373,670 @@
           }
         }
       }
+    },
+    "/admin/v1/site-pages/{key}/node": {
+      "get": {
+        "operationId": "getPublicSiteNode",
+        "summary": "读取网页查询脚本、可信参数契约和诊断。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SiteNodeDocument"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "savePublicSiteNode",
+        "summary": "检查 JavaScript 与契约后保存脚本，业务验收由作者负责。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteNodeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SitePage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removePublicSiteNode",
+        "summary": "移除查询脚本并停用网页。",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SitePage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-pages/{key}/node-task": {
+      "get": {
+        "operationId": "exportPublicSiteNodeTask",
+        "summary": "下载本站完整单文件 skill.md",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "preparePublicSiteNodeTask",
+        "summary": "下载本站完整单文件 skill.md",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteNodeTaskOptions"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/site-pages/{key}/node-test": {
+      "post": {
+        "operationId": "testPublicSiteNode",
+        "summary": "Run a complete natural-language trial or parameter-only developer diagnostic",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteNodeTestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SiteTask"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-pages/{key}/node": {
+      "get": {
+        "operationId": "getProjectSiteNode",
+        "summary": "读取网页查询脚本、可信参数契约和诊断。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SiteNodeDocument"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveProjectSiteNode",
+        "summary": "检查 JavaScript 与契约后保存脚本，业务验收由作者负责。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteNodeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SitePage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeProjectSiteNode",
+        "summary": "移除查询脚本并停用网页。",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SitePage"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-pages/{key}/node-task": {
+      "get": {
+        "operationId": "exportProjectSiteNodeTask",
+        "summary": "下载本站完整单文件 skill.md",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      },
+      "post": {
+        "operationId": "prepareProjectSiteNodeTask",
+        "summary": "下载本站完整单文件 skill.md",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteNodeTaskOptions"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "包含 Skill、SDK、固定契约、样例与真实试查 CLI 的 ZIP。",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
+    },
+    "/admin/v1/projects/{project}/site-pages/{key}/node-test": {
+      "post": {
+        "operationId": "testProjectSiteNode",
+        "summary": "Run a complete natural-language trial or parameter-only developer diagnostic",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteNodeTestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "操作结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SiteTask"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/SiteErrorResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2553,7 +3217,8 @@
               "type": "string",
               "format": "uri"
             },
-            "maxItems": 20
+            "maxItems": 20,
+            "description": "精确导航 origin。公开网页允许 HTTP 或 HTTPS；受保护网页仅允许 HTTPS。不含路径、通配符或用户信息，目标仍需通过出口校验。"
           },
           "expected_version": {
             "type": "integer",
@@ -2763,7 +3428,7 @@
           "enabled": {
             "type": "boolean",
             "default": false,
-            "description": "网页仅在已验证流程可用且管理员允许时启用。初次接入、修复和需要人工登录时不可选入业务查询。"
+            "description": "管理员允许且脚本契约有效或已有已验证流程时可用于业务查询。脚本的业务正确性由作者验收。"
           },
           "allowed_origins": {
             "type": "array",
@@ -2771,7 +3436,8 @@
               "type": "string",
               "format": "uri"
             },
-            "maxItems": 20
+            "maxItems": 20,
+            "description": "精确导航 origin。公开网页允许 HTTP 或 HTTPS；受保护网页仅允许 HTTPS。不含路径、通配符或用户信息，目标仍需通过出口校验。"
           },
           "method": {
             "type": [
@@ -2838,6 +3504,9 @@
           },
           "flow": {
             "$ref": "#/components/schemas/SiteWorkflow"
+          },
+          "node": {
+            "$ref": "#/components/schemas/SiteQueryNodeSummary"
           }
         },
         "required": [
@@ -2895,8 +3564,8 @@
               "null"
             ],
             "additionalProperties": true,
-            "description": "任务结果。试查的 queries 保留每组参数、核验结果或 error；partial 表示部分成功，verified 仅在全部组通过时为 true。",
-            "x-description-en": "Task result. Trial queries retain each parameter group and its verified result or error; partial marks mixed outcomes, and verified is true only when all groups pass."
+            "description": "任务结果。试查的 queries 保留每组参数、核验结果或 error；partial 表示部分成功，verified 仅在全部组通过时为 true。查询脚本试用进度 phase 为 executing、collecting、selecting（按需AI选区）或 answering。",
+            "x-description-en": "Task result. Trial queries retain each parameter group and its verified result or error; partial marks mixed outcomes, and verified is true only when all groups pass. Query-node progress phase is executing, collecting, selecting (conditional AI region selection), or answering."
           },
           "error": {
             "type": [
@@ -3104,6 +3773,15 @@
             "type": "boolean",
             "default": false,
             "description": "忽略已有流程，重新学习并独立重放核验。"
+          },
+          "node_source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "expected_page_version": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [],
@@ -3594,6 +4272,344 @@
           "verified_at",
           "attempts"
         ]
+      },
+      "SiteQueryNodeSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "sha256",
+          "sdk_version",
+          "state",
+          "description",
+          "requested_outputs",
+          "samples",
+          "authoring_status",
+          "contract_validation",
+          "business_validation",
+          "builtin",
+          "can_enable",
+          "can_trial",
+          "trial",
+          "last_trial",
+          "sample_queries"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "sdk_version": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Saved SDK version; older versions may be shown as stale."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending_trial",
+              "testing",
+              "trial_passed",
+              "failed",
+              "needs_login",
+              "stale"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "requested_outputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "maxItems": 32
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "maxItems": 8
+          },
+          "authoring_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "blocked",
+              "incomplete",
+              "unverified"
+            ]
+          },
+          "contract_validation": {
+            "type": "string",
+            "const": "valid"
+          },
+          "business_validation": {
+            "type": "string",
+            "const": "platform_model"
+          },
+          "last_run": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "builtin": {
+            "type": "boolean"
+          },
+          "can_enable": {
+            "type": "boolean"
+          },
+          "can_trial": {
+            "type": "boolean"
+          },
+          "trial": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "last_trial": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "request_id",
+              "error_code",
+              "finished_at"
+            ],
+            "properties": {
+              "state": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "error_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finished_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "sample_queries": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        }
+      },
+      "SiteNodeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_version",
+          "source"
+        ],
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "sdk_version": {
+            "type": "string",
+            "const": "oas-browser-v2"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "requested_outputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "samples": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "authoring_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "blocked",
+              "incomplete",
+              "unverified"
+            ],
+            "default": "unverified"
+          },
+          "sample_queries": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        }
+      },
+      "SiteNodeTaskOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "requested_outputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "samples": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "sample_queries": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        }
+      },
+      "SiteNodeTestInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_version"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "current_time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "region": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "query"
+            ],
+            "not": {
+              "required": [
+                "parameters"
+              ]
+            }
+          },
+          {
+            "required": [
+              "parameters"
+            ],
+            "not": {
+              "required": [
+                "query"
+              ]
+            }
+          }
+        ],
+        "description": "Natural-language query runs planning, the query-only JS, programmatic whole-page collection and one grounded verification/answer call. AI region selection is added only if readable Unicode text/Markdown exceeds 100000 characters or the complete answer request exceeds the configured tokenizer/input/context budget after output reservation. Trial progress phase is executing, collecting, selecting (only when needed), or answering. Only a saved-source natural-language trial may grant activation. parameters selects developer debugging; source selects a draft and never grants activation. The same capability scope is carried through planning, collection and answering; result.collection.capability_scope records it. Region row counts and region timestamps retain their local meaning."
+      },
+      "SiteNodeDocument": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "page",
+          "node"
+        ],
+        "properties": {
+          "page": {
+            "$ref": "#/components/schemas/SitePage"
+          },
+          "node": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "当前脚本源码、可信契约、作者声明和最近运行诊断。只有同归属的管理会话可读取。"
+          }
+        }
       }
     },
     "responses": {
@@ -4514,7 +5530,14 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/SiteTaskInput"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SiteTaskInput"
+                },
+                {
+                  "required": ["page_id", "query"]
+                }
+              ]
             }
           }
         }

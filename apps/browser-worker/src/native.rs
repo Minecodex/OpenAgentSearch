@@ -40,8 +40,8 @@ fn extension(storage: &Value) -> Result<Vec<u8>> {
     let manifest = json!({"manifest_version":2,"name":"OpenAgentSearch browser controller","version":"1.0.0",
         "browser_specific_settings":{"gecko":{"id":EXTENSION}},
         "permissions":["nativeMessaging","tabs","contextualIdentities","cookies","webRequest","webRequestBlocking","<all_urls>"],
-        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","site-freshness.js","site-background.js","background.js"]},
-        "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","site-dom.js","site-auth.js","site-freshness.js","site-archive.js","content.js"],"run_at":"document_start"}]});
+        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","site-freshness.js","query-node-pure.js","site-background.js","background.js"]},
+        "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","site-dom.js","site-auth.js","site-freshness.js","site-archive.js","query-node.js","content.js"],"run_at":"document_start"}]});
     let files = [
         ("manifest.json", manifest.to_string()),
         (
@@ -70,6 +70,11 @@ fn extension(storage: &Value) -> Result<Vec<u8>> {
             include_str!("native/site-freshness.js").into(),
         ),
         ("site-dom.js", include_str!("native/site-dom.js").into()),
+        ("query-node.js", include_str!("native/query-node.js").into()),
+        (
+            "query-node-pure.js",
+            include_str!("native/query-node-pure.js").into(),
+        ),
         ("site-auth.js", include_str!("native/site-auth.js").into()),
         (
             "site-archive.js",

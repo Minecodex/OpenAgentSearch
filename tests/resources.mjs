@@ -5,7 +5,11 @@ import {resolve} from 'node:path';
 
 export const cargoJobs=1;
 export const resourceParent='/oas-dev-budget';
-export const imageBuilder='oas-low-resource';
+export function builderName(value=process.env.OAS_IMAGE_BUILDER||'oas-low-resource'){
+ if(!/^oas-[a-z0-9][a-z0-9-]{0,55}$/.test(value))throw Error('Invalid bounded image builder name');
+ return value;
+}
+export const imageBuilder=builderName();
 const sharedTaskLimit=1536;
 const rust='rust:1.97.1-slim-bookworm';
 const roles={build:['1.5','3g',512],api:['0.75','768m',256],browser:['1.5','2g',1024],db:['0.5','384m',256],index:['0.5','256m',128],hot:['0.25','64m',128],objects:['0.5','256m',256],web:['0.25','64m',128]};

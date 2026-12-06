@@ -9,9 +9,11 @@ const verbs: Record<string, [string, string]> = {
   submit: ["提交查询", "Submit search"], navigate: ["访问网页", "Open page"],
   read: ["读取", "Read"], scroll: ["滚动", "Scroll"], finish: ["提取结果", "Extract results"],
   choose: ["选择候选项", "Choose suggestion"], expand: ["展开", "Expand"], next: ["翻页", "Next page"],
+  goto: ["访问网页", "Open page"], inspect: ["观察页面", "Inspect page"], type: ["输入文本", "Type text"],
+  wait: ["等待", "Wait"], waitFor: ["等待页面条件", "Wait for page condition"], press: ["按键", "Press key"], url: ["读取地址", "Read URL"],
 };
 function actionName(action: TraceObject, t: Translate) {
-  const name = str(action.action);
+  const name = str(action.action) || str(action.method);
   const key = name === "click" && Object.hasOwn(verbs, str(action.purpose)) ? str(action.purpose) : name;
   return Object.hasOwn(verbs, key) ? t(...verbs[key]) : key || t("未记录动作", "Action not recorded");
 }
@@ -25,13 +27,15 @@ export function ActionList({ value, observation }: { value: unknown; observation
   const actions = Array.isArray(value) ? rows(value) : isObject(value) ? [value] : [];
   return <div className="trace-action-list"><TraceList items={actions}>{(action, i) => {
     const node = recordedNode(observation, action.ref);
-    const target = str(action.label) || nodeName(node) || str(action.url) || str(action.ref);
+    const argument = Array.isArray(action.args) ? action.args[0] : null;
+    const target = str(action.label) || str(object(action.control).label) || nodeName(node) || str(action.url) || str(action.ref) || str(argument) || str(object(argument).label) || str(object(argument).text) || str(object(argument).css);
+    const value = action.actual_value ?? action.value ?? (["fill", "type", "press", "select"].includes(str(action.method)) && Array.isArray(action.args) ? action.args[1] : null);
     return <div className="trace-action-row">
       {actions.length > 1 && <span className="trace-index">{i + 1}</span>}
       <strong>{actionName(action, t)}</strong>
       {target && <span className="trace-action-target">{target}</span>}
-      {action.value != null && <span className="trace-action-value">
-        {node?.type === "password" ? t("已隐藏", "Hidden") : <StageData value={action.value}/>}</span>}
+      {value != null && <span className="trace-action-value">
+        {node?.type === "password" ? t("已隐藏", "Hidden") : <StageData value={value}/>}</span>}
     </div>;
   }}</TraceList></div>;
 }

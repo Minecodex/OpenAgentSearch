@@ -334,7 +334,8 @@ test('ordinary browser cards remain distinct from AI answers in every locale and
  const searchPayload=cardTrace.payloads.find(payload=>payload.span.stage==='search'&&payload.output?.cards?.length&&payload.output?.search_readiness);
  assert.ok(searchPayload,JSON.stringify(cardTrace.calls.map(call=>({stage:call.stage,status:call.status,code:call.error_code}))));
  assert.ok(searchPayload.output.search_readiness);
- await (await import('node:fs/promises')).writeFile('artifacts/material-readiness/ui-card-trace.json',JSON.stringify(cardTrace,null,2));
+ const files=await import('node:fs/promises');await files.mkdir('artifacts/material-readiness',{recursive:true});
+ await files.writeFile('artifacts/material-readiness/ui-card-trace.json',JSON.stringify(cardTrace,null,2));
  const result=await business(made,'summary',{query:'live-value-weather-card'});await recorded(result.request_id);
  assert.ok(result.data.sources[0].url.includes('/search?')||result.data.sources[0].url.includes('/s?'));
  const calls=(await admin('endpoint-calls?request_id='+result.request_id)).items;assert.equal(calls.filter(call=>call.kind==='reader').length,0);

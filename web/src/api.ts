@@ -79,3 +79,17 @@ export async function collectPath(path:string, observePage?: (items: readonly En
 export function write(path: string, body: Entity, method = "POST") {
   return api(path, { method, body: JSON.stringify(body) });
 }
+export async function download(path: string, body?: Entity): Promise<Blob> {
+  const response = await fetch(path, {
+    method: body ? "POST" : "GET",
+    credentials: "same-origin",
+    headers: { "Accept-Language": language, ...(body ? { "Content-Type": "application/json", "X-CSRF-Token": csrf } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!response.ok) {
+    const result: Envelope = await response.json();
+    if (response.status === 401) window.dispatchEvent(new Event("oas-session-expired"));
+    throw new ApiError(response.status, result.error?.code || "HTTP_ERROR", result.error?.message || response.statusText, result.error?.details);
+  }
+  return response.blob();
+}

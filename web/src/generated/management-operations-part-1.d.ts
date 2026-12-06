@@ -4,6 +4,346 @@ import type { components } from "./management-components";
 import type { $defs } from "./management-$defs";
 import type { WithRequired } from "./management-WithRequired";
 export interface Part1 {
+    listEndpoint: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分页查询接入点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: {
+                            items: components["schemas"]["EndpointView"][];
+                            next_cursor: string | null;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    createEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndpointCreate"];
+            };
+        };
+        responses: {
+            /** @description 创建接入点 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["EndpointView"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    getEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取接入点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["EndpointView"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    updateEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndpointUpdate"];
+            };
+        };
+        responses: {
+            /** @description 更新接入点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["EndpointView"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    deleteEndpoint: {
+        parameters: {
+            query: {
+                expected_version: components["parameters"]["ExpectedVersion"];
+            };
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查引用并归档接入点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["Deleted"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    testEndpoint: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 测试已保存的接入点 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["TestResult"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    listProxy: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 分页查询VPN 代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: {
+                            items: components["schemas"]["ProxyView"][];
+                            next_cursor: string | null;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    createProxy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyCreate"];
+            };
+        };
+        responses: {
+            /** @description 创建VPN 代理 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["ProxyView"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    getProxy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 读取VPN 代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["ProxyView"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    updateProxy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyUpdate"];
+            };
+        };
+        responses: {
+            /** @description 更新VPN 代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["ProxyView"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    deleteProxy: {
+        parameters: {
+            query: {
+                expected_version: components["parameters"]["ExpectedVersion"];
+            };
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查引用并归档VPN 代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["Deleted"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
+    testProxy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["SameOriginHeader"];
+            };
+            path: {
+                id: components["parameters"]["ConfigId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 测试已保存的VPN 代理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEnvelope"] & {
+                        data?: components["schemas"]["TestResult"];
+                    };
+                };
+            };
+            default: components["responses"]["Failure"];
+        };
+    };
     listPool: {
         parameters: {
             query?: {

@@ -3,7 +3,7 @@ import { write } from "./api";
 import { useApp } from "./state";
 import { Dialog, Field, Notice, Select, Toggle } from "./ui";
 import { SiteCountry, SiteFields } from "./site-fields";
-import { SiteLoginOrigins } from "./site-login-origins";
+import { SiteLoginOrigins, SiteOrigins } from "./site-login-origins";
 import { sitePath, sitePageInput, siteAccountLabel, type SiteCatalog, type SiteField } from "./site-types";
 
 export function SiteEditor({
@@ -137,6 +137,7 @@ export function SiteEditor({
             {body.protected && (
               <SiteLoginOrigins value={body.login_origins} change={v => update("login_origins", v)} />
             )}
+            <SiteOrigins purpose="navigation" httpsOnly={body.protected} value={body.allowed_origins} change={value => update("allowed_origins", value)} />
             {body.protected && (
               <Select
                 label={t("绑定账号", "Bound account")}

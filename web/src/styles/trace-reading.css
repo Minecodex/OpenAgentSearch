@@ -55,3 +55,10 @@
 .trace-model-exchange .trace-reading { margin: 0; }
 .trace-score-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; padding: 6px 0; }
 .trace-score-row + .trace-score-row { border-top: 1px solid var(--line); }
+
+.trace-result-summary { min-width: 0; display: grid; gap: 10px; }
+.trace-result-summary > header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.trace-result-summary h3 { margin: 0; font-size: 15px; }
+.trace-result-summary .markdown { min-width: 0; overflow-wrap: anywhere; }
+.trace-material-action { margin: 8px 0 16px; }
+.trace-query-facts { padding: 12px 0; border-bottom: 1px solid var(--line); }

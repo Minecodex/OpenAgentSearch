@@ -29,6 +29,7 @@ export function MaterialPreview({
   const hasDocument = !historical && !projection && m.kind === "webpage" &&
     !!m.material_id && typeof m.body === "string" && m.body.length > 0 &&
     /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(m.media_type || "");
+  const missingSiteLayout = siteResult && !canReadLayout && !historical && /^site_archive_/.test(m.reason || "");
   const verified = m.material_role === "site_result" || siteResult;
   const formats: [string, string][] = [];
   if (canReadLayout) formats.push(["layout", t("网页原貌", "Page layout")]);
@@ -72,7 +73,11 @@ export function MaterialPreview({
         "网页原貌不可用，仍可查看已归档的 HTML 和 Markdown。",
         "Page layout unavailable. Archived HTML and Markdown are still available.",
       )}{" "}{layoutLoss}</p>}
-      {m.state !== "complete" && (
+      {missingSiteLayout && <p className="notice">{t(
+        "此记录未保存网页原貌，以下展示当时保存的正文。打开历史记录不会重新访问网站。",
+        "No page layout was saved for this record. The saved text is shown below; opening history does not revisit the website.",
+      )}{" "}{testOutcome(m.reason, t)}</p>}
+      {m.state !== "complete" && !missingSiteLayout && (
         <p className="notice">
           {t("材料不完整：", "Material incomplete: ")}
           {testOutcome(m.reason, t)}

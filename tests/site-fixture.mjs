@@ -19,6 +19,12 @@ export const expireSiteAccount=name=>expired.add(name);
 function model(input){
  if(input.tool_choice?.function?.name==='oas_query_page'){
   const data=JSON.parse(input.messages.find(m=>m.role==='user').content);
+  if(data.query_module){
+   const operation={id:'host-bound',mode:'query',validation:'platform_collection',inputs:data.page.fields.map(f=>f.key),required_inputs:data.required_inputs,checks:[],outputs:data.available_outputs};
+   const result=model({messages:[{role:'system',content:'受限网页检索组件：逐项判断全部给定网页'},{role:'user',content:JSON.stringify({query:data.query,pages:[{...data.page,id:'current',capabilities:[operation]}],_correction:data.correction})}]}).pages[0];
+   if(!result.applicable)return {unavailable:result.reason};
+   return result.queries.map(q=>({inputs:q.parameters,constraints:Object.entries(q.constraints).map(([key,value])=>({key,value})),requested_outputs:q.requested_outputs}));
+  }
   const capabilities=data.operations.map(op=>({...op,id:String(op.use)}));
   const fixturePage={...data.page,id:'current',capabilities};
   const planned=model({messages:[{role:'system',content:'受限网页检索组件：逐项判断全部给定网页'},
@@ -52,6 +58,22 @@ function model(input){
   return null;
  }
  let data;try{data=JSON.parse(input.messages.find(m=>m.role==='user').content);}catch{return {error:'bad input'};}
+ const taskName=input.tools?.[0]?.function?.name;
+ if(taskName==='oas_site_collect'){
+  if(data.query.includes('scope check')&&!data.capability_scope?.includes('Fixture city query'))return {error:'The operation scope was lost before collection'};
+  const regions=data.observation.regions||[],whole=regions.find(r=>r.text.includes('Query conditions:')&&(r.text.includes('Forecast value:')||r.text.includes('No results')));
+  return whole?{region_refs:[whole.ref],max_records:null,reason:'Read the complete fixture result, including conditions and value.'}:{error:'No actual query result region'};
+ }
+ if(taskName==='oas_site_answer'){
+  const text=data.documents.map(d=>d.markdown).join('\n'),source=data.documents.map(d=>d.id),expected=[data.parameters.city,data.parameters.date].filter(Boolean);
+  const link=text.match(/\[Forecast details\]\(([^)]+)\)/)?.[1],needsLink=data.query.includes('show the Forecast details link');
+  const actual=text.match(/Query conditions:\s*([^|\n]+)\s*\|\s*(\d{4}-\d{2}-\d{2})/);
+  const supported=expected.every(v=>text.includes(v))&&(!data.parameters.city||actual?.[1]?.trim()===data.parameters.city)&&(!data.parameters.date||actual?.[2]===data.parameters.date)&&(text.includes('Forecast value:')||text.includes('No results'))&&!/unsupported detail/i.test(data.query)&&(!needsLink||Boolean(link))&&(!data.query.includes('scope check')||data.capability_scope?.includes('Fixture city query'));
+  const value=text.includes('No results')?'No results':text.match(/Forecast value:\s*([^\n]+)/)?.[1]||'';
+  return {supported,answer:supported?data.parameters.city+' | '+data.parameters.date+': '+value+(needsLink?' [Forecast details]('+link+')':''):'The requested result is not supported by the captured material.',citations:source,
+    conditions:supported?Object.entries(data.constraints).map(([field,value])=>({field,value,source_ids:source})):[],
+    outputs:supported?data.requested_outputs.map(name=>({name,source_ids:source})):[],missing:supported?[]:['The captured result does not cover the requested conditions or detail.'],empty:text.includes('No results'),scope:'Complete fixture result and its query conditions'};
+ }
  if(system.includes('category_ids=[]')){
   const categories=data.categories.filter(c=>/weather|天气/i.test(c.name));
   return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query.includes('workflow-original')?'Resolved target: '+data.query:data.query,constraints:{}}]};
@@ -60,9 +82,9 @@ function model(input){
   if(p.url.includes('/site/date-context'))return {page_id:p.id,applicable:true,reason:'Guangzhou forecast detail',queries:[{mode:'read',parameters:{},constraints:data.query==='今天天气'?{city:'广州'}:{city:'广州',date:'2026-12-01'},requested_outputs:['天气','气温','数据更新时间']}]};
   const unavailable=p.name.includes('Unsupported')||p.fields.some(f=>f.key==='city'&&f.type==='number');
   return {page_id:p.id,applicable:!unavailable,reason:unavailable?'Required station or numeric place identifier was not provided':'Weather form',
-   queries:unavailable?[]:(/two dates/i.test(data.query)?['2026-11-29','2026-11-30']:['2026-11-29']).map(date=>{
-    const parameters=Object.fromEntries(p.fields.map(f=>[f.key,f.key==='city'?(/Tokyo/i.test(data.query)?'Tokyo':'Beijing'):f.key==='date'?date:f.type==='enum'?f.choices[0]:f.key==='station'?'BJP':f.type==='number'?1:'value']));
-    return {parameters,constraints:{...parameters}};
+   queries:unavailable?[]:(/two dates/i.test(data.query)?['2026-11-29','2026-11-30']:[p.capabilities?.some(c=>c.validation==='platform_collection')?data.query.match(/\d{4}-\d{2}-\d{2}/)?.[0]||'2026-11-29':'2026-11-29']).map(date=>{
+    const parameters=Object.fromEntries(p.fields.map(f=>[f.key,f.key==='city'?(/\bEmpty\b/i.test(data.query)?'Empty':/Tokyo/i.test(data.query)?'Tokyo':'Beijing'):f.key==='date'?date:f.type==='enum'?f.choices[0]:f.key==='station'?'BJP':f.type==='number'?1:'value']));
+    return {parameters,constraints:{...parameters},...(p.capabilities?.some(c=>c.validation==='platform_collection')?{requested_outputs:['Forecast value']}:{})};
    })};
  })};
  for(const page of planned.pages)if(siteFlowOutputLabels.has(page.page_id))for(const query of page.queries)query.requested_outputs=siteFlowOutputLabels.get(page.page_id);
@@ -72,7 +94,7 @@ function model(input){
    for(const query of result.queries){
     const capability=page.capabilities?.find(cap=>cap.mode===(query.mode||'query')
       && Object.keys(query.parameters).sort().join() === [...cap.inputs].sort().join()
-      && Object.keys(query.constraints).every(key=>cap.checks.includes(key)));
+      && (['script_author','platform_collection'].includes(cap.validation)||Object.keys(query.constraints).every(key=>cap.checks.includes(key))));
     query.capability_id=capability?.id??null;
    }
   }
@@ -256,7 +278,12 @@ export async function siteHandler(req,res,url,input,raw){
  else body=(member?'<header id="identity">Signed in as '+escape(user)+'</header><article><h1>Member forecast</h1><p>Member forecast: authenticated weather report.</p>'+ (url.searchParams.has('long')?Array.from({length:120},(_,n)=>'<p>Protected paragraph '+(n+1)+'</p>').join(''):'')+'</article>':'<h1>Weather forecast</h1>')+
   '<form id="weather"><label>City<input required name="city"></label><label>Date<input required type="date" name="date" placeholder="YYYY-MM-DD"></label><label>Metric<select name="metric"><option>Temperature</option><option>Rain</option></select></label><button name="forecast-submit">Search forecast</button></form><main id="results"><p>Query conditions: Beijing | 2026-11-29 | Temperature</p><p>Forecast value: previous result</p></main>'+
   '<script>document.querySelector("#weather").onsubmit=async e=>{e.preventDefault();const params=new URLSearchParams(new FormData(e.target));params.set("mode",new URL(location.href).searchParams.get("mode")||"normal");const data=await(await fetch("/site/result?"+params)).json();if(data.mode==="stale")return;document.querySelector("#results").replaceChildren();for(const text of ["Query conditions: "+data.city+" | "+data.date+" | "+data.metric,(data.city==="Empty"||data.mode==="mixed_empty"&&data.date==="2026-11-30")?"No results":"Forecast value: 12 degrees"]){const p=document.createElement("p");p.textContent=text;document.querySelector("#results").append(p);}};</script>';
+ if(url.searchParams.get('flow')==='query-node')body+='<script>{const form=document.querySelector("#weather"),original=form.onsubmit;form.onsubmit=async e=>{await original(e);const link=document.createElement("a");link.textContent="Forecast details";link.href="/site/details?"+new URLSearchParams(new FormData(form));document.querySelector("#results").append(link);};}</script>';
  if(member&&user)body+='<script>const contextValue='+JSON.stringify('context:'+user)+';if(new URL(location.href).searchParams.has("fresh"))sessionStorage.setItem("site_context",contextValue);if(window.opener){window.opener.sessionStorage.setItem("site_context",contextValue);window.opener.location="/site/member";window.close();}if(sessionStorage.getItem("site_context")!==contextValue)document.body.innerHTML="<h1>Session context missing</h1>";</script>';
+ const adaptive=url.searchParams.get('collection_case');
+ if(adaptive==='context')body+='<aside>'+('budgettoken '.repeat(6500))+'</aside>';
+ if(adaptive==='characters')body+='<aside>'+('A'.repeat(100100))+'</aside>';
+ if(adaptive==='conflict')body+='<aside>Beijing 2026-11-29 Forecast value: 999 degrees, unrelated neighboring panel.</aside>';
  const replay=url.searchParams.get('replay'),assets=replay?'<link rel="stylesheet" href="/site/replay.css?case='+escape(replay)+'">':'';
  if(replay)body+='<aside class="archive-marker">Archive marker '+escape(replay)+'<img alt="Archive marker" src="/site/replay.png?case='+escape(replay)+'"></aside>';
  if(member&&!user&&url.searchParams.has('header'))body='<header><a href="/site/member?header=1&entry=1">Sign in</a></header>'+body;

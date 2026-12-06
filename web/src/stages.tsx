@@ -18,6 +18,8 @@ const stages: Record<string, [string, string]> = {
   site_analyze:["网页分析","Webpage analysis"],
   site_plan:["网页参数规划","Webpage planning"],
   site_step:["浏览器动作","Browser action"],
+  site_collect:["AI 区域选择","AI region selection"],
+  site_answer:["网页条件核对与回答","Webpage checks and answer"],
   site_query:["网页查询与核验","Webpage query and verification"],
   search: ["网页搜索", "Web search"],
   cache_lookup:["缓存检索","Cache lookup"],
@@ -43,12 +45,14 @@ export function StagePresentation({
   openCandidate,
   record,
   evidenceLoading,
+  showRaw = true,
 }: {
   span: Entity;
   evidence: Entity;
   record: Entity;
   openCandidate: (id: string) => void;
   evidenceLoading?: boolean;
+  showRaw?: boolean;
 }) {
   const { t } = useApp();
   const stage = span.span?.stage;
@@ -57,7 +61,7 @@ export function StagePresentation({
   if (isSiteStage(stage)) return <>
     <SiteStage stage={stage} input={span.input} output={span.output} diagnostics={span.diagnostics}
       failed={span.span?.status === "error"}/>
-    {rawPayload}
+    {showRaw && rawPayload}
   </>;
   const rewrite = stage === "rewrite" ? rewriteView(span,evidence,record) : null;
   if (stage === "admit" && record.snapshot?.project)

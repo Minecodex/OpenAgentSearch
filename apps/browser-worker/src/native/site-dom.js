@@ -45,20 +45,20 @@ function oasSiteAutoRegion(node){
   return false;
 }
 const oasSiteMasked={text:'',epoch:0,masked:true};
-function oasSiteDisplay(node,controlLabel=false){
+function oasSiteDisplay(node,controlLabel=false,skip=oasSiteContentSkip,maxText=100000){
   if(!node?.tagName)return {text:node?.innerText||'',epoch:0};
   if(!oasSiteDisplayed(node))return oasSiteMasked;
   let visited=0;
   function read(el,depth){
-    const labelRoot=controlLabel&&depth===0,cache=labelRoot?null:oasSiteReading?.nodes,known=cache?.get(el);
+    const labelRoot=controlLabel&&depth===0,cache=labelRoot||skip!==oasSiteContentSkip?null:oasSiteReading?.nodes,known=cache?.get(el);
     if(known)return known;
     if(++visited>8192||depth>128)return null;
-    if(oasSiteContentHidden(el)||(!labelRoot&&el.matches(oasSiteContentSkip)))return oasSiteMasked;
+    if(oasSiteContentHidden(el)||(!labelRoot&&el.matches(skip)))return oasSiteMasked;
     let text='',epoch=0,masked=false;
     for(const child of el.childNodes||[]){
       if(child.nodeType===3){
         const value=child.nodeValue;
-        if(text.length+value.length>100000)return null;
+        if(text.length+value.length>maxText)return null;
         text+=value;
         if(value.trim()){
           if(!oasSiteTextEpochs.has(child))oasSiteTextEpochs.set(child,++oasSiteTextSequence);
@@ -71,7 +71,7 @@ function oasSiteDisplay(node,controlLabel=false){
         const display=getComputedStyle(child).display;
         const separator=child.tagName==='BR'?'\n':display==='table-cell'?'\t':
           ['block','list-item','table-row','flex','grid'].includes(display)?'\n':'';
-        if(text.length+part.text.length+2>100000)return null;
+        if(text.length+part.text.length+2>maxText)return null;
         text+=separator+part.text+separator;
       }
     }

@@ -76,6 +76,6 @@ test('global retention updates apply only to new records and stats use actual ca
   assert.equal(prior.metadata.retention_days,7);assert.equal(newer.metadata.retention_days,3);
   const after=await call('/admin/v1/requests/'+first.request_id,undefined,'GET');
   assert.equal(after.metadata.expires_at,prior.metadata.expires_at);
-  const calls=await call('/admin/v1/endpoint-calls?request_id='+second.request_id,undefined,'GET');assert.equal(calls.items.length,1);
+  const calls=await call('/admin/v1/endpoint-calls?request_id='+second.request_id,undefined,'GET');assert.equal(calls.items.filter(c=>c.kind==='search').length,1);
   const stats=await call('/admin/v1/endpoint-statistics?project_id='+project.id,undefined,'GET');assert.ok(stats.overview.calls>0);
 });

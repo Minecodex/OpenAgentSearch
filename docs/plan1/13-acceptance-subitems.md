@@ -312,3 +312,9 @@
 | P39.revocation_cleanup | 账号停用后及时回收人工登录作业、租约及浏览器容量 | docker |
 | P40.cross_worker | 加密账号快照迁移到不同 Pod UID 的执行器后仍能恢复受保护查询 | docker |
 | P40.restore_failure | 无法恢复的浏览器快照返回重新登录诊断并清除会话和租约 | docker |
+| P41.builtin_defaults | 首次启动内置公共网页和脚本，契约与作者验收状态分别展示 | docker |
+| P41.contract_export | 外部 AI 任务 ZIP 使用当前网页可信契约并支持上传和版本冲突检查 | docker |
+| P41.sdk_replay | 最终同一脚本在全新作业中变参及重复执行，并通过普通业务入口返回实际正文 | docker |
+| P41.failure_repair | 脚本失败、草稿测试、取消与新版本修复保留诊断并隔离旧结果 | docker |
+| P41.removable_defaults | 普通 API 删除内置网页后重启不恢复，用户修改保持原状 | docker |
+| P41.console | 查询脚本界面复用公共和项目资源范围，并覆盖中英与深浅主题 | docker |

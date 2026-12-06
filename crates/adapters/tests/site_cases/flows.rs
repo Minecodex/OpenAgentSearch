@@ -255,7 +255,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
             .await
             .unwrap_err()
             .code,
-        "SITE_FLOW_NOT_READY"
+        "SITE_NODE_REQUIRED"
     );
     let task = repo
         .site_task_create(
@@ -295,7 +295,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
         .await
         .unwrap();
     let active = repo.site_resource(owner, "pages", key).await.unwrap();
-    assert_eq!(active["enabled"], true);
+    assert_eq!(active["enabled"], false);
     assert_eq!(
         repo.site_task(owner, tid, "flow-test").await.unwrap()["state"],
         "complete"
@@ -305,7 +305,7 @@ async fn workflows_gate_activation_deduplicate_repairs_and_fence_late_publicatio
         .unwrap();
     assert_eq!(
         repo.site_resource(owner, "pages", key).await.unwrap()["enabled"],
-        true
+        false
     );
     assert_eq!(
         repo.site_flow_queue(

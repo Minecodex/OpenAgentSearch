@@ -13,7 +13,7 @@ import { MarkdownView } from "./search";
 import { traceLabel } from "./trace-labels";
 import { pairs, str } from "./trace-payload";
 import { TraceFacts } from "./trace-values";
-import { QueryConditions } from "./trace-site-plan";
+import { RecordedQueryConditions } from "./trace-site-result";
 
 function parameterCaption(parameters: unknown, t: (zh:string, en:string)=>string) {
   return pairs(parameters).filter(([, v]) => typeof v === "string" || typeof v === "number")
@@ -78,7 +78,7 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
       <summary>{t("执行诊断", "Execution diagnostics")}</summary>
       <StagePresentation span={detail.data} record={record} evidence={evidence} openCandidate={openCandidate}/>
     </details>}
-    {!!related.length && <div className="stage-endpoints">{related.map(call => <button className="text-link" key={call.call_id} onClick={() => openCall(call.call_id)}>
+    {!page.site && !!related.length && <div className="stage-endpoints">{related.map(call => <button className="text-link" key={call.call_id} onClick={() => openCall(call.call_id)}>
       {call.endpoint_name} · {call.execution_ms} {t("毫秒", "ms")} ↗
     </button>)}</div>}
   </>;
@@ -95,11 +95,11 @@ export function WebMaterials({requestId, pages, activeSpanId, calls, record, evi
         [t("核验结果", "Verification result"), page.site.verified === true ? t("已核验", "Verified") :
           page.site.verified === false ? t("未通过", "Not verified") : null],
       ]}/>
-        <QueryConditions group={{parameters:page.site.parameters,constraints:page.site.constraints}}/>
-        {!!page.site.submissionFields?.length && <section><h4>{t("实际提交的表单值", "Submitted form values")}</h4>
+        <RecordedQueryConditions input={{parameters:page.site.parameters,constraints:page.site.constraints,fields:page.site.fields}}/>
+        {!!page.site.submissionFields?.length && <details><summary>{t("实际提交的表单值", "Submitted form values")}</summary>
           <TraceFacts items={page.site.submissionFields.map(f => [str(f.label) || str(f.name),
             f.type === "password" ? t("已隐藏", "Hidden") : String(f.display_value ?? f.value ?? "—")])}/>
-        </section>}
+        </details>}
       </div> : <Facts items={[
         [t("材料结果", "Material result"), <Status value={page.status}/>],
         [t("最终采用", "Final material"), kind === "search_snippet" ? t("搜索简介", "Search snippet") :

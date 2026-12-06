@@ -62,7 +62,7 @@ import {
 import { MarkdownView, Result } from "./search";
 import { requestReport } from "./report";
 import { StageData, useStageLabel, StagePresentation } from "./stages";
-import { TraceDisclosure } from "./trace-values";
+import { RawPayload, TraceDisclosure } from "./trace-values";
 import { isSiteStage } from "./trace-site-stage";
 import { ExecutionOverview, CandidateSheet } from "./trace-details";
 export function Records() {
@@ -873,7 +873,13 @@ export function Trace() {
                       {span.data.diagnostics?.probe && (
                         <ProbeDetails value={span.data.diagnostics.probe} />
                       )}
+                      {isSiteStage(active.stage) && pages.some(page => page.site) && <div className="trace-material-action">
+                        <Btn small onPress={() => setStage(preferredMaterialSpan(pages.find(page => page.site)!).span_id)}>
+                          {pages.filter(page => page.site).length === 1 ? t("查看历史网页", "View saved webpage") : t("查看网页材料", "View webpage materials")}
+                        </Btn>
+                      </div>}
                       <StagePresentation
+                        showRaw={!isSiteStage(active.stage)}
                         record={data}
                         span={span.data}
                         evidence={evidence.data || {}}
@@ -881,8 +887,12 @@ export function Trace() {
                         openCandidate={(candidate) => update({ candidate })}
                       />
                       {isSiteStage(active.stage) && span.data.replay?.length && span.data.replay.every((m:Entity) => m.kind === "model") ?
-                        <TraceDisclosure key={active.span_id} title={t("模型调用详情", "Model call details")}>
+                        <TraceDisclosure key={active.span_id} title={t("技术诊断", "Technical diagnostics")}>
+                          <RawPayload title={t("原始执行载荷", "Raw execution payload")} value={{input:span.data.input,output:span.data.output}}/>
                           <ArchivedMaterials requestId={id} materials={span.data.replay}/>
+                        </TraceDisclosure> : isSiteStage(active.stage) ?
+                        <TraceDisclosure key={active.span_id} title={t("技术诊断", "Technical diagnostics")}>
+                          <RawPayload title={t("原始执行载荷", "Raw execution payload")} value={{input:span.data.input,output:span.data.output}}/>
                         </TraceDisclosure> :
                         <ArchivedMaterials requestId={id} materials={(span.data.replay || []).map((m:Entity)=>({
                         ...m,title:(evidence.data?.candidates||[]).find((c:Entity)=>
@@ -891,7 +901,7 @@ export function Trace() {
 
                     </>
                   )}
-                  {related.length > 0 && (
+                  {!isSiteStage(active.stage) && related.length > 0 && (
                     <div className="stage-endpoints">
                       {related.map((c: Entity) => (
                         <button

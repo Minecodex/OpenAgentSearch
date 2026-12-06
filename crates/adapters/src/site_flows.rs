@@ -15,13 +15,14 @@ pub struct FlowPublication<'a> {
 }
 
 pub(crate) fn view(page: &mut Value) {
+    crate::site_nodes::view(page);
     let flow = page
         .as_object_mut()
         .and_then(|p| p.remove("_flow"))
         .unwrap_or(json!({}));
     page["flow"] = json!({"state":flow["state"].as_str().unwrap_or("unverified"),"version":flow["generation"].as_u64().unwrap_or(0),
         "task_id":flow["task"],"error":flow["error"],"verified_at":flow["verified_at"],"attempts":flow["attempts"].as_u64().unwrap_or(0)});
-    page["enabled"] = json!(page["enabled"] == true && flow["state"] == "ready");
+    page["enabled"] = json!(page["enabled"] == true && page["node"]["can_enable"] == true);
 }
 async fn page(tx: &mut PgConnection, owner: Option<Uuid>, key: &str) -> Result<Value> {
     sqlx::query_scalar("SELECT body FROM site_resources WHERE id=$1 AND kind='pages' AND NOT archived AND (project_id IS NULL OR project_id=$2) FOR UPDATE")

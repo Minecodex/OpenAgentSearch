@@ -19,3 +19,4 @@ hex.workspace = true
 regex = "1"
 jsonschema = { version = "0.64", default-features = false }
 htmd = "0.7.0"
+rquickjs = "0.15"

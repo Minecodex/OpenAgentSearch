@@ -260,6 +260,13 @@
   color: var(--accent);
   font-weight: var(--weight-heading);
 }
+.site-node-source textarea {
+  min-height: 280px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  tab-size: 2;
+}
 @media (max-width: 650px) {
   .site-field-row > .field:nth-child(3),
   .site-field-actions {

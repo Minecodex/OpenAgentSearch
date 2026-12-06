@@ -15,16 +15,44 @@ const files = new Map();
 async function declarationFiles(group, declaration, names) {
   const name=String(declaration.name.escapedText);
   const folder=resolve(root,"src/generated");
-  const imports=names.filter(other=>other!==name).map(other=>"import type { "+other+" } from \"./"+group+"-"+other+"\";").join("\n");
-  const text=astToString([declaration]);
+  let imports=names.filter(other=>other!==name).map(other=>"import type { "+other+" } from \"./"+group+"-"+other+"\";").join("\n");
+  const create=(part,items)=>ts.factory.createInterfaceDeclaration([ts.factory.createModifier(ts.SyntaxKind.ExportKeyword)],part,undefined,undefined,items);
   const prefix=group+"-"+name+"-part-";
   for(const entry of await readdir(folder)){
-    if(entry.startsWith(prefix)&&entry.endsWith(".d.ts")){
+    if((entry.startsWith(prefix)||entry.startsWith(group+"-"+name+"-nested-"))&&entry.endsWith(".d.ts")){
       const target=resolve(folder,entry);
       if(!target.startsWith(folder+sep))throw Error("Generated declaration path escaped its folder");
       await unlink(target);
     }
   }
+  // A map such as components.schemas can exceed one file on its own. Split its
+  // properties before the existing outer-interface partitioning.
+  if(ts.isInterfaceDeclaration(declaration)){
+    const updated=[];
+    for(const [mapIndex,member] of declaration.members.entries()){
+      if(!ts.isPropertySignature(member)||!member.type||!ts.isTypeLiteralNode(member.type)||astToString([create("Map",[member])]).split("\n").length<=1750){updated.push(member);continue;}
+      const chunks=[];let members=[];
+      for(const property of member.type.members){
+        if(members.length&&astToString([create("Map",[...members,property])]).split("\n").length>1700){chunks.push(members);members=[];}
+        members.push(property);
+      }
+      if(members.length)chunks.push(members);
+      const types=[];
+      for(const [index,chunk] of chunks.entries()){
+        const part="NestedMap"+mapIndex+"Part"+index;
+        const filename=group+"-"+name+"-nested-"+mapIndex+"-"+index;
+        const references=names.map(other=>"import type { "+other+" } from \"./"+group+"-"+other+"\";").join("\n");
+        const body=references+"\n"+astToString([create(part,chunk)]);
+        if(body.split("\n").length>1900)throw Error("Oversized generated map entry: "+name);
+        await writeFile(resolve(folder,filename+".d.ts"),body);
+        imports+="\nimport type { "+part+" } from \"./"+filename+"\";";
+        types.push(ts.factory.createTypeReferenceNode(part));
+      }
+      updated.push(ts.factory.updatePropertySignature(member,member.modifiers,member.name,member.questionToken,ts.factory.createIntersectionTypeNode(types)));
+    }
+    declaration=ts.factory.updateInterfaceDeclaration(declaration,declaration.modifiers,declaration.name,declaration.typeParameters,declaration.heritageClauses,updated);
+  }
+  const text=astToString([declaration]);
   if((imports+"\n"+text).split("\n").length<=1900){
     await writeFile(resolve(folder,group+"-"+name+".d.ts"),imports+"\n"+text);
     return;
@@ -32,7 +60,6 @@ async function declarationFiles(group, declaration, names) {
   if(!ts.isInterfaceDeclaration(declaration))throw Error("Oversized generated declaration: "+name);
   const chunks=[];
   let members=[];
-  const create=(part,items)=>ts.factory.createInterfaceDeclaration([ts.factory.createModifier(ts.SyntaxKind.ExportKeyword)],part,undefined,undefined,items);
   for(const member of declaration.members){
     if(members.length && astToString([create("Part", [...members,member])]).split("\n").length>1750){chunks.push(members);members=[];}
     members.push(member);

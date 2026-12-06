@@ -1,0 +1,13 @@
+{
+  "resource_id": "00000000-0000-4000-8000-000000000001",
+  "resource_version": 1,
+  "entry_url": "https://example.org/search",
+  "sdk_version": "oas-browser-v2",
+  "input_schema": {"type": "object", "additionalProperties": false, "properties": {"keyword": {"type": "string", "minLength": 1}}, "required": ["keyword"]},
+  "samples": [{"keyword": "example one"}, {"keyword": "example two"}],
+  "sample_queries": ["Search for example one and show the result titles and source links.", "Search for example two and show the result titles and source links."],
+  "requested_outputs": ["Result titles and their source links"],
+  "test_path": "/admin/v1/site-pages/00000000-0000-4000-8000-000000000001/node-test",
+  "task_path": "/admin/v1/site-tasks",
+  "timeout_ms": 120000
+}

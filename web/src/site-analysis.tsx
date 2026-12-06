@@ -8,7 +8,7 @@ import { SiteCountry, SiteFields } from "./site-fields";
 import { sitePath, siteAccountLabel, type SiteCatalog } from "./site-types";
 import { cancelSiteTask, startSiteTask, useSiteTask } from "./site-task";
 import { SiteLogin } from "./site-login";
-import { SiteLoginOrigins } from "./site-login-origins";
+import { SiteLoginOrigins, SiteOrigins } from "./site-login-origins";
 
 export function SiteAnalysis({
   project,
@@ -211,6 +211,7 @@ export function SiteAnalysis({
               />
             )}
             {draft.protected && <SiteLoginOrigins value={draft.login_origins} change={value => change("login_origins", value)} />}
+            <SiteOrigins purpose="navigation" httpsOnly={draft.protected} value={draft.allowed_origins} change={value => change("allowed_origins", value)} />
             <SiteFields
               value={draft.fields}
               change={(v) => change("fields", v)}

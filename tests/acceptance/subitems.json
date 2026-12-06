@@ -2630,6 +2630,54 @@
       "required_suites": [
         "docker"
       ]
+    },
+    {
+      "id": "P41.builtin_defaults",
+      "description": "首次启动内置公共网页和脚本，契约与作者验收状态分别展示",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.contract_export",
+      "description": "外部 AI 任务 ZIP 使用当前网页可信契约并支持上传和版本冲突检查",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.sdk_replay",
+      "description": "最终同一脚本在全新作业中变参及重复执行，并通过普通业务入口返回实际正文",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.failure_repair",
+      "description": "脚本失败、草稿测试、取消与新版本修复保留诊断并隔离旧结果",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.removable_defaults",
+      "description": "普通 API 删除内置网页后重启不恢复，用户修改保持原状",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
+    },
+    {
+      "id": "P41.console",
+      "description": "查询脚本界面复用公共和项目资源范围，并覆盖中英与深浅主题",
+      "area": "Plan3",
+      "required_suites": [
+        "docker"
+      ]
     }
   ]
 }
