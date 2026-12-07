@@ -31,6 +31,8 @@ async fn persistent_cache_guards_queue_body_versions_and_real_index_storage() {
     repo.migrate().await.unwrap();
     repo.bootstrap("admin", "cache-test-only").await.unwrap();
     let cache = cache::build(repo.clone()).await.unwrap();
+    assert_eq!(cache.binding.handler, "v2");
+    assert!(cache.handler.matcher().is_some());
     let made=repo.save("projects",None,json!({"name":"Cache transaction fixture","search_pools":[[oas_domain::BROWSER_SEARCH]],"reader_pools":[[oas_domain::BROWSER_READER]],"rewrite_count":0,"cache_enabled":true})).await.unwrap();
     let project: Project = serde_json::from_value(made["project"].clone()).unwrap();
     let scope = Scope::from_project(&project);
@@ -496,14 +498,35 @@ async fn persistent_cache_guards_queue_body_versions_and_real_index_storage() {
             .unwrap()
             .is_none()
     );
-    sqlx::query("UPDATE cache_control SET handler='legacy',schema_version=0 WHERE singleton")
+    let retired = sqlx::query("UPDATE cache_jobs SET handler='v1',payload_version=1,state='waiting',input='null'::jsonb WHERE id=(SELECT id FROM cache_jobs WHERE scope=$1 LIMIT 1) RETURNING id,attempts")
+        .bind(&fresh.project).fetch_one(&repo.pool).await.unwrap();
+    sqlx::query("UPDATE cache_control SET handler='v1',schema_version=0 WHERE singleton")
         .execute(&repo.pool)
         .await
         .unwrap();
     let switched = cache::build(repo.clone()).await.unwrap();
+    assert_eq!(switched.binding.handler, "v2");
+    assert!(switched.handler.matcher().is_some());
     assert_ne!(switched.binding.namespace, cache.binding.namespace);
     assert_eq!(switched.binding.activation, cache.binding.activation + 1);
     assert!(!metadata.valid(&fresh, &cache.binding).await.unwrap());
+    assert!(
+        metadata
+            .claim(&switched.binding, true, true)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let retired_after = sqlx::query("SELECT state,attempts FROM cache_jobs WHERE id=$1")
+        .bind(retired.get::<uuid::Uuid, _>("id"))
+        .fetch_one(&repo.pool)
+        .await
+        .unwrap();
+    assert_eq!(retired_after.get::<String, _>("state"), "ignored");
+    assert_eq!(
+        retired_after.get::<i32, _>("attempts"),
+        retired.get::<i32, _>("attempts")
+    );
     assert!(
         metadata
             .snapshots(

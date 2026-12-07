@@ -363,6 +363,11 @@ mod tests {
         };
         assert_eq!(accepted(&resp, "p", &candidates).unwrap(), ["alpha"]);
         assert!(accepted(&resp, "other", &candidates).is_err());
+        resp.decisions[1].reusable_score = 0.79;
+        assert!(accepted(&resp, "p", &candidates).unwrap().is_empty());
+        resp.decisions[1].label = ReuseLabel::Insufficient;
+        resp.decisions[1].reusable_score = 1.0;
+        assert!(accepted(&resp, "p", &candidates).unwrap().is_empty());
         resp.threshold = None;
         assert!(accepted(&resp, "p", &candidates).unwrap().is_empty());
         resp.decisions[1].question_id = "beta".into();

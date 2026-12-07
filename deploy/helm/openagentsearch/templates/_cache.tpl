@@ -1,14 +1,11 @@
 {{- define "oas.cache.env" -}}
 {{- $c := .Values.cache -}}
 {{- if $c.enabled }}
-- {name: OAS_CACHE_HANDLER, value: {{ $c.handler | quote }}}
-{{- if eq $c.handler "v2" }}
 - {name: OAS_CACHE_MATCHER_URL, value: {{ ternary (printf "http://%s-cache-matcher:8092/v1/cache/match" .Release.Name) $c.matcher.url $c.matcher.enabled | quote }}}
 - {name: OAS_CACHE_MATCHER_PROFILE, value: {{ $c.matcher.profile | quote }}}
 {{- if $c.matcher.existingSecret }}
 - name: OAS_CACHE_MATCHER_API_KEY
   valueFrom: {secretKeyRef: {name: {{ $c.matcher.existingSecret }}, key: {{ $c.matcher.secretKey }}}}
-{{- end }}
 {{- end }}
 - {name: OAS_CACHE_LOOKUP_TIMEOUT_MS, value: {{ $c.lookupTimeoutMs | quote }}}
 - {name: OAS_CACHE_LIST_TTL_SECS, value: {{ $c.listTtlSeconds | quote }}}

@@ -164,7 +164,7 @@ try{
     '-e','OAS_PROXY_TEST_URL=http://host.docker.internal:18780/probe','-e','OAS_PROXY_TEST_EXPECTED_BODY=oas-probe-ok','-e','SSL_CERT_FILE=/app/test-ca.pem','-e','OAS_WORKER_KEY='+workerKey,'-e','POD_UID=local-worker','-e','OAS_WORKER_SLOTS='+browserSlots,'-e','OAS_NATIVE_DEBUG='+(process.env.OAS_TEST_NATIVE_DEBUG||'0'),'-e','OAS_EGRESS_ALLOW_HOSTS=host.docker.internal',
     '-e','OAS_TEST_GOOGLE_ORIGIN=http://host.docker.internal:18780','-e','OAS_TEST_BAIDU_ORIGIN=http://host.docker.internal:18780','-e','OAS_TEST_GOOGLE_PROBE_URL=http://host.docker.internal:18780/probe',images.browser);
   await docker('run','-d','--name',names.api,...common,'-e','DATABASE_URL=postgres://oas:oas-local-only@'+names.db+':5432/oas',
-    '-e','OAS_CACHE_HANDLER=v2','-e','OAS_CACHE_MATCHER_URL=http://host.docker.internal:18790/v1/cache/match',
+    '-e','OAS_CACHE_MATCHER_URL=http://host.docker.internal:18790/v1/cache/match',
     '-e','OAS_CACHE_MATCHER_PROFILE='+fixtureMatcherProfile,'-e','OAS_CACHE_MATCHER_API_KEY=cache-fixture-only',
     '-e','OAS_CACHE_EMBEDDING_BASE_URL=http://host.docker.internal:18790/v1','-e','OAS_CACHE_EMBEDDING_MODEL=acceptance-only','-e','OAS_CACHE_EMBEDDING_DIMENSIONS=3',
     '-e','OAS_CACHE_QDRANT_URL=http://'+names.index+':6333','-e','OAS_CACHE_VALKEY_URL=redis://'+names.hot+':6379',

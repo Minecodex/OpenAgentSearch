@@ -1,6 +1,6 @@
 # 缓存配置与验证
 
-Plan 2 已接入列表、正文、综合、管理员测试和后台调度。项目创建/编辑中的 `cache_enabled` 默认关闭；系统依赖就绪后仍须逐项目开启。管理台的“缓存管理”菜单提供库存、命中率、队列、任务详情、双热点策略、后台浏览器并发和模型预算。
+Plan 2 固定使用 v2 材料复核策略，已接入列表、正文、综合、管理员测试和后台调度。项目创建/编辑中的 `cache_enabled` 默认关闭；系统依赖就绪后仍须逐项目开启。管理台的“缓存管理”菜单提供库存、命中率、队列、任务详情、双热点策略、后台浏览器并发和模型预算。
 
 ## 配置入口
 
@@ -8,9 +8,7 @@ Plan 2 已接入列表、正文、综合、管理员测试和后台调度。项�
 
 | 环境变量 | 默认值 / 含义 |
 | --- | --- |
-| `OAS_CACHE_HANDLER` | 默认 `v1`。设为 `v2` 启用材料复核策略，切换 Handler 创建新空间和任务代次 |
 | `OAS_CACHE_EMBEDDING_BASE_URL / MODEL / DIMENSIONS / VERSION` | 必填的实际服务配置；兼容 `/v1/embeddings`，返回浮点向量，批量最多 32 项；API key 独立注入 |
-| `OAS_CACHE_MATCH_THRESHOLD` | v1 的余弦阈值，默认 0.92 |
 | `OAS_CACHE_MATCHER_URL / PROFILE / API_KEY` | v2 的完整 `/v1/cache/match` 地址、64 位小写十六进制配置指纹及可选 Bearer 密钥。URL 和指纹均未配置时仍可精确复用。近义判断需要两个值配套 |
 | `OAS_CACHE_QDRANT_URL / API_KEY` | Qdrant 1.20+，使用原生 BM25 文本索引及向量召回；两路各 20 项 |
 | `OAS_CACHE_QDRANT_SHARDS / REPLICATION_FACTOR` | `1 / 1`，新 collection 的分片与副本数；不自动重分片已有 collection |
@@ -48,12 +46,12 @@ Plan 2 已接入列表、正文、综合、管理员测试和后台调度。项�
 
 `node tests/cache-benchmark.mjs queries.jsonl 4 artifacts/cache-benchmark.json` 使用 `OAS_BENCH_API_KEY` 指定专用项目，记录列表 API 的端到端 P50/P95/P99 和请求 ID。JSONL 每行是一个实际列表请求；应分别输入冷问、精确重复问和已标注的相似问。请求历史中的 `cache_lookup` 阶段可与端到端延迟分开分析。该工具会实际搜索及消耗所配模型额度。大规模召回质量、磁盘冷启动、节点故障恢复和生产容量仍须用真实脱敏样本与目标硬件测量；本地夹具不代表生产召回质量或容量。
 
-通过 `cache.matcher.url/profile` 连接外部判断器，密钥可引用 `cache.matcher.existingSecret/secretKey`。内置部署设 `cache.handler=v2`、`cache.matcher.enabled=true`，提供运行镜像和只读 PVC，API 自动使用集群地址。挂载布局和训练命令见[列表复用判断器](06-verified-reuse.md)。
+通过 `cache.matcher.url/profile` 连接外部判断器，密钥可引用 `cache.matcher.existingSecret/secretKey`。内置部署设 `cache.matcher.enabled=true`，提供运行镜像和只读 PVC，API 自动使用集群地址。挂载布局和训练命令见[列表复用判断器](06-verified-reuse.md)。
 
 ### 公开语料召回与高可用验证
 
 安装 Python 依赖 numpy、onnxruntime、tokenizers、pyarrow 和 requests，运行 `python tests/cache-public-corpus.py artifacts/plan2-validation`。该工具下载固定版本的 AskUbuntu 重复问题、LCQMC 测试集和量化的 multilingual-e5-small，并在本地提供 384 维 embedding。每种语言各抽取 0、1、2 个已标注相关候选的查询组，每组单独建项目。指标以组内人工标注为准。[AskUbuntu](https://huggingface.co/datasets/mteb/askubuntudupquestions-reranking) · [LCQMC](https://huggingface.co/datasets/C-MTEB/LCQMC)
 
-将测试进程的 `OAS_CACHE_BENCH_DIRECTORY` 指向生成的目录，按上表将 embedding URL、模型、维度和 Qdrant 指向测试服务，并指定一次性 PostgreSQL 的 `OAS_TEST_DATABASE_URL`（专用数据库主机名含 `oas-plan2-db`）。执行 `cargo test -p oas-adapters --features database-tests --test cache public_labeled_question_recall -- --ignored`。输出的 `public-recall.json` 包含各语言精确率、召回率、错误双命中、漏双命中和实际缓存检索延迟。同目录的 `comparison/questions.json` 使用独立种子并排除首批查询，供不同阈值对照。将目录切到 `comparison` 并设置 `OAS_CACHE_MATCH_THRESHOLD` 即可重复运行。容器访问本机编码器时，按测试网络设置编码器的 `--host`。
+将测试进程的 `OAS_CACHE_BENCH_DIRECTORY` 指向生成的目录，按上表将 embedding URL、模型、维度和 Qdrant 指向测试服务，配置已校准的匹配器 URL、配置指纹和可选密钥，并指定一次性 PostgreSQL 的 `OAS_TEST_DATABASE_URL`（专用数据库主机名含 `oas-plan2-db`）。执行 `cargo test -p oas-adapters --features database-tests --test cache public_labeled_question_recall -- --ignored`。输出的 `verified-public-recall.json` 包含各语言精确率、召回率、错误双命中、漏双命中、材料复核统计和实际缓存检索延迟。同目录的 `comparison/questions.json` 使用独立种子并排除首批查询，可将目录切到 `comparison` 重复运行。阈值随匹配器配置指纹发布。容器访问本机编码器时，按测试网络设置编码器的 `--host`。
 
 `node tests/cache-ha.mjs` 使用 kind、Docker、kubectl 和 Helm 创建临时三节点集群，部署 HA 配置并核对节点分布，停掉一个承载分片的工作节点验证读连续性，恢复节点后验证已有数据和新写入。可用 `OAS_KIND` 指定 kind 路径。节点和临时凭据随测试清理。

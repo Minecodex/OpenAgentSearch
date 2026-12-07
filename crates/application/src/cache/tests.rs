@@ -1,6 +1,24 @@
 use super::*;
 use oas_domain::{Command, Hit, cache::*};
 use serde_json::json;
+use std::sync::Arc;
+
+struct UnavailableMatcher;
+#[async_trait::async_trait]
+impl ReuseMatcher for UnavailableMatcher {
+    fn profile(&self) -> &str {
+        "unavailable"
+    }
+    async fn classify(
+        &self,
+        _: &Query,
+        _: &[MatchCandidate],
+        _: &str,
+        _: tokio::time::Instant,
+    ) -> oas_domain::Result<MatchResponse> {
+        Err(oas_domain::Error::unavailable())
+    }
+}
 
 fn query(text: &str) -> Query {
     Query::new(&Command::default(), text)
@@ -40,7 +58,7 @@ fn snapshot(q: &Query, n: usize, time: i64) -> SearchSnapshot {
 #[test]
 fn raw_admission_is_independent_of_display_count_and_per_item_summary() {
     let q = query("rust cache");
-    let handler = V1CacheHandler;
+    let handler = V2CacheHandler::new(Arc::new(UnavailableMatcher));
     let settings = CacheSettings::from_env().unwrap();
     let mut four = snapshot(&q, 4, 10);
     four.hits[0].summary = Some("Long source summary".into());
@@ -75,21 +93,14 @@ fn raw_admission_is_independent_of_display_count_and_per_item_summary() {
 #[test]
 fn same_question_snapshots_count_once_and_exact_self_is_exempt() {
     let q = query("rust cache");
-    let handler = V1CacheHandler;
-    let selected = handler.lookup(
+    let selected = handler::exact_lookup(
         &q,
-        &[Recall {
-            question: q.id(),
-            cosine: 1.0,
-            lexical: 0.8,
-            ..Default::default()
-        }],
         vec![
             snapshot(&q, 5, 10),
             snapshot(&q, 5, 30),
             snapshot(&q, 5, 20),
         ],
-        0.92,
+        2,
     );
     assert_eq!(selected.questions, vec![q.id()]);
     assert!(selected.exact);
@@ -103,29 +114,17 @@ fn similar_single_hit_searches_again_and_two_questions_use_all_materials() {
     let q = query("rust cache");
     let a = query("rust caching guide");
     let b = query("rust cache tutorial");
-    let recall = vec![
-        Recall {
-            question: a.id(),
-            cosine: 0.98,
-            lexical: 0.1,
-            ..Default::default()
-        },
-        Recall {
-            question: b.id(),
-            cosine: 0.96,
-            lexical: 0.9,
-            ..Default::default()
-        },
-    ];
-    let handler = V1CacheHandler;
-    let one = handler.lookup(&q, &recall, vec![snapshot(&a, 10, 10)], 0.92);
+    let one = handler::assemble(
+        &q,
+        vec![a.id()],
+        handler::group_snapshots(&q, vec![snapshot(&a, 10, 10)], 2),
+    );
     assert!(one.search_needed);
     assert!(!one.exact);
-    let two = handler.lookup(
+    let two = handler::assemble(
         &q,
-        &recall,
-        vec![snapshot(&a, 10, 10), snapshot(&b, 10, 20)],
-        0.92,
+        vec![a.id(), b.id()],
+        handler::group_snapshots(&q, vec![snapshot(&a, 10, 10), snapshot(&b, 10, 20)], 2),
     );
     assert!(!two.search_needed);
     assert_eq!(two.questions.len(), 2);
@@ -135,40 +134,11 @@ fn similar_single_hit_searches_again_and_two_questions_use_all_materials() {
     );
 }
 #[test]
-fn incompatible_conditions_and_low_confidence_never_reuse_materials() {
+fn incompatible_conditions_exclude_snapshots_before_verification() {
     let q = query("rust cache");
     let mut other = query("rust cache guide");
     other.time_range = Some("day".into());
-    let recall = [Recall {
-        question: other.id(),
-        cosine: 0.99,
-        lexical: 1.0,
-        ..Default::default()
-    }];
-    let handler = V1CacheHandler;
-    assert!(
-        handler
-            .lookup(&q, &recall, vec![snapshot(&other, 10, 1)], 0.92)
-            .snapshots
-            .is_empty()
-    );
-    let other = query("rust cache guide");
-    assert!(
-        handler
-            .lookup(
-                &q,
-                &[Recall {
-                    question: other.id(),
-                    cosine: 0.91,
-                    lexical: 1.0,
-                    ..Default::default()
-                }],
-                vec![snapshot(&other, 10, 1)],
-                0.92
-            )
-            .snapshots
-            .is_empty()
-    );
+    assert!(handler::group_snapshots(&q, vec![snapshot(&other, 10, 1)], 2).is_empty());
 }
 #[test]
 fn multilingual_terms_keep_identifiers_and_dense_vectors_require_same_dimension() {

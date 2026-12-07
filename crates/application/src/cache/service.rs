@@ -13,7 +13,6 @@ pub struct CacheSettings {
     pub lookup_ms: u64,
     pub list_ttl: i64,
     pub content_ttl: i64,
-    pub threshold: f32,
     pub summary_tokens: usize,
     pub max_attempts: i32,
     pub task_ttl: i64,
@@ -31,7 +30,6 @@ impl CacheSettings {
             lookup_ms: number("OAS_CACHE_LOOKUP_TIMEOUT_MS", "2000")?,
             list_ttl: number("OAS_CACHE_LIST_TTL_SECS", "1800")?,
             content_ttl: number("OAS_CACHE_CONTENT_TTL_SECS", "21600")?,
-            threshold: number("OAS_CACHE_MATCH_THRESHOLD", "0.92")?,
             summary_tokens: number("OAS_CACHE_SUMMARY_MAX_INPUT_TOKENS", "8192")?,
             max_attempts: number("OAS_CACHE_TASK_MAX_ATTEMPTS", "3")?,
             task_ttl: number("OAS_CACHE_TASK_TTL_SECS", "1800")?,
@@ -44,8 +42,6 @@ impl CacheSettings {
             || v.max_attempts <= 0
             || v.task_ttl <= 0
             || v.queue_capacity <= 0
-            || !v.threshold.is_finite()
-            || !(0.0..=1.0).contains(&v.threshold)
         {
             return Err(oas_domain::Error::invalid("cache_settings"));
         }
@@ -141,7 +137,6 @@ impl CacheService {
                     metadata: self.metadata.as_ref(),
                     scope,
                     binding: &self.binding,
-                    legacy_threshold: self.settings.threshold,
                     embedding_version: self.embedding.version(),
                     deadline: deadline - reserve,
                 };

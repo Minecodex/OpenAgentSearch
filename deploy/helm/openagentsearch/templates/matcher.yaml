@@ -1,7 +1,6 @@
 {{- $c := .Values.cache -}}
 {{- $m := $c.matcher -}}
 {{- if and $c.enabled $m.enabled -}}
-{{- if ne $c.handler "v2" -}}{{ fail "cache.matcher.enabled requires cache.handler=v2" }}{{- end }}
 apiVersion: v1
 kind: Service
 metadata:

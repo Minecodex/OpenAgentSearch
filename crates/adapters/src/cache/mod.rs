@@ -11,20 +11,14 @@ mod selection;
 use crate::repository::{Repository, db};
 pub use clients::{HttpEmbedding, QdrantIndex, S3Objects};
 pub use metadata::CacheMetadata;
-use oas_application::cache::{CacheHandler, CacheService, CacheSettings, handler_for};
+use oas_application::cache::{CacheHandler, CacheService, CacheSettings, V2CacheHandler};
 use oas_domain::{Result, cache::Binding};
 use sqlx::Row;
 use std::sync::Arc;
 
 pub async fn build(repo: Repository) -> Result<Arc<CacheService>> {
-    let name = std::env::var("OAS_CACHE_HANDLER").unwrap_or_else(|_| "v1".into());
-    let matcher = if name == "v2" {
-        Some(Arc::new(matcher::HttpMatcher::from_env()?)
-            as Arc<dyn oas_application::cache::ReuseMatcher>)
-    } else {
-        None
-    };
-    build_with_handler(repo, handler_for(&name, matcher)?).await
+    let matcher = Arc::new(matcher::HttpMatcher::from_env()?);
+    build_with_handler(repo, Arc::new(V2CacheHandler::new(matcher))).await
 }
 pub async fn build_with_handler(
     repo: Repository,
