@@ -84,10 +84,7 @@ curl -sS http://localhost:8080/v1/search/list \
 
 列表快照的默认有效期是 **30 分钟**，完整正文是 **6 小时**，均从实际采集时间起算。普通列表至少取得 5 个不同的有效页面才入库，即使本次只要求返回 1 条，也按原始结果判断。带有效引用的完整引擎 AI 回答可单独入库。正文缺失或过期时按项目路由取文，后台按需为返回或选用的网页补齐正文和简介。[快照准入规则](docs/plan2/README.md#admission)
 
-近义问题有两种匹配策略。
-
-- **`v1`（默认）** 用 BM25 和向量召回候选，按余弦相似度筛选近义问题，默认阈值为 `0.92`。
-- **`v2`** 融合两路排名，再由独立匹配器判断已有网页能否回答本次问题。材料被判为可复用、得分达到该语言经审计的阈值才会近义命中。尚无合格阈值的语言只允许精确复用。[复核与语言校准](docs/plan2/06-verified-reuse.md)
+缓存仅使用 **v2 材料复核策略**：融合 BM25 和向量召回的两路排名，再由独立匹配器判断已有网页能否回答本次问题。材料被判为可复用、得分达到该语言经审计的阈值才会近义命中。未配置匹配器或尚无合格阈值的语言只允许精确复用，无法复用时按项目路由实时搜索。[复核与语言校准](docs/plan2/06-verified-reuse.md)
 
 在 Atlas 的 **缓存管理** 查看库存、列表和正文命中率、后台补搜及热点刷新任务。要核实某次命中，打开 **请求记录 → 执行过程 → 缓存检索**，可以按原问或改写查看命中来源、采集时间、网页标题、网址和简介。[控制台与指标口径](docs/plan2/03-cache-console.md)
 
@@ -137,7 +134,6 @@ Helm 默认关闭缓存。可用 `helm show values <chart>` 确认发行包包�
 ```yaml
 cache:
   enabled: true
-  handler: v1
   embedding:
     baseUrl: http://embedding:8080/v1
     model: multilingual-e5-small
@@ -147,7 +143,7 @@ cache:
 
 向量服务需要鉴权时，通过 `cache.embedding.existingSecret` 和 `cache.embedding.secretKey` 引用 Kubernetes Secret。如果从缺少 `cache` 配置的旧 Chart 升级，使用 `helm upgrade` 的 `--reset-then-reuse-values` 和 `--values site-values.yaml` 合并新默认值与站点配置。[配置与外部依赖](docs/plan2/05-runtime.md)
 
-使用 `v2` 时，将 `cache.handler` 设为 `v2`，在 `cache.matcher.profile` 中填写校准配置的 SHA-256 指纹。外部匹配器使用 `cache.matcher.url` 指定完整的 `/v1/cache/match` 地址。由 Chart 部署匹配器时，启用 `cache.matcher.enabled`，在 `cache.matcher.image` 中指定镜像，并通过 `cache.matcher.existingClaim` 只读挂载预置模型及配置的 PVC。切换策略版本会启用新的缓存空间。[匹配器部署](docs/plan2/06-verified-reuse.md#运行与版本切换)
+缓存固定使用 v2。在 `cache.matcher.profile` 中填写校准配置的 SHA-256 指纹，外部匹配器使用 `cache.matcher.url` 指定完整的 `/v1/cache/match` 地址。由 Chart 部署匹配器时，启用 `cache.matcher.enabled`，在 `cache.matcher.image` 中指定镜像，并通过 `cache.matcher.existingClaim` 只读挂载预置模型及配置的 PVC。未配置匹配器时仍可精确复用；已有不兼容的缓存绑定在启动时隔离到新空间。[匹配器部署](docs/plan2/06-verified-reuse.md#运行与版本切换)
 
 应用配置后，在 Atlas 的 **项目 → 创建或编辑项目 → 缓存设置** 中打开 **启用搜索缓存** 并保存。新请求随即采用该项目的设置。后台补搜、补正文及生成页级简介会使用浏览器或模型配额，可在 **缓存管理** 调整后台并发。
 

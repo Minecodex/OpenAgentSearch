@@ -2,7 +2,7 @@ use super::ports::*;
 use async_trait::async_trait;
 use oas_domain::{Result, cache::*};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub struct Selection<'a> {
     pub query: &'a Query,
@@ -10,7 +10,6 @@ pub struct Selection<'a> {
     pub metadata: &'a dyn Metadata,
     pub scope: &'a Scope,
     pub binding: &'a Binding,
-    pub legacy_threshold: f32,
     pub deadline: tokio::time::Instant,
     pub embedding_version: &'a str,
 }
@@ -96,61 +95,6 @@ pub trait CacheHandler: Send + Sync {
             return Err(oas_domain::Error::invalid("handler_version"));
         }
         Ok(task.plan.clone())
-    }
-}
-
-pub struct V1CacheHandler;
-#[async_trait]
-impl CacheHandler for V1CacheHandler {
-    fn version(&self) -> &str {
-        "v1"
-    }
-    async fn select(&self, input: Selection<'_>, snapshots: Vec<SearchSnapshot>) -> Result<Lookup> {
-        Ok(self.lookup(input.query, input.recall, snapshots, input.legacy_threshold))
-    }
-}
-impl V1CacheHandler {
-    pub fn lookup(
-        &self,
-        query: &Query,
-        recall: &[Recall],
-        snapshots: Vec<SearchSnapshot>,
-        threshold: f32,
-    ) -> Lookup {
-        let mut grouped = group_snapshots(query, snapshots, self.snapshots_per_question());
-        for group in grouped.values_mut() {
-            group.retain(|s| {
-                query.supported_by(
-                    &s.query,
-                    s.hits.iter().flat_map(|h| {
-                        [
-                            h.title.as_str(),
-                            h.snippet.as_str(),
-                            h.summary.as_deref().unwrap_or(""),
-                        ]
-                    }),
-                )
-            });
-        }
-        grouped.retain(|_, s| !s.is_empty());
-        let mut questions = recall
-            .iter()
-            .filter(|r| r.cosine >= threshold && grouped.contains_key(&r.question))
-            .collect::<Vec<_>>();
-        questions.sort_by(|a, b| {
-            b.cosine
-                .total_cmp(&a.cosine)
-                .then(b.lexical.total_cmp(&a.lexical))
-                .then(a.question.cmp(&b.question))
-        });
-        let mut seen = BTreeSet::new();
-        questions.retain(|r| seen.insert(r.question.clone()));
-        questions.truncate(2);
-        let ids = questions
-            .iter()
-            .map(|r| r.question.clone())
-            .collect::<Vec<_>>();
-        assemble(query, ids, grouped)
     }
 }
 

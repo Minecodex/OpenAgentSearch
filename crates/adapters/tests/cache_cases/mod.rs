@@ -5,7 +5,7 @@ use oas_adapters::{
     repository::Repository,
 };
 use oas_application::cache::{
-    Acquired, CacheHandler, CacheService, CacheSettings, Metadata, V1CacheHandler, WriteReceipt,
+    Acquired, CacheHandler, CacheService, CacheSettings, Metadata, WriteReceipt,
 };
 use oas_domain::{BROWSER_READER, BROWSER_SEARCH, Command, Hit, Project, Result, cache::*, id};
 use serde_json::{Value, json};
@@ -554,33 +554,12 @@ impl CacheHandler for ThreePagePolicy {
             _ => None,
         }
     }
-    fn recall_limit(&self) -> usize {
-        20
-    }
-    fn snapshots_per_question(&self) -> usize {
-        2
-    }
-    fn rank_score(&self, c: Option<f32>, l: f32, r: usize) -> f32 {
-        V1CacheHandler.rank_score(c, l, r)
-    }
-    fn hot_slots(&self, p: &HotPolicy, n: usize, r: bool) -> usize {
-        p.slots(n, n, r)
-    }
     async fn select(
         &self,
-        input: oas_application::cache::Selection<'_>,
-        snapshots: Vec<SearchSnapshot>,
+        _: oas_application::cache::Selection<'_>,
+        _: Vec<SearchSnapshot>,
     ) -> Result<Lookup> {
-        V1CacheHandler.select(input, snapshots).await
-    }
-    fn on_selected(&self, page: oas_application::cache::SelectedPage<'_>) -> Option<JobPlan> {
-        V1CacheHandler.on_selected(page)
-    }
-    fn on_expired(&self, k: &str, t: &str, e: i64, i: Value) -> JobPlan {
-        V1CacheHandler.on_expired(k, t, e, i)
-    }
-    fn execute_job(&self, t: &Task) -> Result<JobPlan> {
-        Ok(t.plan.clone())
+        panic!("the retention fixture does not select sources")
     }
 }
 use async_trait::async_trait;
@@ -860,7 +839,6 @@ async fn v2_fuses_then_reviews_eight_eligible_candidates_and_reserves_the_exact_
         scope: &f.scope,
         binding: &service.binding,
         metadata: service.metadata.as_ref(),
-        legacy_threshold: 0.92,
         embedding_version: "fixture",
         deadline: service.lookup_deadline(),
     };

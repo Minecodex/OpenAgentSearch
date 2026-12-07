@@ -58,7 +58,6 @@ ingress:
   tlsSecretName: ""
 cache:
   enabled: false
-  handler: v1
   matcher:
     enabled: false
     image: ""

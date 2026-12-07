@@ -5,9 +5,10 @@ use std::{
 };
 
 /// Run against disposable Qdrant/PostgreSQL and the local encoder prepared by
-/// tests/cache-public-corpus.py. Each project contains only judged candidates.
+/// tests/cache-public-corpus.py and a calibrated v2 matcher. Each project
+/// contains only judged candidates.
 #[tokio::test]
-#[ignore = "requires public corpora and a local multilingual embedding model"]
+#[ignore = "requires public corpora, a multilingual embedding model and a calibrated matcher"]
 async fn public_labeled_question_recall() {
     let dir = std::path::PathBuf::from(std::env::var("OAS_CACHE_BENCH_DIRECTORY").unwrap());
     let corpus: Value =
@@ -27,15 +28,13 @@ async fn public_labeled_question_recall() {
         for category in ["positive", "negative"] {
             for item in group[category].as_array().unwrap() {
                 let mut s = snapshot(item.as_str().unwrap(), now(), 5);
-                if f.service.handler.matcher().is_some() {
-                    s.query.language = Some(group["language"].as_str().unwrap().to_owned());
-                    s.question = s.query.id();
-                    // The public labels describe question pairs, not actual web result sets.
-                    // Use the historical title as the only substantive representative material.
-                    for h in &mut s.hits {
-                        h.title = oas_domain::truncate(item.as_str().unwrap(), 160);
-                        h.snippet.clear();
-                    }
+                s.query.language = Some(group["language"].as_str().unwrap().to_owned());
+                s.question = s.query.id();
+                // The public labels describe question pairs, not actual web result sets.
+                // Use the historical title as the only substantive representative material.
+                for h in &mut s.hits {
+                    h.title = oas_domain::truncate(item.as_str().unwrap(), 160);
+                    h.snippet.clear();
                 }
                 if category == "positive" {
                     positives.insert(s.question.clone());
@@ -63,9 +62,7 @@ async fn public_labeled_question_recall() {
             }
         }
         let mut q = Query::new(&Command::default(), group["query"].as_str().unwrap());
-        if f.service.handler.matcher().is_some() {
-            q.language = Some(group["language"].as_str().unwrap().to_owned());
-        }
+        q.language = Some(group["language"].as_str().unwrap().to_owned());
         let started = Instant::now();
         let found = f
             .service
@@ -74,7 +71,8 @@ async fn public_labeled_question_recall() {
         let elapsed = started.elapsed().as_millis() as u64;
         let lang = group["language"].as_str().unwrap();
         let mut reviewed_correct = None;
-        if let Some(matcher) = f.service.handler.matcher() {
+        {
+            let matcher = f.service.handler.matcher().expect("v2 matcher");
             let trace = found.verification.as_ref().expect("v2 verification trace");
             assert_eq!(trace.profile, matcher.profile());
             let review = reviewed.entry(lang.to_owned()).or_default();
@@ -99,11 +97,6 @@ async fn public_labeled_question_recall() {
                 review.1 += correct;
                 reviewed_correct = Some(correct);
             }
-        } else {
-            assert!(
-                !found.bypass && !found.degraded,
-                "index dependency failed at group {i}"
-            );
         }
         let selected: BTreeSet<_> = found.questions.into_iter().collect();
         let correct = selected.intersection(&positives).count();
@@ -145,13 +138,9 @@ async fn public_labeled_question_recall() {
         })
         .collect();
     let report = json!({"model_revision":corpus["model_revision"],"ubuntu_revision":corpus["ubuntu_revision"],"lcqmc_revision":corpus["lcqmc_revision"],
-        "indexing_retries":indexing_retries,"handler":f.service.binding.handler,"threshold":if f.service.handler.matcher().is_none(){Some(f.service.settings.threshold)}else{None},"matcher_profile":f.service.handler.matcher().map(|m|m.profile()),"reviewed_by_language":reviewed_by_language,"by_language":by_language,"p50_ms":quantile(50),"p95_ms":quantile(95),"p99_ms":quantile(99),"samples":samples});
+        "indexing_retries":indexing_retries,"handler":f.service.binding.handler,"matcher_profile":f.service.handler.matcher().map(|m|m.profile()),"reviewed_by_language":reviewed_by_language,"by_language":by_language,"p50_ms":quantile(50),"p95_ms":quantile(95),"p99_ms":quantile(99),"samples":samples});
     std::fs::write(
-        dir.join(if f.service.handler.matcher().is_some() {
-            "verified-public-recall.json"
-        } else {
-            "public-recall.json"
-        }),
+        dir.join("verified-public-recall.json"),
         serde_json::to_vec_pretty(&report).unwrap(),
     )
     .unwrap();

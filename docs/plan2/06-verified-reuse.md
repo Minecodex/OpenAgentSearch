@@ -1,6 +1,6 @@
 # v2 列表复用判断器
 
-`OAS_CACHE_HANDLER=v2` 将原问和实际执行的搜索变体接入材料复核。项目缓存开关、同题快照数量、Top K/Top N 后补文及 2/1/0 引用规则见[缓存主流程](README.md)。v1 使用原有余弦策略，适合沿用已有配置的安装。v2 用现有 Qdrant 索引端口和独立的系统匹配器。当 Handler 版本切换时，按原有机制启用新的缓存空间。
+缓存固定使用 v2，将原问和实际执行的搜索变体接入材料复核。项目缓存开关、同题快照数量、Top K/Top N 后补文及 2/1/0 引用规则见[缓存主流程](README.md)。v2 用现有 Qdrant 索引端口和独立的系统匹配器。未配置匹配器时只允许精确复用，无法复用时按项目路由真实查询。已有缓存绑定的策略或格式不兼容时启用新的缓存空间。
 
 ## 选源与截止
 
@@ -33,7 +33,7 @@ python apps/cache-matcher/evaluate.py --model data/model --profile "data/profile
 
 默认目标是**近义复用请求中，含错误来源的请求占比至多 1%**。一次双命中有一个错误来源就整次计错。校准集选择满足目标的最大覆盖率阈值，独立审计集对固定阈值计算单侧二项上界，默认总体置信水平 95%，按语言桶数量校正。一族一语言在每个校准或审计阶段只取一个业务请求，保留该请求的全部查询变体。错误上界超标、样本不足或没有放行样本时，该语言阈值为空。此上界依赖独立、有代表性的审计样本。反复调整模型时应预留新的独立审计集。风险目标可用 `--target-error` 调整，审计报告同时给出样本数、错误数、来源召回和阈值。最终验收分别查看候选 Recall@20、同错误复用目标下的命中覆盖、错误双命中及端到端 P95/P99。
 
-公开语料复现可先使用[配置与验证](05-runtime.md)的编码器工具准备 AskUbuntu 和 LCQMC，再运行 `python tests/cache-matcher-public.py data/public --question-benchmark artifacts/plan2-validation`。该工具按问题族生成 `train.jsonl`、`calibrate.jsonl` 和 `audit.jsonl`，另存旧公开问句工作负载为 `heldout-questions.jsonl`。将这四个文件传入以上训练和评测命令。需要 pyarrow 和 requests 读取公开数据。实际数据库工作负载可设置 `OAS_CACHE_HANDLER=v2` 和匹配器连接配置运行 `public_labeled_question_recall`。报告 `verified-public-recall.json` 分开统计送审候选正例、完成请求、实际推理、超时回源、最终交付和延迟。当前模型及阈值属于指定的已标注分布，代理数据的验证结果单独记录。
+公开语料复现可先使用[配置与验证](05-runtime.md)的编码器工具准备 AskUbuntu 和 LCQMC，再运行 `python tests/cache-matcher-public.py data/public --question-benchmark artifacts/plan2-validation`。该工具按问题族生成 `train.jsonl`、`calibrate.jsonl` 和 `audit.jsonl`，另存公开问句工作负载为 `heldout-questions.jsonl`。将这四个文件传入以上训练和评测命令。需要 pyarrow 和 requests 读取公开数据。实际数据库工作负载配置匹配器连接后运行 `public_labeled_question_recall`。报告 `verified-public-recall.json` 分开统计送审候选正例、完成请求、实际推理、超时回源、最终交付和延迟。当前模型及阈值属于指定的已标注分布，代理数据的验证结果单独记录。
 
 ## 运行与版本切换
 
