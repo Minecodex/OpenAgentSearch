@@ -255,7 +255,7 @@ pub async fn ready(State(app): State<App>) -> Response {
             .execute(&app.repo.pool)
             .await
             .is_ok();
-    (if up{StatusCode::OK}else{StatusCode::SERVICE_UNAVAILABLE},Json(json!({"status":if up{"ready"}else{"not_ready"},"components":{"database":if up{"ok"}else{"unavailable"},"scheduler":if up{"ok"}else{"unavailable"},"browser":if app.scheduler.workers().is_empty(){"degraded"}else{"ok"}}}))).into_response()
+    (if up{StatusCode::OK}else{StatusCode::SERVICE_UNAVAILABLE},Json(json!({"status":if up{"ready"}else{"not_ready"},"components":{"database":if up{"ok"}else{"unavailable"},"scheduler":if up{"ok"}else{"unavailable"},"browser":if app.scheduler.workers_for(oas_domain::worker::WorkerRole::Shared).is_empty(){"degraded"}else{"ok"}}}))).into_response()
 }
 pub fn parse(bytes: &[u8]) -> Result<Value> {
     use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -460,7 +460,9 @@ pub async fn execute(
             .repo
             .prepare_request(draft, key.as_deref(), arrival.monotonic)
             .await?;
-        let nodes = app.scheduler.workers();
+        let nodes = app
+            .scheduler
+            .workers_for(oas_domain::worker::WorkerRole::Shared);
         for endpoint in &mut snapshot.endpoints {
             if endpoint.browser() {
                 endpoint.ready_pods = Some(nodes.len());

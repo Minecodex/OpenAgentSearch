@@ -4,7 +4,7 @@ OpenAgentSearch 提供三个同步业务接口。调用方可以搜索网页列�
 
 这套文档定义首版的产品行为、架构和验收条件。后端使用 Rust。管理台使用 React、TypeScript 和 HeroUI，支持中英文、浅色与深色。项目可选择稳定的内置 Firefox 搜索与正文能力。绑定 VPN 代理池时使用该池的 SOCKS5/HTTPS 出口，未绑定时使用 Pod 默认网络。内置搜索按所选出口的 Google 连通结果决定引擎。后台每 30 分钟用 curl 检测每条启用的 VPN 和一份所有 Firefox Pod 共用的默认网络。出口完成首次检测后才参与内置搜索。
 
-在已有 Kubernetes 集群上使用 Helm 和 `oasctl` 安装、升级、查询状态和诊断。基础安装包含前端、后端、PostgreSQL 和 Firefox 执行器；就绪 Pod 自动加入，项目引用保持稳定。SearXNG 搜索服务与 Crawl4AI 正文服务均为可选组件，可在安装或升级时分别启用。[Helm 组件配置](plan1/01-system.md#helm-components)
+在已有 Kubernetes 集群上使用 Helm 和 `oasctl` 安装、升级、查询状态和诊断。基础安装包含前端、后端、PostgreSQL、一个共享检索 Firefox 执行器和一个单会话交互执行器；就绪 Pod 自动加入，项目引用保持稳定。SearXNG 搜索服务与 Crawl4AI 正文服务均为可选组件，可在安装或升级时分别启用。[Helm 组件配置](plan1/01-system.md#helm-components)
 
 运行历史采用全局统一保留期，默认 7 天。修改后，所有项目的新请求、完整材料、明细及其统计贡献统一采用新天数，已有记录按原定时间到期。请求详情可在隔离 iframe 中回放归档网页的原布局，并渲染 Markdown 材料。[历史保留与回放](plan1/06-observability.md#layout-replay)
 

@@ -202,57 +202,6 @@ pub fn default_version() -> i64 {
         .unwrap_or(1)
 }
 
-/// Publish current egress/probe pairs to every Pod, including those that did not run the shared probe.
 pub async fn warm_pages(repo: Repository, providers: Providers, scheduler: Scheduler) {
-    use futures::StreamExt;
-    use sqlx::Row;
-    let mut interval = tokio::time::interval(Duration::from_secs(5));
-    loop {
-        tokio::select! {_=scheduler.stopped()=>break,_=interval.tick()=>{}}
-        let nodes = scheduler.workers();
-        if nodes.is_empty() {
-            continue;
-        }
-        let rows=sqlx::query("SELECT p.body->'reachable' reachable,r.body proxy,r.secret,h.failure_code FROM probes p LEFT JOIN browser_engine_health h ON h.egress_id=p.egress_id AND h.version=p.version AND h.retry_at>clock_timestamp() LEFT JOIN resources r ON r.id::text=p.egress_id AND r.version=p.version AND r.kind='proxies' AND NOT r.archived AND r.body->>'enabled'='true' WHERE (p.egress_id='default_network' AND p.version=$1) OR r.id IS NOT NULL ORDER BY (p.egress_id='default_network') DESC,p.egress_id")
-            .bind(default_version()).fetch_all(&repo.pool).await;
-        let Ok(rows) = rows else { continue };
-        let mut routes = Vec::new();
-        for row in rows {
-            let Some(ok) = row
-                .get::<Option<Value>, _>("reachable")
-                .and_then(|v| v.as_bool())
-            else {
-                continue;
-            };
-            let mut proxy = row.get::<Option<Value>, _>("proxy");
-            if proxy.as_ref().is_some_and(|p| {
-                matches!(
-                    scheduler.proxy_view(p)["health"].as_str(),
-                    Some("cooling" | "probing" | "disabled")
-                )
-            }) {
-                continue;
-            }
-            if let (Some(p), Some(enc)) = (&mut proxy, row.get::<Option<Vec<u8>>, _>("secret")) {
-                let Ok(secret) = repo.secrets.decrypt(&enc) else {
-                    continue;
-                };
-                p["secret"] = secret;
-            }
-            routes.push(json!({"proxy":proxy,"engine":if ok && row.get::<Option<String>,_>("failure_code").is_none() {"google"}else{"baidu"}}));
-        }
-        futures::stream::iter(nodes)
-            .for_each_concurrent(4, |node| {
-                let req = providers
-                    .client
-                    .post(format!("{}/internal/search-pages", node.address))
-                    .bearer_auth(&providers.worker_key)
-                    .json(&routes)
-                    .timeout(Duration::from_secs(2));
-                async move {
-                    let _ = req.send().await;
-                }
-            })
-            .await;
-    }
+    crate::browser_warmup::maintain(repo, providers, scheduler).await;
 }

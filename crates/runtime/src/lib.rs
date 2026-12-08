@@ -11,9 +11,10 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
+mod browser_slots;
 mod cache_limits;
 mod fair;
-pub use cache_limits::BrowserWaiting;
+pub use cache_limits::{BrowserWaiting, Maintenance};
 mod probes;
 mod proxy;
 pub use probes::{ProbePlanner, ProbeTicket};
@@ -32,6 +33,9 @@ pub struct Selection<'a> {
 }
 #[derive(Default)]
 struct State {
+    maintenance: HashMap<String, CancellationToken>,
+    cursors: HashMap<String, String>,
+    bindings: HashMap<String, oas_domain::worker::SlotBinding>,
     cache_limit: usize,
     cache_model_limit: usize,
     cache_model_rpm: usize,
@@ -40,7 +44,6 @@ struct State {
     model_queues: HashMap<String, fair::Queue>,
     active: HashMap<String, usize>,
     sent: HashMap<String, VecDeque<i64>>,
-    cursors: HashMap<String, String>,
     reserved: HashMap<String, usize>,
     rotations: HashMap<String, VecDeque<(u64, String, bool)>>,
     sequence: u64,
@@ -140,7 +143,13 @@ impl Scheduler {
         background: bool,
     ) {
         let mut s = self.state.lock().unwrap();
-        let mut keys = vec![format!("worker:{}", node.uid)];
+        let mut keys = vec![format!("worker:{}", node.uid), "browser:all".into()];
+        if let Some(grant) = &node.grant {
+            keys.push(format!(
+                "slot:{}:{}:{}",
+                node.uid, node.boot_id, grant.binding.id
+            ));
+        }
         if background {
             keys.push("cache:browser".into());
         }
@@ -226,7 +235,7 @@ impl Scheduler {
     }
     pub fn diagnostics(&self) -> Value {
         let state = self.state.lock().unwrap();
-        json!({"stopping":self.is_stopping(),"active_requests":state.requests.len(),"ready_workers":state.workers.len(),"recovering_workers":state.recovering.len(),"active_leases":state.active,"reserved_rpm":state.reserved})
+        json!({"stopping":self.is_stopping(),"active_requests":state.requests.len(),"slot_generations":state.bindings.iter().map(|(key,b)|(key,b.generation)).collect::<std::collections::BTreeMap<_,_>>(),"ready_workers":state.workers.len(),"ready_shared_workers":state.workers.iter().filter(|n|n.role==oas_domain::worker::WorkerRole::Shared).count(),"ready_interactive_workers":state.workers.iter().filter(|n|n.role==oas_domain::worker::WorkerRole::Interactive).count(),"recovering_workers":state.recovering.len(),"active_leases":state.active,"reserved_rpm":state.reserved})
     }
     pub fn cancel(&self, id: &str) -> bool {
         self.state
@@ -245,7 +254,32 @@ impl Scheduler {
         }
     }
     pub fn set_workers(&self, nodes: Vec<WorkerNode>) {
-        self.state.lock().unwrap().workers = nodes;
+        let mut s = self.state.lock().unwrap();
+        let live = nodes
+            .iter()
+            .flat_map(|n| (0..n.slots).map(move |id| format!("slot:{}:{}:{id}", n.uid, n.boot_id)))
+            .collect::<HashSet<_>>();
+        let active = s
+            .active
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(key, _)| key.clone())
+            .collect::<HashSet<_>>();
+        s.bindings
+            .retain(|key, _| live.contains(key) || active.contains(key));
+        for node in &nodes {
+            for binding in &node.bindings {
+                let key = format!("slot:{}:{}:{}", node.uid, node.boot_id, binding.id);
+                if s.active.get(&key).copied().unwrap_or(0) == 0
+                    && s.bindings
+                        .get(&key)
+                        .is_none_or(|old| old.generation <= binding.generation)
+                {
+                    s.bindings.insert(key, binding.clone());
+                }
+            }
+        }
+        s.workers = nodes;
     }
     pub fn workers(&self) -> Vec<WorkerNode> {
         let s = self.state.lock().unwrap();
@@ -253,6 +287,12 @@ impl Scheduler {
             .iter()
             .filter(|node| !s.recovering.contains_key(&node.uid))
             .cloned()
+            .collect()
+    }
+    pub fn workers_for(&self, role: oas_domain::worker::WorkerRole) -> Vec<WorkerNode> {
+        self.workers()
+            .into_iter()
+            .filter(|n| n.role == role)
             .collect()
     }
     pub fn active(&self, id: &str) -> usize {
@@ -477,171 +517,13 @@ impl Scheduler {
         excluded: &HashSet<String>,
         background: bool,
     ) -> Result<(WorkerNode, Option<Value>, Option<Value>, Lease)> {
-        let mut s = self.state.lock().unwrap();
-        let mut nodes = s
-            .workers
-            .iter()
-            .filter(|node| !s.recovering.contains_key(&node.uid))
-            .cloned()
-            .collect::<Vec<_>>();
-        if nodes.is_empty() {
-            let mut error = Error::unavailable();
-            error.details = Box::new(json!({"reason":"no_ready_workers"}));
-            return Err(error);
-        }
-        if background {
-            let total = nodes.iter().map(|n| n.slots).sum::<usize>();
-            let effective = s.cache_limit.max(1).min(total.saturating_sub(1));
-            if s.foreground_browser_waiters > 0
-                || s.active.get("cache:browser").copied().unwrap_or(0) >= effective
-            {
-                return Err(capacity());
-            }
-        }
-        if let Some(last) = s.cursors.get("workers")
-            && let Some(i) = nodes.iter().position(|n| &n.uid == last)
-        {
-            let len = nodes.len();
-            nodes.rotate_left((i + 1) % len);
-        }
-        nodes.sort_by_key(|w| {
-            s.active
-                .get(&format!("worker:{}", w.uid))
-                .copied()
-                .unwrap_or(0)
-        });
-        let node = nodes
-            .into_iter()
-            .find(|w| {
-                s.active
-                    .get(&format!("worker:{}", w.uid))
-                    .copied()
-                    .unwrap_or(0)
-                    < w.slots
-            })
-            .ok_or_else(capacity)?;
-        let mut keys = vec![format!("worker:{}", node.uid)];
-        if background {
-            keys.push("cache:browser".into());
-        }
-        let (proxy, probe) = if let Some(pool) = &snapshot.project.browser_proxy_pool_id {
-            let members = snapshot
-                .pools
-                .iter()
-                .find(|p| p["id"] == *pool)
-                .and_then(|p| p["members"].as_array())
-                .ok_or_else(proxy_error)?;
-            let mut candidates = Vec::new();
-            let mut eligible = false;
-            let mut members = members.iter().collect::<Vec<_>>();
-            let cursor = format!("proxy-pool:{pool}");
-            if let Some(last) = s.cursors.get(&cursor)
-                && let Some(i) = members
-                    .iter()
-                    .position(|m| m["proxy_id"].as_str() == Some(last))
-            {
-                let len = members.len();
-                members.rotate_left((i + 1) % len);
-            }
-            for member in members {
-                let id = member["proxy_id"].as_str().unwrap_or("");
-                if excluded.contains(id) {
-                    continue;
-                }
-                let Some(proxy) = snapshot
-                    .proxies
-                    .iter()
-                    .find(|p| p["id"] == id && p["enabled"] == true)
-                else {
-                    continue;
-                };
-                if !proxy::eligible(&mut s, proxy, self.clock.millis()) {
-                    continue;
-                }
-                let probe = snapshot.probes.get(id);
-                if search && !probe.is_some_and(|p| p["reachable"].is_boolean()) {
-                    continue;
-                }
-                eligible = true;
-                let limit = proxy["max_concurrency"].as_u64().unwrap_or(1) as usize;
-                let active = s.active.get(&format!("proxy:{id}")).copied().unwrap_or(0);
-                if active >= limit {
-                    continue;
-                }
-                candidates.push((
-                    (active + 1) as f64
-                        / (limit as f64 * member["weight"].as_u64().unwrap_or(1) as f64),
-                    proxy,
-                    probe,
-                ));
-            }
-            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let (_, proxy, probe) = candidates
-                .first()
-                .ok_or_else(|| if eligible { capacity() } else { proxy_error() })?;
-            keys.push(format!("proxy:{}", proxy["id"].as_str().unwrap()));
-            s.cursors
-                .insert(cursor, proxy["id"].as_str().unwrap().to_owned());
-            (Some((*proxy).clone()), probe.cloned())
-        } else {
-            let direct = snapshot.probes.get("default_network");
-            let mut exits = Vec::new();
-            if !search || direct.is_some_and(|p| p["reachable"].is_boolean()) {
-                exits.push((None, direct));
-            }
-            let mut busy = false;
-            for proxy in &snapshot.proxies {
-                let Some(id) = proxy["id"].as_str() else {
-                    continue;
-                };
-                let probe = snapshot.probes.get(id);
-                if excluded.contains(id)
-                    || proxy["enabled"] != true
-                    || !proxy::eligible(&mut s, proxy, self.clock.millis())
-                    || (search && !probe.is_some_and(|p| p["reachable"].is_boolean()))
-                {
-                    continue;
-                }
-                if s.active.get(&format!("proxy:{id}")).copied().unwrap_or(0)
-                    >= proxy["max_concurrency"].as_u64().unwrap_or(1) as usize
-                {
-                    busy = true;
-                    continue;
-                }
-                exits.push((Some(proxy), probe));
-            }
-            if exits.is_empty() {
-                return Err(if busy {
-                    capacity()
-                } else {
-                    Error::unavailable()
-                });
-            }
-            let (proxy, probe) =
-                exits[(uuid::Uuid::new_v4().as_u128() % exits.len() as u128) as usize];
-            if let Some(p) = proxy {
-                keys.push(format!("proxy:{}", p["id"].as_str().unwrap()));
-            }
-            (proxy.cloned(), probe.cloned())
-        };
-        for key in &keys {
-            take(&mut s, key);
-        }
-        s.cursors.insert("workers".into(), node.uid.clone());
-        Ok((
-            node,
-            proxy,
-            probe,
-            Lease {
-                clock: self.clock.clone(),
-                state: self.state.clone(),
-                keys,
-                rate: None,
-                background_rate: None,
-                rotation: None,
-                recovery_node: None,
-            },
-        ))
+        self.allocate_slot(
+            snapshot,
+            search,
+            excluded,
+            background,
+            oas_domain::worker::WorkerRole::Shared,
+        )
     }
 }
 async fn wait_resource<T>(

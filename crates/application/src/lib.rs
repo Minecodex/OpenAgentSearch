@@ -125,6 +125,9 @@ pub trait Transport: Send + Sync {
     }
     async fn invoke(&self, invocation: Invocation<'_>) -> Result<Value>;
     async fn open_browser(&self, open: BrowserOpen<'_>) -> Result<Value>;
+    async fn browser_state(&self, _node: &WorkerNode) -> Result<Option<WorkerNode>> {
+        Ok(None)
+    }
     async fn close_browser(&self, session: &Value) -> Result<()>;
     async fn search_engine_failed(&self, _session: &Value, _reason: &str) -> Result<()> {
         Ok(())

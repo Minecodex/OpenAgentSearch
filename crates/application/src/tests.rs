@@ -452,6 +452,7 @@ async fn cancellation_while_opening_browser_does_not_dispatch_a_search_or_leak_a
         address: "http://unused".into(),
         slots: 1,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     let engine = Engine {
         cache: None,
@@ -715,6 +716,7 @@ async fn browser_context_time_is_not_counted_as_navigation() {
         address: "http://unused".into(),
         slots: 1,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     let engine = Engine {
         cache: None,

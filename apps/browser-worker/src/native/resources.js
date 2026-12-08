@@ -32,6 +32,7 @@ browser.webRequest.onHeadersReceived.addListener(details=>{
 },{urls:['<all_urls>']},['blocking','responseHeaders']);
 browser.webRequest.onErrorOccurred.addListener(details=>{
   const state=pageCaptures.get(details.tabId);
+  if(OAS_NATIVE_DEBUG && state)console.error('Native network failure:',JSON.stringify({tab:details.tabId,type:details.type,error:/^[A-Z0-9_]+$/.test(details.error)?details.error:'NETWORK_ERROR'}));
   if(state && details.type==='main_frame' && details.requestId===state.mainRequest)state.error=true;
 },{urls:['<all_urls>']});
 browser.webRequest.onBeforeRequest.addListener(details=>{

@@ -12,7 +12,7 @@ export function builderName(value=process.env.OAS_IMAGE_BUILDER||'oas-low-resour
 export const imageBuilder=builderName();
 const sharedTaskLimit=1536;
 const rust='rust:1.97.1-slim-bookworm';
-const roles={build:['1.5','3g',512],api:['0.75','768m',256],browser:['1.5','2g',1024],db:['0.5','384m',256],index:['0.5','256m',128],hot:['0.25','64m',128],objects:['0.5','256m',256],web:['0.25','64m',128]};
+const roles={build:['1.5','3g',512],api:['0.75','768m',256],browser:['1.5','2g',1024],interactive:['1.5','1g',512],db:['0.5','384m',256],index:['0.5','256m',128],hot:['0.25','64m',128],objects:['0.5','256m',256],web:['0.25','64m',128]};
 export function resourceFlags(role){
  const limits=roles[role];if(!limits)throw Error('Unknown resource budget role: '+role);
  const [cpu,memory,pids]=limits;
@@ -31,7 +31,9 @@ const runtimeScript=[
  'task_local=false','if test -r "$task_cgroup/pids.events.local"; then task_local=true; fi',
  'task_mount_local=false','if grep -q "cgroup2.*pids_localevents" /proc/mounts; then task_mount_local=true; fi',
  'task_inode=$(stat -c %i "$task_cgroup")',
- 'printf \'{"current":%s,"limit":%s,"peak":%s,"denied":%s,"oom_kill":%s,"local_events":%s,"mount_local_events":%s,"cgroup_inode":"%s"}\\n\' "$task_current" "$task_limit" "$task_peak" "$task_denied" "$task_oom" "$task_local" "$task_mount_local" "$task_inode"',
+ 'task_memory=$(cat "$task_cgroup/memory.current")','task_memory_peak=null',
+ 'if test -r "$task_cgroup/memory.peak"; then task_memory_peak=$(cat "$task_cgroup/memory.peak"); fi',
+ 'printf \'{"current":%s,"limit":%s,"peak":%s,"denied":%s,"oom_kill":%s,"local_events":%s,"mount_local_events":%s,"cgroup_inode":"%s","memory_current":%s,"memory_peak":%s}\\n\' "$task_current" "$task_limit" "$task_peak" "$task_denied" "$task_oom" "$task_local" "$task_mount_local" "$task_inode" "$task_memory" "$task_memory_peak"',
 ].join('\n');
 function runtimeRecord(raw){
  const value=JSON.parse(raw);
@@ -48,15 +50,15 @@ export function readDevelopmentRuntime(run=docker){
 function validRuntime(value){
  return [value.current,value.limit,value.denied,value.oom_kill].every(n=>Number.isSafeInteger(n)&&n>=0)&&value.limit>0;
 }
-export function verifyBrowserRuntime(value){
- if(!validRuntime(value)||value.limit!==roles.browser[2])throw Error('Browser PID policy could not be verified');
+export function verifyBrowserRuntime(value,role="browser"){
+ if(!validRuntime(value)||value.limit!==roles[role][2])throw Error('Browser PID policy could not be verified');
  if(value.denied!==0)throw Error('Firefox hit its task limit during acceptance');
  if(value.oom_kill!==0)throw Error('Firefox hit its memory limit during acceptance');
 }
 export function recordBrowserRuntime(name,event,options={}){
  const value=(options.read||readBrowserRuntime)(name),file=options.file||process.env.OAS_RUNTIME_FILE;
  if(file)appendFileSync(file,JSON.stringify({suite:options.suite||process.env.OAS_RUNTIME_SUITE,container:name,event,observed_at:new Date().toISOString(),...value})+'\n');
- verifyBrowserRuntime(value);
+ verifyBrowserRuntime(value,options.role||"browser");
  return value;
 }
 export async function withRuntimeVerification(work,verify,report=()=>{}){

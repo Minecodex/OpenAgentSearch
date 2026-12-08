@@ -47,6 +47,11 @@ pub struct IdleSite {
     proxy: Option<Value>,
 }
 impl IdleSite {
+    pub(crate) async fn shutdown(mut self) {
+        let _ = self.egress.set_active(false).await;
+        self.browser.shutdown().await;
+        self.display.shutdown().await;
+    }
     pub(crate) fn matches_proxy(&self, proxy: Option<&Value>) -> bool {
         self.proxy.as_ref().map(|p| (&p["id"], &p["version"]))
             == proxy.map(|p| (&p["id"], &p["version"]))
@@ -58,6 +63,12 @@ struct Request {
     job_id: String,
     owner: String,
     pod_uid: String,
+    #[serde(default)]
+    worker_boot: String,
+    #[serde(default)]
+    browser_generation: String,
+    #[serde(default)]
+    slot: Option<oas_domain::worker::SlotGrant>,
     action: String,
     #[serde(default = "budget")]
     deadline_ms: u64,
@@ -228,10 +239,18 @@ async fn handle(
             Json(json!({"code":"UNAUTHORIZED"})),
         ));
     }
-    if request.pod_uid != app.uid {
+    if request.pod_uid != app.uid
+        || !request.worker_boot.is_empty() && request.worker_boot != app.boot
+    {
         return Err((
             StatusCode::CONFLICT,
             Json(json!({"code":"WORKER_REPLACED"})),
+        ));
+    }
+    if app.role != oas_domain::worker::WorkerRole::Interactive {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({"code":"WORKER_ROLE_MISMATCH"})),
         ));
     }
     let action = match request.action.as_str() {
@@ -329,12 +348,19 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
         let proxy = request.input.get("proxy").filter(|p| !p.is_null()).cloned();
         let manual = request.input["manual"] == true;
         let public = !manual && request.input["profile"].is_null();
-        let mut page = app.pages.reserve_site(proxy.as_ref(), public).await?;
-        let cached = page
-            .site
-            .take()
-            .filter(|old| public && old.matches_proxy(proxy.as_ref()));
+        let mut page = app
+            .pages
+            .reserve_site_grant(proxy.as_ref(), public, request.slot.as_ref())
+            .await?;
+        let mut cached = page.site.take();
+        if cached
+            .as_ref()
+            .is_some_and(|old| !public || !old.matches_proxy(proxy.as_ref()))
+        {
+            cached.take().unwrap().shutdown().await;
+        }
         let (browser, display, egress, name) = if let Some(old) = cached {
+            old.egress.set_active(true).await?;
             (old.browser, old.display, old.egress, old.name)
         } else {
             let egress = egress::Egress::open(proxy.clone()).await?;
@@ -347,13 +373,14 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
             .await?;
             (browser, display, egress, name)
         };
-        let observation = browser
+        let mut observation = browser
             .call(
                 "site_open",
                 json!({"url":url,"auth":manual,"isolated":public,"archive":!manual && request.input["archive"] == true}),
                 Duration::from_millis(request.deadline_ms),
             )
             .await?;
+        observation["_browser_generation"] = json!(browser.generation());
         let job = Job {
             browser,
             _display: display,
@@ -394,6 +421,16 @@ async fn perform(app: &App, request: &Request) -> Result<Value> {
     let mut job = job_ref.lock().await;
     if job.owner != request.owner {
         bail!("SITE_OWNER_CHANGED");
+    }
+    if !request.browser_generation.is_empty()
+        && request.browser_generation != job.browser.generation()
+    {
+        bail!("SITE_BROWSER_CLOSED");
+    }
+    if request.slot.as_ref().is_some_and(|g| {
+        g.binding.id != job._page.binding.id || g.binding.generation != job._page.binding.generation
+    }) {
+        bail!("SITE_BROWSER_CLOSED");
     }
     let timeout = Duration::from_millis(request.deadline_ms);
     if request.action == "node_op" {
@@ -697,6 +734,7 @@ async fn retire(app: &App, id: &str, reuse: bool) {
         if reuse {
             if let Ok(job) = Arc::try_unwrap(job) {
                 let mut job = job.into_inner();
+                let _ = job._egress.set_active(false).await;
                 job._page.site_finished(Some(IdleSite {
                     browser: job.browser,
                     display: job._display,
@@ -708,6 +746,9 @@ async fn retire(app: &App, id: &str, reuse: bool) {
         } else {
             let mut job = job.lock().await;
             let _ = release_pointer(&mut job).await;
+            let _ = job._egress.set_active(false).await;
+            job.browser.shutdown().await;
+            job._display.shutdown().await;
             job._page.site_finished(None);
         }
     }

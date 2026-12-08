@@ -178,7 +178,7 @@ test('A19 snippet fallback, absent material and explicit target denial remain di
 test('A13 diagnostic backpressure drops only observations and database keyset cursors bind their filters',async()=>{
  const made=await project();const before=await admin('diagnostics');const blocked=blockDiagnostics(4);await sleep(350);
  const results=await Promise.all(Array.from({length:20},(_,index)=>business(made,'list',{query:'rain '+index})));check('A13.queue_business_independent',()=>assert.ok(results.every(r=>r.status==='success')));await blocked;await sleep(350);
- const after=await admin('diagnostics');check('A13.drop_counter',()=>assert.ok(after.diagnostics.dropped>before.diagnostics.dropped));assert.equal(after.scheduler.active_requests,0);assert.ok(Object.values(after.scheduler.active_leases).every(n=>n===0));
+ const after=await admin('diagnostics');check('A13.drop_counter',()=>assert.ok(after.diagnostics.dropped>before.diagnostics.dropped));assert.equal(after.scheduler.active_requests,0);assert.ok([made.search.id,made.reader.id,made.model.id].every(id=>(after.scheduler.active_leases[id]||0)===0));
  // Backpressure may discard every burst observation; pagination needs known retained calls.
  for(let index=0;index<2;index++){
   let available=false;for(let n=0;n<100;n++){if((await admin('diagnostics')).diagnostics.queue_remaining>0){available=true;break;}await sleep(40);}
@@ -208,19 +208,20 @@ test('A15 reproducible mixed workload reports latency, errors, queueing, usage, 
 });
 
 test('A24 every native provider proves its protocol, credentials, success, empty and error',async()=>{
+ const nativeCalls=[];
  const paths={tavily:'/search',anysearch:'/v1/search',deepseek:'/v1/tools/search',searxng:'/search'};
  for(const provider of Object.keys(paths))await prove('A24.search.'+provider,async()=>{
   const e=await endpoint('search','',{provider,base_url:upstream+'/requires-key',secret:{api_key:'sample-native-key'},options:{...(provider==='searxng'?{engines:[]}: {})}}),made=await project({}, {search:e});
-  for(const[query,status]of [['rain','success'],['no-match','empty']]){const start=server.requests.length;const result=await business(made,'list',{query});assert.equal(result.status,status);assert.ok(server.requests.slice(start).some(r=>r.path==='/requires-key'+paths[provider]&&r.authorization==='Bearer sample-native-key'));await recorded(result.request_id);assert.ok((await admin('endpoint-calls?request_id='+result.request_id)).items.every(c=>!c.browser_job));}
+  for(const[query,status]of [['rain','success'],['no-match','empty']]){const start=server.requests.length;const result=await business(made,'list',{query});assert.equal(result.status,status);assert.ok(server.requests.slice(start).some(r=>r.path==='/requires-key'+paths[provider]&&r.authorization==='Bearer sample-native-key'));await recorded(result.request_id);const native=(await admin('endpoint-calls?request_id='+result.request_id)).items;nativeCalls.push(...native);assert.ok(native.every(c=>!c.browser_job));}
   await business(made,'list',{query:'upstream-failure'},502);const invalid=await endpoint('search','business-error',{provider,options:{...(provider==='searxng'?{engines:[]}: {})}});const rejected=await business(await project({}, {search:invalid}),'list',{query:'rain'},502);assert.equal(rejected.error.code,'UPSTREAM_BUSINESS_ERROR');
  });
  const readPaths={tavily:'/extract',anysearch:'/v1/extract',deepseek:'/v1/tools/fetch',crawl4ai:'/crawl'};
  for(const provider of Object.keys(readPaths))await prove('A24.reader.'+provider,async()=>{
-  const e=await endpoint('reader','',{provider,base_url:upstream+'/requires-key',secret:{api_key:'sample-native-key'},options:{format:'markdown'}}),made=await project({}, {reader:e});const before=server.requests.length;const result=await business(made,'content',{url:upstream+'/article?redirected=1'});assert.ok(result.data.text.length);assert.ok(server.requests.slice(before).some(r=>r.path==='/requires-key'+readPaths[provider]&&r.authorization==='Bearer sample-native-key'));check('A24.unknown_final_url',()=>{assert.equal(result.data.url,upstream+'/article?redirected=1');assert.ok(!('final_url'in result.data));});await recorded(result.request_id);assert.ok((await admin('endpoint-calls?request_id='+result.request_id)).items.every(c=>!c.browser_job));
+  const e=await endpoint('reader','',{provider,base_url:upstream+'/requires-key',secret:{api_key:'sample-native-key'},options:{format:'markdown'}}),made=await project({}, {reader:e});const before=server.requests.length;const result=await business(made,'content',{url:upstream+'/article?redirected=1'});assert.ok(result.data.text.length);assert.ok(server.requests.slice(before).some(r=>r.path==='/requires-key'+readPaths[provider]&&r.authorization==='Bearer sample-native-key'));check('A24.unknown_final_url',()=>{assert.equal(result.data.url,upstream+'/article?redirected=1');assert.ok(!('final_url'in result.data));});await recorded(result.request_id);const native=(await admin('endpoint-calls?request_id='+result.request_id)).items;nativeCalls.push(...native);assert.ok(native.every(c=>!c.browser_job));
   const empty=await endpoint('reader','emptycontent',{provider,options:{format:'markdown'}});await business(await project({}, {reader:empty}),'content',{url:upstream+'/article'},502);
   const invalid=await endpoint('reader','business-error',{provider,options:{format:'markdown'}});const businessFailed=await business(await project({}, {reader:invalid}),'content',{url:upstream+'/article'},502);assert.equal(businessFailed.error.code,'UPSTREAM_BUSINESS_ERROR');const failed=await endpoint('reader','',{provider,base_url:upstream+'/upstream-denied',options:{format:'markdown'}});await business(await project({}, {reader:failed}),'content',{url:upstream+'/article'},502);
  });
- await prove('A24.no_firefox',async()=>{const d=await admin('diagnostics');assert.ok(Object.entries(d.scheduler.active_leases).filter(([key])=>key.startsWith('worker:')).every(([,n])=>n===0));});
+ await prove('A24.no_firefox',async()=>{assert.ok(nativeCalls.length>0);assert.ok(nativeCalls.every(c=>!c.browser_job));});
 });
 
 test('A19 reader provenance retains every dispatched failure and successful or snippet material',async()=>{
@@ -237,11 +238,15 @@ test('A19 reader provenance retains every dispatched failure and successful or s
 test('completed search branches remain queryable after cancellation and a sibling timeout',async()=>{
  for(const cancel of [true,false]){
   const search=await endpoint('search','fanout',{timeout_ms:cancel?2000:250});const made=await project({rewrite_count:1,summary_timeout_ms:cancel?45000:2000},{search});const id=crypto.randomUUID();const start=server.requests.length;
-  const pending=business(made,'summary',{query:'rain'},cancel?499:504,{'X-Request-ID':id});
+  const pending=business(made,'summary',{query:'rain'},cancel?499:504,{'X-Request-ID':id}).then(value=>({value}),error=>({error}));
   try{
-   for(let n=0;n<100&&!(server.fanoutHeld?.length);n++)await sleep(20);
-   assert.ok(server.fanoutHeld?.length);assert.ok(server.requests.slice(start).some(r=>r.input?.query==='rain'));await sleep(100);
-   if(cancel)await admin('requests/'+id+'/cancel',{});await pending;await recorded(id);const exported=await admin('requests/'+id+'/export');
+   let complete=false;
+   for(let n=0;n<100;n++){
+    if(server.fanoutHeld?.length&&server.requests.slice(start).some(r=>r.input?.query==='rain'))complete=((await admin('diagnostics')).scheduler.active_leases[search.id]||0)<=1;
+    if(complete)break;await sleep(20);
+   }
+   assert.ok(server.fanoutHeld?.length);assert.ok(complete,'the original branch must complete before cancellation or sibling expiry');
+   if(cancel)await admin('requests/'+id+'/cancel',{});const settled=await pending;if(settled.error)throw settled.error;await recorded(id);const exported=await admin('requests/'+id+'/export');
    check(cancel?'A08.completed_cancel':'A08.completed_timeout',()=>{const variants=exported.evidence.variants;assert.equal(variants.length,2);assert.equal(variants[0].hits.length,1);assert.equal(variants[1].hits,null);assert.equal(exported.request.execution_summary.retrieval.known_raw_candidates,1);assert.equal(exported.request.execution_summary.retrieval.raw_candidates,null);});
    check('A13.completed_evidence',()=>{assert.equal(exported.request.execution_summary.retrieval.completed_variants,1);assert.equal(exported.request.execution_summary.retrieval.incomplete_variants,1);});
   }finally{for(const release of server.fanoutHeld||[])release();server.fanoutHeld=[];await pending.catch(()=>{});}

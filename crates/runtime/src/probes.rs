@@ -163,6 +163,7 @@ mod tests {
                 address: "http://worker".into(),
                 slots: 4,
                 boot_id: "boot".into(),
+                ..Default::default()
             })
             .collect()
     }

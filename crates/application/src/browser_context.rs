@@ -66,6 +66,13 @@ impl Run<'_> {
             Ok(Ok(()))
         );
         if confirmed {
+            if browser.value["diagnostics"].is_null()
+                && let Ok(node) =
+                    serde_json::from_value::<WorkerNode>(browser.value["node"].clone())
+                && let Ok(Some(current)) = self.engine.transport.browser_state(&node).await
+            {
+                self.engine.scheduler.reconcile_worker(&current);
+            }
             browser.lease.take();
         } else {
             self.browser_blocked.store(true, Ordering::SeqCst);

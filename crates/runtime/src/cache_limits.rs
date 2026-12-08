@@ -3,6 +3,15 @@ use super::*;
 pub struct BrowserWaiting {
     state: Arc<Mutex<State>>,
 }
+pub struct Maintenance {
+    state: Arc<Mutex<State>>,
+    id: String,
+}
+impl Drop for Maintenance {
+    fn drop(&mut self) {
+        self.state.lock().unwrap().maintenance.remove(&self.id);
+    }
+}
 impl Drop for BrowserWaiting {
     fn drop(&mut self) {
         let mut s = self.state.lock().unwrap();
@@ -40,10 +49,25 @@ impl Scheduler {
         if background {
             return None;
         }
-        self.state.lock().unwrap().foreground_browser_waiters += 1;
+        let mut state = self.state.lock().unwrap();
+        state.foreground_browser_waiters += 1;
+        for cancel in state.maintenance.values() {
+            cancel.cancel();
+        }
         Some(BrowserWaiting {
             state: self.state.clone(),
         })
+    }
+    pub fn maintenance(&self, id: &str, cancel: CancellationToken) -> Maintenance {
+        let mut state = self.state.lock().unwrap();
+        if state.foreground_browser_waiters > 0 {
+            cancel.cancel();
+        }
+        state.maintenance.insert(id.into(), cancel);
+        Maintenance {
+            state: self.state.clone(),
+            id: id.into(),
+        }
     }
     pub fn configure_cache(&self, browser: usize, model: usize, rpm: usize) {
         let mut s = self.state.lock().unwrap();
@@ -56,9 +80,19 @@ impl Scheduler {
         let ready = s
             .workers
             .iter()
-            .filter(|w| !s.recovering.contains_key(&w.uid))
+            .filter(|w| {
+                w.role == oas_domain::worker::WorkerRole::Shared
+                    && !s.recovering.contains_key(&w.uid)
+            })
             .map(|w| w.slots)
-            .sum::<usize>();
+            .sum::<usize>()
+            .min(
+                std::env::var("OAS_BROWSER_MAX_JOBS")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(6)
+                    .max(1),
+            );
         let configured = s.cache_limit.max(1);
         let effective = configured.min(ready.saturating_sub(1));
         let background = s.active.get("cache:browser").copied().unwrap_or(0);
@@ -80,6 +114,22 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreground_cancels_warmup_without_cancelling_durable_cache_requests() {
+        let scheduler = Scheduler::default();
+        let warm = CancellationToken::new();
+        let _maintenance = scheduler.maintenance("warm", warm.clone());
+        let cache = CancellationToken::new();
+        assert!(scheduler.register_background("cache", Some("project".into()), cache.clone()));
+        let foreground = scheduler.browser_waiter(false).unwrap();
+        assert!(warm.is_cancelled());
+        assert!(!cache.is_cancelled());
+        let late = CancellationToken::new();
+        let _late = scheduler.maintenance("late", late.clone());
+        assert!(late.is_cancelled());
+        drop(foreground);
+    }
     fn node(slots: usize) -> WorkerNode {
         WorkerNode {
             uid: "cache-test".into(),
@@ -87,6 +137,7 @@ mod tests {
             address: "http://unused".into(),
             slots,
             boot_id: "b".into(),
+            ..Default::default()
         }
     }
     fn snapshot() -> Snapshot {

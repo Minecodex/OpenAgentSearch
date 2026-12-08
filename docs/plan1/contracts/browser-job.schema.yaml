@@ -6,6 +6,10 @@ properties:
   job_id: {type: string}
   pod_name: {type: string, minLength: 1}
   pod_uid: {type: string, minLength: 1, description: 实际执行本作业的 Pod UID。}
+  role: {enum: [shared, interactive], description: 共享检索或单会话交互执行器。}
+  slot_id: {type: integer, minimum: 0, description: 执行器内部从零开始的槽位编号，界面显示时加一。}
+  binding_generation: {type: integer, minimum: 1, description: 本次预留的槽位绑定代次，用于隔离迟到控制回执。}
+  browser_generation: {type: string, format: uuid, description: 本次实际 Firefox 实例的代次，同一共享实例的槽位具有相同代次。}
   egress_mode: {enum: [default_network, proxy]}
   google_probe:
     description: 本次派发已采用的有效样本，可达与已测不可达均有检测完成时间。

@@ -40,7 +40,7 @@ async function assertReaped(container, group) {
   }, () => `retired group or zombies still present (${remaining.length}): ${JSON.stringify(remaining.slice(0, 4))}`);
 }
 
-test('retired Firefox process trees are fully reaped between jobs in the same worker', {timeout: 120000}, async t => {
+test('shared slot cancellation preserves Firefox while a crashed instance is fully reaped in the same worker', {timeout: 120000}, async t => {
   configureResourceGroup();
   const image = process.env.OAS_TEST_BROWSER_IMAGE;
   assert.ok(image, 'Set OAS_TEST_BROWSER_IMAGE to the browser image under test');
@@ -100,7 +100,7 @@ test('retired Firefox process trees are fully reaped between jobs in the same wo
       assert.equal((await navigating).code, 'CANCELLED');
 
       // Keep the worker running. A container restart would hide the original zombie leak.
-      await assertReaped(container, driver.group);
+      await eventually(async()=>{const rows=await processTable(container);return rows.some(p=>p.pid===driver.pid&&p.state!=='Z')&&!rows.some(p=>p.state==='Z');},'cancelling one context must retain Firefox without zombies');
       const state = await ready();
       assert.equal(state.boot_id, initial.boot_id);
       assert.equal(state.free_slots, initial.free_slots);
@@ -115,24 +115,25 @@ test('retired Firefox process trees are fully reaped between jobs in the same wo
   assert.match((await command(job, 'extract', {url: articleOrigin + '/article'})).body, /Rainfall measurements/);
   assert.equal((await command(job, 'close')).closed, true);
 
-  // With no business job active, a failed background homepage refresh must also
-  // retire its Firefox tree. A healthy route then repopulates the same slot.
-  const idleDriver = (await processTable(container)).find(p => p.name === 'firefox-esr' && p.pid === p.group);
+  // Explicit process failure still proves the original init/reaping invariant.
+  const idleDriver=(await processTable(container)).find(p=>p.name==='firefox-esr'&&p.pid===p.group);
   assert.ok(idleDriver);
-  const configure = async engine => {
-    const response = await fetch(base + '/internal/search-pages', {
-      method: 'POST', headers: {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json'},
-      body: JSON.stringify([{proxy: null, engine}]), signal: AbortSignal.timeout(3000)
-    });
-    assert.ok(response.ok);
-  };
-  await configure('baidu');
-  await eventually(() => site.requests.some(r => r.path === '/refused'), 'background refresh did not run');
-  await assertReaped(container, idleDriver.group);
-  await configure('google');
-  await eventually(async () => (await ready()).warm_slots === 1, 'replacement slot did not warm up');
-  assert.equal((await ready()).boot_id, initial.boot_id);
-  assert.equal((await ready()).free_slots, 1);
+  await docker('exec',container,'kill','-KILL',idleDriver.pid);
+  await assertReaped(container,idleDriver.group);
+  const recovered=newJob();const reopened=await command(recovered,'open');assert.equal(reopened.opened,true);assert.notEqual(reopened.browser_generation,initial.browser_generation);
+  const stale=await command(recovered,'extract',{url:articleOrigin+'/article',browser_generation:initial.browser_generation});assert.equal(stale.code,'STALE_BROWSER');
+  assert.match((await command(recovered,'extract',{url:articleOrigin+'/article'})).body,/Rainfall measurements/);
+  assert.equal((await command(recovered,'close')).closed,true);
+  const refresh=newJob();assert.equal((await command(refresh,'open')).opened,true);
+  const denied=await command(refresh,'warm',{engine:'baidu'});assert.ok(denied.code);
+  assert.equal((await command(refresh,'close')).closed,true);
+  const healthy=newJob();assert.equal((await command(healthy,'open')).opened,true);
+  assert.equal((await command(healthy,'warm',{engine:'google'})).warmed,true);
+  assert.equal((await command(healthy,'close')).closed,true);
+  assert.equal((await ready()).warm_slots,1);
+  assert.equal((await ready()).boot_id,initial.boot_id);
+  assert.equal((await ready()).free_slots,1);
+  assert.ok(!(await processTable(container)).some(p=>p.state==='Z'));
   let runtimeError;try{recordBrowserRuntime(container,'before-stop');}catch(error){runtimeError=error;}
   await docker('stop', '--time', '15', container);
   assert.equal(await docker('inspect', '--format', '{{.State.ExitCode}}', container), '0');

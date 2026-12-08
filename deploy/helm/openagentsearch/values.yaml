@@ -19,11 +19,21 @@ api:
   extraEnv: []
 browser:
   extraEnv: []
-  replicas: 1
-  slots: 6
-  resources:
-    requests: {cpu: 500m, memory: 3Gi}
-    limits: {memory: 5Gi}
+  maxConcurrency: 6
+  shared:
+    replicas: 1
+    slots: 6
+    extraEnv: []
+    resources:
+      requests: {cpu: 1500m, memory: 1Gi}
+      limits: {memory: 2Gi}
+  interactive:
+    replicas: 1
+    slots: 1
+    extraEnv: []
+    resources:
+      requests: {cpu: 1500m, memory: 768Mi}
+      limits: {memory: 1536Mi}
 history:
   retentionDays: 7
 geodata:

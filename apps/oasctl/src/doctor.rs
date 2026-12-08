@@ -151,7 +151,7 @@ pub fn run(c: &Cli) -> Result<()> {
     } else {
         report.check("api-deployment", api.map(|_| String::new()));
     }
-    for component in ["api", "web", "browser"] {
+    for component in ["api", "web", "browser-shared", "browser-interactive"] {
         report.check(
             &format!("workload/{component}"),
             read_json(c.kubectl().args([

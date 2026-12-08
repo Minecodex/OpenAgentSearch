@@ -58,7 +58,10 @@ async fn views(app: &App, kind: &str) -> Result<Vec<Value>> {
         .fetch_all(&app.repo.pool)
         .await
         .map_err(|_| Error::internal())?;
-    let count = app.scheduler.workers().len();
+    let count = app
+        .scheduler
+        .workers_for(oas_domain::worker::WorkerRole::Shared)
+        .len();
     for row in &mut rows {
         let rid = row["id"].as_str().unwrap_or("").to_owned();
         if row["provider"] == "browser" {

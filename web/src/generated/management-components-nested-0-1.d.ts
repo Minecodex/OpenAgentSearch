@@ -104,6 +104,20 @@ export interface NestedMap0Part1 {
         pod_name: string;
         /** @description 实际执行本作业的 Pod UID。 */
         pod_uid: string;
+        /**
+         * @description 共享检索或单会话交互执行器。
+         * @enum {unknown}
+         */
+        role?: "shared" | "interactive";
+        /** @description 执行器内部从零开始的槽位编号，界面显示时加一。 */
+        slot_id?: number;
+        /** @description 本次预留的槽位绑定代次，用于隔离迟到控制回执。 */
+        binding_generation?: number;
+        /**
+         * Format: uuid
+         * @description 本次实际 Firefox 实例的代次，同一共享实例的槽位具有相同代次。
+         */
+        browser_generation?: string;
         /** @enum {unknown} */
         egress_mode: "default_network" | "proxy";
         /** @description 本次派发已采用的有效样本，可达与已测不可达均有检测完成时间。 */

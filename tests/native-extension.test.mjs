@@ -16,7 +16,7 @@ function searchHomeFixture(next,debug=false){
   Date:class extends Date{static now(){return now;}},setTimeout:(resume,delay)=>{now+=delay;resume();},
   console:{log:(...args)=>logs.push(args.join(' ')),error:(...args)=>logs.push(args.join(' '))},
   recordCapture:()=>activity.push('capture'),
-  browser:{runtime:{connectNative:()=>({onMessage:{addListener(){}}})},
+  browser:{runtime:{getURL:path=>'moz-extension://fixture/'+path,connectNative:()=>({onMessage:{addListener(){}}})},
     webRequest:{onBeforeRequest:event('before'),onHeadersReceived:event('headers'),onErrorOccurred:event('error')},tabs:{
     create:async()=>({id:7}),update:async()=>{updated=true;activity.push('update');},
     get:async()=>{if(state().fail==='tab')throw Error('temporary tab read failure');return {url:state().tab,status:state().tabComplete?'complete':'loading'};},
@@ -36,7 +36,7 @@ function searchHomeFixture(next,debug=false){
     }
   }}});
  vm.runInContext(nativeResources+'\nconst capture=startCapture; startCapture=(...args)=>{recordCapture();return capture(...args);};\n'+nativeBackground,context);
- return {activity,logs,reloadTimes,now:()=>now,open:budget=>vm.runInContext('home',context)({expires:now+budget},{engine:'baidu',home})};
+ return {activity,logs,reloadTimes,now:()=>now,open:budget=>vm.runInContext('(command,args)=>oasDefaultController.run({...command,op:"home",args})',context)({expires:now+budget},{engine:'baidu',home})};
 }
 
 test('search homepage reloads a retained ready document once, with fresh capture, and still requires a new document',async()=>{
@@ -640,7 +640,7 @@ function initialHealthHarness(tabsAt,expires=700){
    assert.equal(options.windowType,'normal');assert.equal(options.active,true);queries++;return tabsAt(now,queries);
   }}}});
  vm.runInContext(readFileSync(new URL('../apps/browser-worker/src/native/background.js',import.meta.url),'utf8'),context);
- const run=vm.runInContext('run',context);
+ const run=vm.runInContext('oasDefaultController.run',context);
  return {run:()=>run({op:'health',expires,args:{}}),time:()=>now,queries:()=>queries};
 }
 const initialTab=(id=1,windowId=1,status='complete')=>({id,windowId,status,active:true,discarded:false});

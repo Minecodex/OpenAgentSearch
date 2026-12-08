@@ -1,4 +1,136 @@
 use super::*;
+
+#[test]
+fn stale_heartbeats_and_warm_plans_cannot_replace_a_newer_slot_binding() {
+    use oas_domain::worker::SlotBinding;
+    let scheduler = Scheduler::default();
+    let mut snap = snapshot();
+    snap.project.id = "current-project".into();
+    snap.probes
+        .insert("default_network".into(), json!({"reachable":true}));
+    let old = WorkerNode {
+        uid: "epoch-worker".into(),
+        boot_id: "boot-one".into(),
+        slots: 2,
+        bindings: vec![SlotBinding {
+            id: 0,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    scheduler.set_workers(vec![old.clone()]);
+    let (node, _, _, lease) = scheduler.browser(&snap, false).unwrap();
+    scheduler.confirm_slot(&node);
+    drop(lease);
+    scheduler.set_workers(vec![old.clone()]);
+    assert_eq!(
+        scheduler.diagnostics()["slot_generations"]["slot:epoch-worker:boot-one:0"],
+        1
+    );
+    assert_eq!(
+        scheduler
+            .warm_slot(&snap, &old, &old.bindings[0])
+            .err()
+            .unwrap()
+            .code,
+        "CAPACITY_EXHAUSTED"
+    );
+    let (next, _, _, _lease) = scheduler.browser(&snap, false).unwrap();
+    assert_eq!(next.grant.unwrap().expected_generation, 1);
+}
+
+#[test]
+fn committed_slot_keeps_its_proxy_across_requests_and_weight_changes() {
+    let scheduler = Scheduler::default();
+    let mut snap = snapshot();
+    snap.project.browser_proxy_pool_id = Some("sticky".into());
+    snap.pools = vec![
+        json!({"id":"sticky","members":[{"proxy_id":"a","weight":1},{"proxy_id":"b","weight":1}]}),
+    ];
+    snap.proxies = vec![
+        json!({"id":"a","version":1,"enabled":true,"max_concurrency":2}),
+        json!({"id":"b","version":1,"enabled":true,"max_concurrency":2}),
+    ];
+    scheduler.set_workers(vec![WorkerNode {
+        uid: "sticky-worker".into(),
+        slots: 2,
+        ..Default::default()
+    }]);
+    let (node, proxy, _, lease) = scheduler.browser(&snap, false).unwrap();
+    let chosen = proxy.unwrap();
+    scheduler.confirm_slot(&node);
+    drop(lease);
+    for _ in 0..8 {
+        snap.pools[0]["members"][1]["weight"] = json!(100);
+        let (next, proxy, _, lease) = scheduler.browser(&snap, false).unwrap();
+        assert_eq!(proxy.unwrap()["id"], chosen["id"]);
+        assert_eq!(
+            next.grant.as_ref().unwrap().binding.id,
+            node.grant.as_ref().unwrap().binding.id
+        );
+        scheduler.confirm_slot(&next);
+        drop(lease);
+    }
+    snap.proxies
+        .iter_mut()
+        .find(|p| p["id"] == chosen["id"])
+        .unwrap()["enabled"] = json!(false);
+    let (_, proxy, _, _lease) = scheduler.browser(&snap, false).unwrap();
+    assert_ne!(proxy.unwrap()["id"], chosen["id"]);
+}
+
+#[test]
+fn shared_and_interactive_roles_have_distinct_slots_and_share_proxy_capacity() {
+    use oas_domain::worker::WorkerRole;
+    let scheduler = Scheduler::default();
+    let mut snap = snapshot();
+    snap.project.browser_proxy_pool_id = Some("one".into());
+    snap.pools = vec![json!({"id":"one","members":[{"proxy_id":"vpn","weight":1}]})];
+    snap.proxies = vec![json!({"id":"vpn","version":1,"enabled":true,"max_concurrency":1})];
+    scheduler.set_workers(vec![
+        WorkerNode {
+            uid: "shared".into(),
+            slots: 6,
+            ..Default::default()
+        },
+        WorkerNode {
+            uid: "interactive".into(),
+            slots: 1,
+            role: WorkerRole::Interactive,
+            ..Default::default()
+        },
+    ]);
+    let (node, _, _, lease) = scheduler.browser(&snap, false).unwrap();
+    assert_eq!(node.uid, "shared");
+    scheduler.confirm_slot(&node);
+    assert_eq!(
+        scheduler.interactive(&snap, false).err().unwrap().code,
+        "CAPACITY_EXHAUSTED"
+    );
+    drop(lease);
+    let (node, _, _, _lease) = scheduler.interactive(&snap, false).unwrap();
+    assert_eq!(node.uid, "interactive");
+}
+
+#[test]
+fn simultaneous_reservations_never_grant_the_same_slot() {
+    let scheduler = Scheduler::default();
+    let snap = snapshot();
+    scheduler.set_workers(vec![WorkerNode {
+        uid: "slots".into(),
+        slots: 2,
+        ..Default::default()
+    }]);
+    let (a, _, _, one) = scheduler.browser(&snap, false).unwrap();
+    let (b, _, _, two) = scheduler.browser(&snap, false).unwrap();
+    assert_ne!(a.grant.unwrap().binding.id, b.grant.unwrap().binding.id);
+    assert_eq!(
+        scheduler.browser(&snap, false).err().unwrap().code,
+        "CAPACITY_EXHAUSTED"
+    );
+    drop((one, two));
+    assert_eq!(scheduler.active("browser:all"), 0);
+}
 use oas_domain::{BROWSER_SEARCH, Project};
 #[test]
 fn unavailable_browser_capacity_identifies_missing_workers_and_recovers_on_registration() {
@@ -13,6 +145,7 @@ fn unavailable_browser_capacity_identifies_missing_workers_and_recovers_on_regis
         address: "http://unused".into(),
         slots: 2,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     assert!(scheduler.browser(&snap, false).is_ok());
 }
@@ -229,6 +362,7 @@ fn healthy_proxy_weights_ties_and_saturation_share_atomic_capacity() {
         address: "http://unused".into(),
         slots: 4,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     snap.project.browser_proxy_pool_id = Some("pool".into());
     snap.pools = vec![
@@ -421,6 +555,7 @@ fn shared_default_probe_blocks_unknown_search_but_allows_reader() {
         address: "http://localhost".into(),
         slots: 2,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     assert!(s.browser(&snap, true).is_err());
     crate::proof::check("A23.unknown_no_lease", s.active("worker:worker-a") == 0);
@@ -445,6 +580,7 @@ fn automatic_egress_uses_a_measured_vpn_or_an_eligible_direct_route() {
         address: "http://localhost".into(),
         slots: 2,
         boot_id: "b".into(),
+        ..Default::default()
     }]);
     let mut snap = snapshot();
     snap.proxies
@@ -472,6 +608,7 @@ fn pending_proxy_does_not_consume_capacity_or_displace_measured_peer() {
         address: "http://localhost".into(),
         slots: 4,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     snap.project.browser_proxy_pool_id = Some("pool".into());
     snap.pools.push(json!({"id":"pool","members":[{"proxy_id":"first","weight":100},{"proxy_id":"second","weight":1}]}));
@@ -645,6 +782,7 @@ fn recovery_keeps_only_the_affected_worker_and_proxy_reserved_until_all_jobs_clo
         address: "http://worker".into(),
         slots: 4,
         boot_id: "boot".into(),
+        ..Default::default()
     };
     s.set_workers(vec![node.clone()]);
     s.recover_job(

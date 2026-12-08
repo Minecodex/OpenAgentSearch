@@ -44,6 +44,7 @@ pub struct Egress {
     flow: Arc<Mutex<Flow>>,
     task: Option<JoinHandle<()>>,
     cancel: CancellationToken,
+    gate: tokio::sync::mpsc::Sender<(bool, tokio::sync::oneshot::Sender<()>)>,
 }
 impl Egress {
     pub async fn open(proxy: Option<Value>) -> Result<Self> {
@@ -53,14 +54,23 @@ impl Egress {
         let stop = cancel.clone();
         let flow = Arc::new(Mutex::new(Flow::default()));
         let tracking = flow.clone();
+        let (gate, mut changes) =
+            tokio::sync::mpsc::channel::<(bool, tokio::sync::oneshot::Sender<()>)>(8);
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
+            let mut enabled = true;
             loop {
                 tokio::select! {
                     _=stop.cancelled()=>break,
+                    Some((active, ack))=changes.recv()=>{
+                        enabled=active;
+                        if !active { connections.abort_all(); while connections.join_next().await.is_some() {} }
+                        let _=ack.send(());
+                    },
                     _=connections.join_next(),if !connections.is_empty()=>{},
                     accepted=listener.accept()=>{
                         let Ok((client,_))=accepted else{break};
+                        if !enabled { drop(client); continue; }
                         let proxy=proxy.clone();let tracking=tracking.clone();
                         connections.spawn(async move{if let Err(error)=forward(client,proxy,tracking).await{tracing::warn!(error=%error,"browser egress connection failed");}});
                     }
@@ -74,7 +84,16 @@ impl Egress {
             flow,
             task: Some(task),
             cancel,
+            gate,
         })
+    }
+    pub async fn set_active(&self, active: bool) -> Result<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.gate
+            .send((active, tx))
+            .await
+            .context("egress stopped")?;
+        rx.await.context("egress stopped")
     }
     pub fn reset(&self) {
         let mut flow = self.flow.lock().unwrap();

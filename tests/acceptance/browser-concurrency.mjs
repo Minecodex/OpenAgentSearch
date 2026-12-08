@@ -1,10 +1,10 @@
 import {test,before,after} from 'node:test';
-import assert from 'node:assert/strict';
+import {assert,check} from './proof.mjs';
 import {writeFile} from 'node:fs/promises';
 import {setup,close,admin,project,business,recorded,sql} from './context.mjs';
 before(setup);after(close);
 function peak(rows){
- const events=rows.flatMap(call=>{const phase=call.browser_job.phases.find(phase=>phase.stage==='execute');assert.ok(phase);return [[phase.start_offset_ms,1],[phase.start_offset_ms+phase.duration_ms,-1]];}).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+ const events=rows.flatMap(call=>{const phase=call.browser_job.phases.find(phase=>phase.stage==='execute');assert.ok(phase);const start=Date.parse(call.started_at)+phase.start_offset_ms;assert.ok(Number.isFinite(start));return [[start,1],[start+phase.duration_ms,-1]];}).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
  let active=0,maximum=0;for(const[,delta]of events){active+=delta;maximum=Math.max(maximum,active);}return maximum;
 }
 test('real Firefox searches and four article jobs overlap within one summary and return independent source text',async()=>{
@@ -20,10 +20,11 @@ test('real Firefox searches and four article jobs overlap within one summary and
  const searches=trace.calls.filter(call=>call.kind==='search'),readers=trace.calls.filter(call=>call.kind==='reader');
  assert.equal(searches.length,2);assert.equal(readers.length,4);assert.equal(peak(searches),2);assert.ok(peak(readers)>=2&&peak(readers)<=4);
  assert.equal(new Set([...searches,...readers].map(call=>call.browser_job.job_id)).size,6);
+ check('A10.fixed_egress',()=>{assert.ok([...searches,...readers].every(call=>call.browser_job.egress_mode==='default_network'));assert.equal(peak(searches),2);assert.equal(peak(readers),4);});
  assert.equal(result.data.sources.length,4);
  for(const source of trace.evidence.sources){const index=new URL(source.url).searchParams.get('parallel_source'),extraction=trace.payloads.find(payload=>payload.span.stage==='extract'&&payload.input.url===source.url);assert.ok(extraction.output.body.includes('Independent source '+index));}
  for(const call of [...searches,...readers])assert.equal(call.browser_job.phases.filter(phase=>phase.stage==='cleanup').length,1);
- assert.equal(sql('SELECT count(*) FROM browser_jobs;'),'0');
- const diagnostics=await admin('diagnostics');assert.ok(Object.values(diagnostics.scheduler.active_leases).every(value=>value===0));
+ assert.equal(sql("SELECT count(*) FROM browser_jobs WHERE body->>'request_id'='"+result.request_id+"'"),'0');
+ const diagnostics=await admin('diagnostics');assert.ok(trace.calls.every(call=>(diagnostics.scheduler.active_leases[call.endpoint_id]||0)===0));
  console.log(JSON.stringify({search_peak:peak(searches),reader_peak:peak(readers),jobs:6}));
 });

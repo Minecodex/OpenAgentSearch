@@ -2641,7 +2641,7 @@
     },
     {
       "id": "P41.contract_export",
-      "description": "外部 AI 任务 ZIP 使用当前网页可信契约并支持上传和版本冲突检查",
+      "description": "单文件 skill.md 使用当前网页可信契约并支持脚本上传和版本冲突检查",
       "area": "Plan3",
       "required_suites": [
         "docker"
