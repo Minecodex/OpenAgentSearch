@@ -1229,6 +1229,12 @@ export interface NestedMap0Part0 {
                 stopping: boolean;
                 active_requests: number;
                 ready_workers: number;
+                ready_shared_workers?: number;
+                ready_interactive_workers?: number;
+                /** @description 调度器已确认的槽位代次，键包含 worker UID、boot 与槽位编号。 */
+                slot_generations?: {
+                    [key: string]: number;
+                };
                 recovering_workers: number;
                 active_leases: {
                     [key: string]: number;

@@ -31,9 +31,13 @@ impl Providers {
             engine: None,
             count: 0,
             proxy: None,
+            worker_boot: node.boot_id.clone(),
+            browser_generation: node.browser_generation.clone(),
+            slot: node.grant.clone(),
         };
         if let Err(error) = self.worker(&node.address, &command).await
             && !crate::discovery::pod_gone(node).await
+            && !self.retired_boot(node).await
         {
             return Err(error);
         }
@@ -44,6 +48,29 @@ impl Providers {
             .await
             .map_err(|_| Error::internal())?;
         Ok(())
+    }
+    async fn retired_boot(&self, node: &WorkerNode) -> bool {
+        if node.boot_id.is_empty() {
+            return false;
+        }
+        let check = async {
+            let value: Value = self
+                .client
+                .get(format!("{}/health/ready", node.address))
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            Ok::<_, reqwest::Error>(
+                value["pod_uid"] == node.uid
+                    && value["boot_id"]
+                        .as_str()
+                        .is_some_and(|id| id != node.boot_id),
+            )
+        };
+        check.await.unwrap_or(false)
     }
     pub async fn recover(&self, scheduler: &oas_runtime::Scheduler) -> Result<()> {
         use sqlx::Row;
@@ -486,6 +513,9 @@ impl Transport for Providers {
                     .map(str::to_owned),
                 count: input["count"].as_u64().unwrap_or(10) as usize,
                 proxy: None,
+                worker_boot: session["node"]["boot_id"].as_str().unwrap_or("").into(),
+                browser_generation: session["browser_generation"].as_str().unwrap_or("").into(),
+                slot: serde_json::from_value(session["node"]["grant"].clone()).ok(),
             };
             let value = tokio::select! {_=cancel.cancelled()=>Err(Error::cancelled()),r=self.worker_dispatch(session["node"]["address"].as_str().unwrap(),&command,Some(dispatch))=>r};
             value.map(|mut value| {
@@ -562,17 +592,20 @@ impl Transport for Providers {
             }),
             count: 0,
             proxy: proxy.clone(),
+            worker_boot: node.boot_id.clone(),
+            browser_generation: node.browser_generation.clone(),
+            slot: node.grant.clone(),
         };
         sqlx::query("INSERT INTO browser_jobs(id,pod_uid,owner,body,state) VALUES($1,$2,$3,$4,'opening') ON CONFLICT DO NOTHING")
-            .bind(uuid::Uuid::parse_str(&job).map_err(|_|Error::internal())?).bind(&node.uid).bind(&self.owner).bind(json!({"node":node,"request_id":request,"background":background,"proxy_id":proxy.as_ref().and_then(|p|p["id"].as_str())})).execute(&self.repo.pool).await.map_err(|_|Error::internal())?;
-        self.worker(&node.address, &command).await?;
+            .bind(uuid::Uuid::parse_str(&job).map_err(|_|Error::internal())?).bind(&node.uid).bind(&self.owner).bind(json!({"node":node,"request_id":request,"background":background,"slot":node.grant,"role":node.role,"proxy_id":proxy.as_ref().and_then(|p|p["id"].as_str())})).execute(&self.repo.pool).await.map_err(|_|Error::internal())?;
+        let opened = self.worker(&node.address, &command).await?;
         sqlx::query("UPDATE browser_jobs SET state='open' WHERE id=$1 AND owner=$2")
             .bind(uuid::Uuid::parse_str(&job).unwrap())
             .bind(&self.owner)
             .execute(&self.repo.pool)
             .await
             .map_err(|_| Error::internal())?;
-        let mut diagnostics = json!({"job_id":job,"pod_name":node.name,"pod_uid":node.uid,"egress_mode":if proxy.is_some(){"proxy"}else{"default_network"},"phases":[]});
+        let mut diagnostics = json!({"job_id":job,"pod_name":node.name,"pod_uid":node.uid,"browser_generation":opened["browser_generation"],"role":node.role,"slot_id":node.grant.as_ref().map(|g|g.binding.id),"binding_generation":node.grant.as_ref().map(|g|g.binding.generation),"egress_mode":if proxy.is_some(){"proxy"}else{"default_network"},"phases":[]});
         if let Some(p) = &proxy {
             if let Some(pool) = snapshot
                 .pools
@@ -603,10 +636,41 @@ impl Transport for Providers {
             diagnostics["search_engine"] = json!("baidu");
             diagnostics["engine_selection"] = selection;
         }
-        Ok(json!({"job_id":job,"request_id":request,"node":node,"diagnostics":diagnostics}))
+        Ok(
+            json!({"job_id":job,"request_id":request,"node":node,"browser_generation":opened["browser_generation"],"diagnostics":diagnostics}),
+        )
     }
     async fn search_engine_failed(&self, session: &Value, reason: &str) -> Result<()> {
         self.remember_google_failure(session, reason).await
+    }
+    async fn browser_state(&self, node: &WorkerNode) -> Result<Option<WorkerNode>> {
+        let value: Value = self
+            .client
+            .get(format!("{}/health/ready", node.address))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .map_err(|_| Error::unavailable())?
+            .error_for_status()
+            .map_err(|_| Error::unavailable())?
+            .json()
+            .await
+            .map_err(|_| Error::internal())?;
+        if value["pod_uid"] != node.uid {
+            return Err(Error::unavailable());
+        }
+        let mut current = node.clone();
+        current.browser_generation = value["browser_generation"].as_str().unwrap_or("").into();
+        current.boot_id = value["boot_id"]
+            .as_str()
+            .ok_or_else(Error::internal)?
+            .into();
+        current.role =
+            serde_json::from_value(value["role"].clone()).map_err(|_| Error::internal())?;
+        current.bindings =
+            serde_json::from_value(value["slots"].clone()).map_err(|_| Error::internal())?;
+        current.grant = None;
+        Ok(Some(current))
     }
     async fn close_browser(&self, session: &Value) -> Result<()> {
         let cmd = WorkerCommand {
@@ -623,6 +687,9 @@ impl Transport for Providers {
             engine: None,
             count: 0,
             proxy: None,
+            worker_boot: session["node"]["boot_id"].as_str().unwrap_or("").into(),
+            browser_generation: session["browser_generation"].as_str().unwrap_or("").into(),
+            slot: serde_json::from_value(session["node"]["grant"].clone()).ok(),
         };
         self.worker(session["node"]["address"].as_str().unwrap(), &cmd)
             .await?;

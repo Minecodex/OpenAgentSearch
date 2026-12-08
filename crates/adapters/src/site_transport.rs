@@ -19,7 +19,7 @@ async fn worker(
     let execution = budget;
     let request=providers.client.post(format!("{}/internal/site-jobs",handle["node"]["address"].as_str().ok_or_else(Error::internal)?))
         .bearer_auth(&providers.worker_key).timeout(Duration::from_millis(execution.saturating_add(1000)))
-        .json(&json!({"job_id":handle["job_id"],"pod_uid":handle["node"]["uid"],"owner":handle["owner"],"action":action,"input":input,"deadline_ms":execution}))
+        .json(&json!({"job_id":handle["job_id"],"pod_uid":handle["node"]["uid"],"owner":handle["owner"],"action":action,"input":input,"deadline_ms":execution,"browser_generation":handle["browser_generation"].as_str().unwrap_or(""),"worker_boot":handle["node"]["boot_id"],"slot":handle["node"]["grant"]}))
         .send().await.map_err(|error|if error.is_timeout(){sites::failed("UPSTREAM_TIMEOUT")}else{Error::unavailable()})?;
     if !request.status().is_success() {
         let data: Value = request.json().await.unwrap_or(Value::Null);
@@ -61,6 +61,7 @@ impl Drop for Opening {
                         providers.site_leases.lock().await.remove(&job);
                         let _=providers.repo.site_discard(project,&binding,false).await;
                     }else if providers.cleanup_job(&node,&job,&providers.owner).await.is_ok(){
+                        if let Ok(Some(current))=providers.browser_state(&node).await {scheduler.reconcile_worker(&current);}
                         providers.site_leases.lock().await.remove(&job);
                         let _=providers.repo.site_discard(project,&binding,false).await;
                     }else{
@@ -504,6 +505,7 @@ async fn open(
         dispatched: false,
     };
     let allocation = async {
+        let _foreground = call.scheduler.browser_waiter(call.background);
         loop {
             if call.cancel.is_cancelled() {
                 return Err(Error::cancelled());
@@ -511,12 +513,7 @@ async fn open(
             if tokio::time::Instant::now() >= call.deadline {
                 return Err(Error::timeout());
             }
-            match call.scheduler.browser_excluding_class(
-                call.snapshot,
-                false,
-                &Default::default(),
-                call.background,
-            ) {
+            match call.scheduler.interactive(call.snapshot, call.background) {
                 Ok(value) => return Ok(value),
                 Err(e)
                     if e.code == "CAPACITY_EXHAUSTED"
@@ -556,7 +553,7 @@ async fn open(
     let mut handle = json!({"job_id":job,"owner":providers.owner,"project_id":pid,"administration":matches!(call.snapshot.site_execution,oas_domain::SiteExecution::Administration{..}),"node":node,"binding":safe_binding,
     "page_id":page["id"],"page_project_id":page["project_id"],"account_project_id":binding["account_project_id"],"page_version":page["version"],"account_id":page["account_id"],"credential_version":binding["credential_version"],
     "identity":binding["identity"],"url":url,"manual":manual,"diagnostics":{
-        "job_id":job,"pod_name":node.name,"pod_uid":node.uid,"egress_mode":if proxy.is_some(){"proxy"}else{"default_network"},
+        "job_id":job,"pod_name":node.name,"pod_uid":node.uid,"role":node.role,"slot_id":node.grant.as_ref().map(|g|g.binding.id),"binding_generation":node.grant.as_ref().map(|g|g.binding.generation),"egress_mode":if proxy.is_some(){"proxy"}else{"default_network"},
         "reused_context":binding["profile"].is_string(),"phases":[]
     }});
     if manual && call.input["automatic_login"] == true {
@@ -615,6 +612,14 @@ async fn open(
     .await;
     match result {
         Ok(mut observation) => {
+            handle["browser_generation"] = observation["_browser_generation"].clone();
+            handle["diagnostics"]["browser_generation"] =
+                observation["_browser_generation"].clone();
+            observation
+                .as_object_mut()
+                .unwrap()
+                .remove("_browser_generation");
+            call.scheduler.confirm_slot(&node);
             if let Some(password) = binding["secret"]["password"].as_str() {
                 oas_domain::privacy::redact(&mut observation, &[password.to_owned()]);
             }
@@ -634,6 +639,9 @@ async fn open(
                 )
                 .await?;
             if closed {
+                if let Ok(Some(current)) = providers.browser_state(&node).await {
+                    call.scheduler.reconcile_worker(&current);
+                }
                 providers.site_leases.lock().await.remove(&job);
                 sqlx::query("DELETE FROM browser_jobs WHERE id=$1 AND owner=$2")
                     .bind(Uuid::parse_str(&job).unwrap())

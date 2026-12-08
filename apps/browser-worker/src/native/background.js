@@ -1,7 +1,5 @@
 const nativePort=browser.runtime.connectNative('oas.native');
-const readers=new Map();
-let searchTab=null,searchEngine=null;
-function remaining(command) {if(Date.now()>=command.expires)throw Error('UPSTREAM_TIMEOUT');return command.expires-Date.now();}
+function remaining(command) {if(command.cancelled?.())throw Error('BROWSER_FAILED');if(Date.now()>=command.expires)throw Error('UPSTREAM_TIMEOUT');return command.expires-Date.now();}
 function safeURL(value) {try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password;}catch{return false;}}
 function check(value) {if(value?.webdriver!==false || value?.page_webdriver!==false)throw Error('BROWSER_FAILED');return value;}
 async function message(tab,op,args={}) {return browser.tabs.sendMessage(tab,{op,args});}
@@ -25,10 +23,19 @@ function assertStatus(tab,search=false) {
   if(state?.status>=400)fail(search?'SEARCH_ENGINE_UNAVAILABLE':'CONTENT_UNAVAILABLE');
   return state;
 }
+async function closeStoreTabs(store) {
+  const tabs=await browser.tabs.query({cookieStoreId:store});
+  if(!tabs.length)return;
+  for(const tab of tabs)pageCaptures.delete(tab.id);
+  try{await browser.tabs.remove(tabs.map(tab=>tab.id));}
+  catch(error){if((await browser.tabs.query({cookieStoreId:store})).length)throw error;}
+}
+function oasController(store=null,route=null) {
+const readers=new Map(),retiringReaders=new Map();let searchTab=null,searchEngine=null;let closed=false;let closing=null;const pending=new Set();
 async function home(command,args) {
   if(!safeURL(args.home)||!['google','baidu'].includes(args.engine))throw Error('URL_NOT_ALLOWED');
   searchEngine=args.engine;
-  if(searchTab===null)searchTab=(await browser.tabs.create({url:'about:blank',active:true})).id;
+  if(searchTab===null)searchTab=(await browser.tabs.create({url:'about:blank',active:true,...(store?{cookieStoreId:store}:{})})).id;
   let previous=null;
   try{previous=(await message(searchTab,'state')).document_id;}catch{}
   startCapture(searchTab);
@@ -81,8 +88,16 @@ async function home(command,args) {
   });
 }
 async function removeReader(tab) {
-  const container=readers.get(tab);readers.delete(tab);pageCaptures.delete(tab);
-  try{await browser.tabs.remove(tab);}finally{if(container)await browser.contextualIdentities.remove(container);}
+  if(retiringReaders.has(tab))return retiringReaders.get(tab);
+  if(!readers.has(tab))return;
+  const container=readers.get(tab);oasSlotRoutes.delete(container);
+  const closing=(async()=>{
+    await closeStoreTabs(container);
+    await browser.contextualIdentities.remove(container);
+    readers.delete(tab);pageCaptures.delete(tab);
+  })();
+  retiringReaders.set(tab,closing);
+  try{await closing;}finally{retiringReaders.delete(tab);}
 }
 async function initialHealth(command) {
   let settled=null;
@@ -102,6 +117,7 @@ async function initialHealth(command) {
   });
 }
 async function run(command) {
+  if(closed)throw Error('BROWSER_FAILED');
   const args=command.args||{};
   if(command.op.startsWith('site_'))return oasSiteBackground(command,args);
   if(command.op==='health')return initialHealth(command);
@@ -129,6 +145,7 @@ async function run(command) {
     const readiness=oasSearchReadiness(submittedAt,expires,startedAt);
     const finish=value=>({...value,cards:value.cards.map(card=>({...card,engine:args.engine,url:value.location})),driver:'native_messaging'});
     while(Date.now()<expires-100) {
+      if(closed)throw Error('BROWSER_FAILED');
       assertStatus(searchTab,true);
       try {
         const raw=check(await message(searchTab,'results',args));
@@ -159,6 +176,7 @@ async function run(command) {
     if(!safeURL(args.url))throw Error('URL_NOT_ALLOWED');
     const container=await browser.contextualIdentities.create({name:'OpenAgentSearch reader',color:'blue',icon:'fingerprint'});
     let tab;
+    if(route)oasSlotRoutes.set(container.cookieStoreId,Object.assign(Object.create(route),{key:route.key+':'+container.cookieStoreId}));
     try {
       tab=(await browser.tabs.create({url:'about:blank',cookieStoreId:container.cookieStoreId,active:false})).id;
       readers.set(tab,container.cookieStoreId);startCapture(tab,true);
@@ -192,7 +210,17 @@ async function run(command) {
   if(command.op==='close_readers') {for(const tab of [...readers.keys()])await removeReader(tab);return {closed:true};}
   throw Error('INVALID_ACTION');
 }
+return {get storeId(){return store;},get readerCount(){return readers.size;},run(command){command.cancelled=()=>closed;const operation=run(command);pending.add(operation);return operation.finally(()=>pending.delete(operation));},setActive(active){if(active&&closed)throw Error('BROWSER_FAILED');if(route)route.active=active;},close(){if(closing)return closing;closing=(async()=>{
+ closed=true;if(route)route.active=false;
+ if(store)await closeStoreTabs(store);
+ await Promise.allSettled([...pending]);
+ for(const tab of [...readers.keys()])await removeReader(tab);
+ if(store){await closeStoreTabs(store);await browser.contextualIdentities.remove(store);oasSlotRoutes.delete(store);}
+})();return closing;}};
+}
+const oasDefaultController=oasController();
+function oasMetrics(){return {context_count:oasControllers.size,reader_count:[...oasControllers.values()].reduce((n,c)=>n+c.readerCount,0)};}
 nativePort.onMessage.addListener(command=>{
-  command.expires=Date.now()+Math.max(1,command.timeout_ms);
-  run(command).then(result=>nativePort.postMessage({id:command.id,result}),error=>nativePort.postMessage({id:command.id,error:error.message,details:{source_status:error.source_status,source_url:error.source_url,retry_after_ms:error.retry_after_ms}}));
+ command.expires=Date.now()+Math.max(1,command.timeout_ms);
+ oasDispatch(command).then(result=>nativePort.postMessage({id:command.id,result,...oasMetrics()}),error=>nativePort.postMessage({id:command.id,error:error.message,...oasMetrics(),details:{source_status:error.source_status,source_url:error.source_url,retry_after_ms:error.retry_after_ms}}));
 });

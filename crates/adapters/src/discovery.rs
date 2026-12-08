@@ -1,4 +1,5 @@
 use crate::{providers::Providers, repository::Repository};
+use oas_application::Transport;
 use oas_domain::WorkerNode;
 use oas_runtime::Scheduler;
 use serde_json::Value;
@@ -55,11 +56,7 @@ pub async fn supervise(repo: Repository, providers: Providers, scheduler: Schedu
     ));
     tasks.spawn(cleanup(providers.clone(), scheduler.clone()));
     tasks.spawn(expire(repo, scheduler.clone()));
-    if std::env::var("OAS_WORKERS").is_err() {
-        tasks.spawn(watch_discovery(providers, scheduler.clone()));
-    } else {
-        tasks.spawn(static_discovery(providers, scheduler.clone()));
-    }
+    tasks.spawn(static_discovery(providers, scheduler.clone()));
     tokio::select! {_=scheduler.stopped()=>{},result=tasks.join_next()=>{tracing::error!(result=?result,"runtime supervisor stopped unexpectedly");scheduler.shutdown();}}
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
@@ -84,6 +81,8 @@ async fn cleanup(providers: Providers, scheduler: Scheduler) {
                         .is_err()
                     {
                         scheduler.keep_pending(pending);
+                    } else if let Ok(Some(current)) = providers.browser_state(&pending.node).await {
+                        scheduler.reconcile_worker(&current);
                     }
                 }
             })
@@ -124,99 +123,37 @@ async fn static_discovery(providers: Providers, scheduler: Scheduler) {
         }
     }
 }
-async fn watch_discovery(providers: Providers, scheduler: Scheduler) {
-    use futures::StreamExt;
-    loop {
-        if scheduler.is_stopping() {
-            return;
-        }
-        let watch = async {
-            let (nodes, resource_version) = discover(&providers).await?;
-            scheduler.set_workers(nodes);
-            let token =
-                tokio::fs::read_to_string("/var/run/secrets/kubernetes.io/serviceaccount/token")
-                    .await?;
-            let ca =
-                tokio::fs::read("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt").await?;
-            let ns = std::env::var("POD_NAMESPACE")?;
-            let host = std::env::var("KUBERNETES_SERVICE_HOST")?;
-            let service = std::env::var("OAS_BROWSER_SERVICE")?;
-            let client = reqwest::Client::builder()
-                .no_proxy()
-                .add_root_certificate(reqwest::Certificate::from_pem(&ca)?)
-                .timeout(Duration::from_secs(35))
-                .build()?;
-            let response = client
-                .get(format!(
-                    "https://{host}/apis/discovery.k8s.io/v1/namespaces/{ns}/endpointslices"
-                ))
-                .query(&[
-                    (
-                        "labelSelector",
-                        format!("kubernetes.io/service-name={service}"),
-                    ),
-                    ("watch", "true".into()),
-                    ("resourceVersion", resource_version),
-                    ("allowWatchBookmarks", "true".into()),
-                    ("timeoutSeconds", "30".into()),
-                ])
-                .bearer_auth(token.trim())
-                .send()
-                .await?
-                .error_for_status()?;
-            let mut stream = response.bytes_stream();
-            let mut pending = Vec::new();
-            while let Some(bytes) = stream.next().await {
-                pending.extend_from_slice(&bytes?);
-                while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                    let line = pending.drain(..=end).collect::<Vec<_>>();
-                    let event: Value = serde_json::from_slice(&line)?;
-                    if event["type"] != "BOOKMARK" {
-                        let (nodes, _) = discover(&providers).await?;
-                        scheduler.set_workers(nodes);
-                    }
-                }
-                if pending.len() > 1024 * 1024 {
-                    anyhow::bail!("discovery event exceeds limit")
-                }
-            }
-            Ok::<(), anyhow::Error>(())
-        }
-        .await;
-        if watch.is_err() {
-            scheduler.set_workers(vec![]);
-            tokio::time::sleep(Duration::from_secs(2)).await;
+async fn discover(p: &Providers) -> anyhow::Result<(Vec<WorkerNode>, String)> {
+    let (nodes, version) = discover_nodes(p).await?;
+    let mut ready = Vec::new();
+    for mut node in nodes {
+        let response = p
+            .client
+            .get(format!("{}/health/ready", node.address))
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await;
+        if let Ok(response) = response
+            && response.status().is_success()
+            && let Ok(value) = response.json::<Value>().await
+            && value["status"] == "ready"
+            && value["pod_uid"] == node.uid
+            && value["protocol"] == oas_domain::worker::WORKER_PROTOCOL
+        {
+            node.boot_id = value["boot_id"].as_str().unwrap_or("").into();
+            node.browser_generation = value["browser_generation"].as_str().unwrap_or("").into();
+            node.role = serde_json::from_value(value["role"].clone())?;
+            node.slots = value["capacity"].as_u64().unwrap_or(0) as usize;
+            node.bindings = serde_json::from_value(value["slots"].clone())?;
+            ready.push(node);
         }
     }
+    Ok((ready, version))
 }
-async fn discover(p: &Providers) -> anyhow::Result<(Vec<WorkerNode>, String)> {
+async fn discover_nodes(_p: &Providers) -> anyhow::Result<(Vec<WorkerNode>, String)> {
     if let Ok(raw) = std::env::var("OAS_WORKERS") {
         let nodes = serde_json::from_str::<Vec<WorkerNode>>(&raw)?;
-        use futures::StreamExt;
-        let ready = futures::stream::iter(nodes)
-            .map(|mut node| async move {
-                let response = p
-                    .client
-                    .get(format!("{}/health/ready", node.address))
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await
-                    .ok()?;
-                if !response.status().is_success() {
-                    return None;
-                }
-                let value: Value = response.json().await.ok()?;
-                if value["status"] != "ready" || value["pod_uid"] != node.uid {
-                    return None;
-                }
-                node.boot_id = value["boot_id"].as_str().unwrap_or("").into();
-                Some(node)
-            })
-            .buffer_unordered(8)
-            .filter_map(|n| async move { n })
-            .collect()
-            .await;
-        return Ok((ready, String::new()));
+        return Ok((nodes, String::new()));
     }
     let token =
         tokio::fs::read_to_string("/var/run/secrets/kubernetes.io/serviceaccount/token").await?;
@@ -266,6 +203,7 @@ async fn discover(p: &Providers) -> anyhow::Result<(Vec<WorkerNode>, String)> {
                             .and_then(|v| v.parse().ok())
                             .unwrap_or(oas_domain::worker::DEFAULT_BROWSER_SLOTS),
                         boot_id: String::new(),
+                        ..Default::default()
                     },
                 );
             }

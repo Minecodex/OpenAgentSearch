@@ -1,4 +1,4 @@
-import { readFile, mkdir, writeFile, readdir, unlink } from "node:fs/promises";
+import { readFile, mkdir, writeFile as writeOutput, readdir, unlink } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,14 @@ await mkdir(resolve(root, "src/generated"), { recursive: true });
 const references = [];
 const bundleConfig = await createConfig({});
 const files = new Map();
+async function writeFile(path, body) {
+  try {
+    if (await readFile(path, "utf8") === body) return;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  await writeOutput(path, body);
+}
 async function declarationFiles(group, declaration, names) {
   const name=String(declaration.name.escapedText);
   const folder=resolve(root,"src/generated");

@@ -15,7 +15,9 @@ async fn a13_duplicate_calls_are_idempotent_and_conflicting_payloads_roll_back()
     let host = parsed.host_str().unwrap();
     assert!(host.starts_with("oas-local-") && host.ends_with("-db"));
     assert_eq!(parsed.path(), "/oas");
-    let repo = Repository::connect(url.parse().unwrap(), &"01".repeat(32))
+    let master = std::env::var("OAS_TEST_MASTER_KEY")
+        .expect("the disposable stack encryption key is required");
+    let repo = Repository::connect(url.parse().unwrap(), &master)
         .await
         .unwrap();
     let endpoint=repo.save("endpoints",None,json!({"name":"Idempotence fixture","kind":"search","provider":"tavily","adapter":"http_search","base_url":"https://example.com","timeout_ms":1000,"max_concurrency":1,"rpm":10,"options":{}})).await.unwrap();

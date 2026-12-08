@@ -174,7 +174,7 @@ export async function siteHandler(req,res,url,input,raw){
     await new Promise(resolve=>{const timer=setTimeout(resolve,6500);res.once('close',()=>{clearTimeout(timer);resolve();});});
     if(res.destroyed)return true;
    }
-   if(name==='oas_site_plan'&&task?.query?.includes('flow-plan-')){
+   if(['oas_site_plan','oas_query_page'].includes(name)&&task?.query?.includes('flow-plan-')){
     const key='plan:'+task.query,always=/flow-plan-(down|denied)/.test(task.query);
     if(always||!platformModelFailures.has(key)){
      platformModelFailures.add(key);
@@ -186,12 +186,15 @@ export async function siteHandler(req,res,url,input,raw){
    if(name==='oas_site_step'&&task?.query?.includes('flow-platform-retry')&&!platformModelFailures.has(task.query)){
     platformModelFailures.add(task.query);res.writeHead(503,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'Temporary model backend failure'}}));return true;
    }
-   if(name==='oas_site_step'&&task?.query?.includes('long-model-wait')&&!task.history?.length||name==='oas_site_plan'&&task?.query?.includes('cancel-long-model')){
+   if(name==='oas_site_step'&&task?.query?.includes('long-model-wait')&&!task.history?.length||['oas_site_plan','oas_query_page'].includes(name)&&task?.query?.includes('cancel-long-model')){
     await new Promise(resolve=>{const timer=setTimeout(resolve,130000);res.once('close',()=>{clearTimeout(timer);resolve();});});
     if(res.destroyed)return true;
    }
    if(name==='oas_site_step'&&task?.query?.includes('flow-edit-race')&&!task.history?.length){
     await new Promise(resolve=>{const timer=setTimeout(resolve,2000);res.once('close',()=>{clearTimeout(timer);resolve();});});if(res.destroyed)return true;
+   }
+   if(['oas_query_page','oas_site_answer'].includes(name)&&task?.query?.includes('node-slow-model')){
+    await new Promise(resolve=>{const timer=setTimeout(resolve,1500);res.once('close',()=>{clearTimeout(timer);resolve();});});if(res.destroyed)return true;
    }
    const reply=toolReply(input,value,{prompt_tokens:400,completion_tokens:100});
    if(name==='oas_site_plan'&&task?.query==='今天天气'){

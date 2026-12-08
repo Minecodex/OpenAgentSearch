@@ -12,7 +12,7 @@ pub fn origin(engine: &str) -> String {
         std::env::var("OAS_TEST_BAIDU_ORIGIN").unwrap_or_else(|_| "https://www.baidu.com".into())
     }
 }
-pub async fn home(_app: &App, session: &Session, engine: &str) -> Result<()> {
+pub async fn home(_app: &App, session: &Session, engine: &str, budget: Duration) -> Result<()> {
     let home = origin(engine);
     let url = url::Url::parse(&home)?;
     egress::validate_host(
@@ -25,7 +25,7 @@ pub async fn home(_app: &App, session: &Session, engine: &str) -> Result<()> {
         .call(
             "home",
             json!({"engine":engine,"home":home}),
-            Duration::from_secs(10),
+            budget.min(Duration::from_secs(10)),
         )
         .await?;
     Ok(())

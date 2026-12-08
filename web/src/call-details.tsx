@@ -125,6 +125,8 @@ export function BrowserDetails({ job }: { job: Entity }) {
       <Facts
         items={[
           [t("实际执行实例", "Executing Pod"), job.pod_name],
+          ...(job.role ? [[t("执行器类型", "Worker role"), job.role === "interactive" ? t("交互查询", "Interactive query") : t("共享检索", "Shared retrieval")]] as [string,string][] : []),
+          ...(Number.isInteger(job.slot_id) ? [[t("执行槽位", "Execution slot"), t("槽位", "Slot")+" "+(job.slot_id+1)]] as [string,string][] : []),
           [t("实例 UID", "Pod UID"), job.pod_uid],
           [t("作业 ID", "Job ID"), job.job_id],
           [t("本次出口", "Selected egress"), source],

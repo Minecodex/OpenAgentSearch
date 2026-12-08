@@ -2,6 +2,45 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const DEFAULT_BROWSER_SLOTS: usize = 6;
+pub const WORKER_PROTOCOL: u32 = 2;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerRole {
+    #[default]
+    Shared,
+    Interactive,
+}
+impl WorkerRole {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "shared" => Some(Self::Shared),
+            "interactive" => Some(Self::Interactive),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct SlotBinding {
+    pub id: usize,
+    pub generation: u64,
+    pub pool_id: Option<String>,
+    pub proxy_id: Option<String>,
+    pub proxy_version: Option<i64>,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub refresh_due: bool,
+    #[serde(default)]
+    pub last_used_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SlotGrant {
+    pub binding: SlotBinding,
+    pub expected_generation: u64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerCommand {
@@ -11,6 +50,12 @@ pub struct WorkerCommand {
     pub pod_uid: String,
     pub action: String,
     pub deadline_ms: u64,
+    #[serde(default)]
+    pub worker_boot: String,
+    #[serde(default)]
+    pub browser_generation: String,
+    #[serde(default)]
+    pub slot: Option<SlotGrant>,
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default)]

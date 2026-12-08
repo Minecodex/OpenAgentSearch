@@ -19,6 +19,9 @@ mod search;
 mod site_profile;
 #[cfg(unix)]
 mod site_worker;
+#[cfg(not(unix))]
+#[path = "site_unsupported.rs"]
+mod site_worker;
 mod timing;
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -56,6 +59,8 @@ struct App {
     jobs: Arc<Mutex<HashMap<String, Arc<Mutex<Job>>>>>,
     slots: Arc<Semaphore>,
     pages: Arc<pool::Pages>,
+    host: Arc<native::SharedHost>,
+    role: oas_domain::worker::WorkerRole,
     key: String,
     uid: String,
     boot: String,
@@ -63,7 +68,7 @@ struct App {
 }
 struct Job {
     owner: String,
-    page: tokio::sync::OwnedMutexGuard<pool::Slot>,
+    page: pool::Reservation,
     _slot: OwnedSemaphorePermit,
 }
 struct Session {
@@ -87,6 +92,35 @@ fn main() -> Result<()> {
         .build()?
         .block_on(serve())
 }
+impl Session {
+    async fn resume(&self) -> Result<()> {
+        self.egress.set_active(true).await?;
+        self.browser
+            .call(
+                "context_active",
+                json!({"active":true}),
+                Duration::from_secs(2),
+            )
+            .await?;
+        Ok(())
+    }
+    async fn pause(&self) -> Result<()> {
+        self.egress.set_active(false).await?;
+        if self
+            .browser
+            .call(
+                "context_active",
+                json!({"active":false}),
+                Duration::from_secs(2),
+            )
+            .await
+            .is_err()
+        {
+            self.browser.shutdown().await;
+        }
+        Ok(())
+    }
+}
 async fn serve() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     for binary in ["firefox", "curl"] {
@@ -106,21 +140,37 @@ async fn serve() -> Result<()> {
         }
     }
     let key = std::env::var("OAS_WORKER_KEY").context("OAS_WORKER_KEY is required")?;
+    let role = oas_domain::worker::WorkerRole::parse(
+        &std::env::var("OAS_WORKER_ROLE").unwrap_or_else(|_| "shared".into()),
+    )
+    .context("invalid worker role")?;
     let slots = std::env::var("OAS_WORKER_SLOTS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(oas_domain::worker::DEFAULT_BROWSER_SLOTS);
+        .unwrap_or(if role == oas_domain::worker::WorkerRole::Interactive {
+            1
+        } else {
+            oas_domain::worker::DEFAULT_BROWSER_SLOTS
+        });
+    if slots == 0 || (role == oas_domain::worker::WorkerRole::Interactive && slots != 1) {
+        bail!("invalid worker capacity");
+    }
     let app = App {
         #[cfg(unix)]
         site_jobs: Arc::new(site_worker::Jobs::default()),
         jobs: Arc::new(Mutex::new(HashMap::new())),
         slots: Arc::new(Semaphore::new(slots)),
         pages: Arc::new(pool::Pages::new(slots)),
+        host: Arc::new(native::SharedHost::default()),
+        role,
         key,
         uid: std::env::var("POD_UID").unwrap_or_else(|_| "local-worker".into()),
         boot: id(),
         registry: Arc::new(registry::Registry::default()),
     };
+    if role == oas_domain::worker::WorkerRole::Shared {
+        app.host.start().await?;
+    }
     let maintenance = tokio::spawn(pool::maintain(app.clone()));
     let cleanup = app.clone();
     tokio::spawn(async move {
@@ -147,7 +197,7 @@ async fn serve() -> Result<()> {
         .route("/health/ready", get(ready))
         .route("/internal/jobs", post(jobs))
         .route("/internal/probe", post(probe::handle))
-        .route("/internal/search-pages", post(pool::configure))
+        .route("/internal/browser", get(browser_inventory))
         .merge(site_routes())
         .with_state(app);
     let addr = std::env::var("OAS_WORKER_BIND").unwrap_or_else(|_| "0.0.0.0:8090".into());
@@ -181,6 +231,7 @@ async fn serve() -> Result<()> {
                     site_worker::close_id(&shutdown, &id).await;
                 }
             }
+            shutdown.host.shutdown().await;
         })
         .await?;
     Ok(())
@@ -195,8 +246,21 @@ fn site_routes() -> Router<App> {
 }
 async fn ready(State(app): State<App>) -> Json<Value> {
     Json(
-        json!({"status":"ready","pod_uid":app.uid,"boot_id":app.boot,"free_slots":app.slots.available_permits(),"warm_slots":app.pages.warm_count(),"site_warm_slots":app.pages.site_warm_count(),"refreshes":app.pages.refresh_count()}),
+        json!({"status":"ready","browser_generation":app.host.generation(),"contexts":app.host.metrics(),"protocol":oas_domain::worker::WORKER_PROTOCOL,"role":app.role,"slots":app.pages.snapshots(),"capacity":app.pages.snapshots().len(),"browser_instances":app.host.count()+app.pages.site_warm_count()+usize::from(app.slots.available_permits()==0&&app.role==oas_domain::worker::WorkerRole::Interactive),"pod_uid":app.uid,"boot_id":app.boot,"free_slots":app.slots.available_permits(),"warm_slots":app.pages.warm_count(),"site_warm_slots":app.pages.site_warm_count(),"refreshes":app.pages.refresh_count()}),
     )
+}
+async fn browser_inventory(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<Value>, StatusCode> {
+    if !authorized(&headers, &app.key) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    app.host
+        .inventory()
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 fn authorized(headers: &HeaderMap, key: &str) -> bool {
     headers
@@ -215,13 +279,13 @@ async fn jobs(
             Json(json!({"code":"UNAUTHORIZED"})),
         ));
     }
-    if cmd.pod_uid != app.uid {
+    if cmd.pod_uid != app.uid || !cmd.worker_boot.is_empty() && cmd.worker_boot != app.boot {
         return Err((
             StatusCode::CONFLICT,
             Json(json!({"code":"WORKER_REPLACED"})),
         ));
     }
-    if !["open", "close", "cancel", "search", "extract"].contains(&cmd.action.as_str()) {
+    if !["open", "close", "cancel", "search", "extract", "warm"].contains(&cmd.action.as_str()) {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({"code":"INVALID_ACTION"})),
@@ -242,7 +306,9 @@ async fn jobs(
     let job_id = cmd.job_id.clone();
     let closing = cmd.action == "close" || cmd.action == "cancel";
     let trace = timing::Trace::new(token.clone());
-    let search_budget = (cmd.action == "search").then(|| Duration::from_millis(cmd.deadline_ms));
+    let warming = cmd.action == "warm";
+    let search_budget = (cmd.action == "search" || cmd.action == "warm")
+        .then(|| Duration::from_millis(cmd.deadline_ms));
     let outcome = if closing {
         perform(&app, cmd, &trace).await
     } else {
@@ -273,6 +339,9 @@ async fn jobs(
         }
         Err(e) => {
             tracing::warn!(error=%e,"browser operation failed");
+            if warming && let Some(job) = lookup(&app, &job_id).await {
+                job.lock().await.page.defer_warm();
+            }
             let mut diagnostics = if let Some(job) = lookup(&app, &job_id).await {
                 job.lock()
                     .await
@@ -303,6 +372,9 @@ async fn jobs(
             } else if matches!(
                 raw.as_str(),
                 "ACCESS_DENIED"
+                    | "STALE_SLOT"
+                    | "STALE_BROWSER"
+                    | "WORKER_ROLE_MISMATCH"
                     | "ENDPOINT_RISK_CONTROL"
                     | "CONTENT_UNAVAILABLE"
                     | "UPSTREAM_TIMEOUT"
@@ -318,6 +390,7 @@ async fn jobs(
                 "BROWSER_FAILED"
             };
             let status = match code {
+                "STALE_SLOT" | "STALE_BROWSER" | "WORKER_ROLE_MISMATCH" => StatusCode::CONFLICT,
                 "ACCESS_DENIED" => StatusCode::FORBIDDEN,
                 "URL_NOT_ALLOWED" => StatusCode::BAD_REQUEST,
                 "ENDPOINT_RISK_CONTROL" => StatusCode::TOO_MANY_REQUESTS,
@@ -337,17 +410,29 @@ async fn perform(app: &App, cmd: WorkerCommand, trace: &timing::Trace) -> Result
         close(app, &cmd.job_id).await?;
         return Ok(json!({"closed":true}));
     }
+    if app.role != oas_domain::worker::WorkerRole::Shared {
+        bail!("WORKER_ROLE_MISMATCH");
+    }
     if cmd.action == "open" {
         if let Some(job) = lookup(app, &cmd.job_id).await {
-            if job.lock().await.owner != cmd.owner {
+            let job = job.lock().await;
+            if job.owner != cmd.owner {
                 bail!("owner mismatch")
             }
-            return Ok(json!({"opened":true}));
+            return Ok(
+                json!({"opened":true,"browser_generation":job.page.session.as_ref().map(|s|s.browser.generation())}),
+            );
         }
         let slot = app.slots.clone().try_acquire_owned()?;
         let mut page = app
             .pages
-            .acquire(app, cmd.proxy.as_ref(), cmd.engine.as_deref())
+            .acquire(
+                app,
+                cmd.proxy.as_ref(),
+                cmd.engine.as_deref(),
+                cmd.slot.as_ref(),
+                &cmd.job_id,
+            )
             .await?;
         page.session.as_ref().unwrap().egress.reset();
         page.dirty = false;
@@ -359,7 +444,10 @@ async fn perform(app: &App, cmd: WorkerCommand, trace: &timing::Trace) -> Result
                 _slot: slot,
             })),
         );
-        return Ok(json!({"opened":true}));
+        return Ok(json!({"opened":true,"browser_generation":app.host.generation()}));
+    }
+    if !cmd.browser_generation.is_empty() && cmd.browser_generation != app.host.generation() {
+        bail!("STALE_BROWSER");
     }
     let job = app
         .jobs
@@ -369,6 +457,11 @@ async fn perform(app: &App, cmd: WorkerCommand, trace: &timing::Trace) -> Result
         .cloned()
         .context("unknown browser job")?;
     let mut job = job.lock().await;
+    if cmd.slot.as_ref().is_some_and(|g| {
+        g.binding.id != job.page.binding.id || g.binding.generation != job.page.binding.generation
+    }) {
+        bail!("STALE_SLOT");
+    }
     if job.owner != cmd.owner {
         bail!("stale owner")
     }
@@ -380,7 +473,16 @@ async fn perform(app: &App, cmd: WorkerCommand, trace: &timing::Trace) -> Result
     }
     job.page.dirty = true;
     let session = job.page.session.as_ref().context("missing search page")?;
-    let result = if cmd.action == "search" {
+    let result = if cmd.action == "warm" {
+        search::home(
+            app,
+            session,
+            cmd.engine.as_deref().unwrap_or("baidu"),
+            Duration::from_millis(cmd.deadline_ms),
+        )
+        .await
+        .map(|_| json!({"warmed":true}))
+    } else if cmd.action == "search" {
         search::run(app, session, &cmd, trace).await
     } else {
         match read_in_tab(app, session, &cmd, trace).await {
@@ -402,15 +504,18 @@ async fn perform(app: &App, cmd: WorkerCommand, trace: &timing::Trace) -> Result
     }
     if result.is_ok() {
         job.page.dirty = false;
-        if cmd.action == "search" {
+        if cmd.action == "warm" {
+            job.page.warmed(cmd.engine.as_deref().unwrap_or("baidu"));
+            app.pages.refreshed();
+        } else if cmd.action == "search" {
             job.page.searched(cmd.engine.as_deref().unwrap_or("baidu"));
         }
     }
     result
 }
-async fn start_session(_app: &App, proxy: Option<Value>) -> Result<Session> {
+async fn start_session(app: &App, proxy: Option<Value>) -> Result<Session> {
     let egress = egress::Egress::open(proxy).await?;
-    let browser = native::Browser::start(egress.port).await?;
+    let browser = app.host.open().await?;
     Ok(Session { browser, egress })
 }
 async fn read_in_tab(
@@ -529,8 +634,12 @@ async fn close(app: &App, id: &str) -> Result<()> {
     if let Some(job) = removed {
         let mut job = job.lock().await;
         if job.page.dirty {
-            job.page.discard();
+            job.page.discard().await?;
+        } else if let Some(session) = &job.page.session {
+            session.pause().await?;
         }
+        job.page.released();
     }
+    app.pages.wait_retired(id).await?;
     Ok(())
 }

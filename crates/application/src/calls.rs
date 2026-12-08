@@ -473,6 +473,7 @@ impl Run<'_> {
                 .await
             {
                 Ok(value) => {
+                    self.engine.scheduler.confirm_slot(&node);
                     guard.as_mut().unwrap().value = value;
                     guard.as_mut().unwrap().value["diagnostics"]["phases"] = json!([
                         {"stage":"allocate","start_offset_ms":offset,"duration_ms":waiting,"status":"success","source":"api","scope":"job"},

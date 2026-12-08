@@ -674,7 +674,10 @@ pub async fn latest_snapshot(app: &App, scope: &Scope) -> Result<Snapshot> {
                 .push(serde_json::from_value(body).map_err(|_| Error::internal())?);
         }
     }
-    let ready = app.scheduler.workers().len();
+    let ready = app
+        .scheduler
+        .workers_for(oas_domain::worker::WorkerRole::Shared)
+        .len();
     for e in &mut snapshot.endpoints {
         if e.browser() {
             e.availability = if ready > 0 {

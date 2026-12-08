@@ -1,11 +1,6 @@
-use crate::{App, Session, authorized, search, start_session};
-use anyhow::Result;
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
-};
-use serde::{Deserialize, Serialize};
+use crate::{App, Session, start_session};
+use anyhow::{Result, bail};
+use oas_domain::worker::{SlotBinding, SlotGrant};
 use serde_json::{Value, json};
 use std::{
     sync::{
@@ -14,13 +9,9 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
-
 const REFRESH: Duration = Duration::from_secs(600);
-const RETRY: Duration = Duration::from_secs(15);
-
 fn site_priority(has_search: bool, has_cached: bool, matches_cached: bool, reusable: bool) -> u8 {
     if reusable && has_cached && matches_cached {
         0
@@ -30,23 +21,16 @@ fn site_priority(has_search: bool, has_cached: bool, matches_cached: bool, reusa
         2
     }
 }
-
-#[derive(Clone, Deserialize, Serialize)]
-pub struct Route {
-    proxy: Option<Value>,
-    engine: String,
-}
-
 pub struct Slot {
     pub session: Option<Session>,
     pub site: Option<crate::site_worker::IdleSite>,
     proxy: Option<Value>,
     pub engine: Option<String>,
     pub dirty: bool,
-    generation: usize,
-    planned_engine: Option<String>,
+    pub binding: SlotBinding,
     pub google_failure: Option<String>,
     next_refresh: Instant,
+    warm_failed: bool,
     warm: bool,
     count: Arc<AtomicUsize>,
 }
@@ -79,52 +63,228 @@ impl Slot {
         self.set_warm(true);
         self.engine = Some(engine.into());
     }
-    pub fn discard(&mut self) {
+    pub fn warmed(&mut self, engine: &str) {
+        self.searched(engine);
+        self.next_refresh = Instant::now() + REFRESH;
+    }
+    pub fn defer_warm(&mut self) {
+        self.warm_failed = true;
+    }
+    pub async fn discard(&mut self) -> Result<()> {
         self.set_warm(false);
-        self.session = None;
+        if let Some(mut session) = self.session.take() {
+            let _ = session.egress.set_active(false).await;
+            session.browser.close_context().await?;
+        }
         self.engine = None;
         self.google_failure = None;
         self.dirty = false;
-        self.next_refresh = Instant::now();
+        self.next_refresh = Instant::now()
+            + if self.warm_failed {
+                Duration::from_secs(15)
+            } else {
+                Duration::ZERO
+            };
+        self.warm_failed = false;
+        Ok(())
     }
-    async fn establish(&mut self, app: &App, proxy: Option<&Value>) -> Result<()> {
+    async fn establish(
+        &mut self,
+        app: &App,
+        proxy: Option<&Value>,
+        grant: Option<&SlotGrant>,
+    ) -> Result<()> {
         self.site = None;
-        if self.dirty || !self.matches(proxy) {
-            self.discard();
+        let scope = grant
+            .map(|g| g.binding.project_id.as_str())
+            .unwrap_or("diagnostic");
+        if self.dirty
+            || !self.matches(proxy)
+            || self.binding.project_id != scope
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.browser.connected())
+        {
+            self.discard().await?;
         }
         if self.session.is_none() {
             self.proxy = proxy.cloned();
             self.session = Some(start_session(app, self.proxy.clone()).await?);
+            let session = self.session.as_ref().unwrap();
+            session
+                .browser
+                .initialize_context(session.egress.port)
+                .await?;
+        }
+        if let Some(grant) = grant {
+            self.binding = grant.binding.clone();
+        } else {
+            self.binding.generation += 1;
+            self.binding.pool_id = None;
+            self.binding.project_id = scope.into();
+            self.binding.proxy_id = proxy.and_then(|p| p["id"].as_str()).map(str::to_owned);
+            self.binding.proxy_version = proxy.and_then(|p| p["version"].as_i64());
+        }
+        if let Err(error) = self.session.as_ref().unwrap().resume().await {
+            self.discard().await?;
+            return Err(error);
         }
         Ok(())
     }
 }
+
+type Retirements =
+    Arc<std::sync::Mutex<std::collections::HashMap<String, tokio::sync::watch::Receiver<bool>>>>;
+pub struct Reservation {
+    page: Option<OwnedMutexGuard<Slot>>,
+    job: String,
+    retiring: Retirements,
+    complete: tokio::sync::watch::Sender<bool>,
+    armed: bool,
+}
+impl std::ops::Deref for Reservation {
+    type Target = Slot;
+    fn deref(&self) -> &Slot {
+        self.page.as_ref().unwrap()
+    }
+}
+impl std::ops::DerefMut for Reservation {
+    fn deref_mut(&mut self) -> &mut Slot {
+        self.page.as_mut().unwrap()
+    }
+}
+impl Reservation {
+    fn new(page: OwnedMutexGuard<Slot>, job: &str, retiring: Retirements) -> Self {
+        let (complete, receiver) = tokio::sync::watch::channel(false);
+        retiring.lock().unwrap().insert(job.into(), receiver);
+        Self {
+            page: Some(page),
+            job: job.into(),
+            retiring,
+            complete,
+            armed: true,
+        }
+    }
+    pub fn released(&mut self) {
+        self.armed = false;
+        self.complete.send_replace(true);
+        self.retiring.lock().unwrap().remove(&self.job);
+    }
+}
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.armed
+            && let Some(mut page) = self.page.take()
+        {
+            let complete = self.complete.clone();
+            let retiring = self.retiring.clone();
+            let job = self.job.clone();
+            tokio::spawn(async move {
+                let _ = page.discard().await;
+                complete.send_replace(true);
+                retiring.lock().unwrap().remove(&job);
+            });
+        }
+    }
+}
+
 pub struct Pages {
     slots: Vec<Arc<Mutex<Slot>>>,
-    routes: RwLock<(usize, Vec<Route>)>,
+    retiring: Retirements,
     warm: Arc<AtomicUsize>,
     refreshed: AtomicUsize,
     cursor: AtomicUsize,
-    warming: Vec<std::sync::Mutex<Option<CancellationToken>>>,
+    bindings: std::sync::Mutex<Vec<SlotBinding>>,
 }
 impl Pages {
-    fn cancel_warming(&self) {
-        for warming in &self.warming {
-            if let Some(cancel) = warming.lock().unwrap().as_ref() {
-                cancel.cancel();
-            }
+    pub fn new(n: usize) -> Self {
+        let warm = Arc::new(AtomicUsize::new(0));
+        let bindings = (0..n)
+            .map(|id| SlotBinding {
+                id,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let slots = bindings
+            .iter()
+            .map(|binding| {
+                Arc::new(Mutex::new(Slot {
+                    session: None,
+                    site: None,
+                    proxy: None,
+                    engine: None,
+                    dirty: false,
+                    binding: binding.clone(),
+                    google_failure: None,
+                    next_refresh: Instant::now(),
+                    warm_failed: false,
+                    warm: false,
+                    count: warm.clone(),
+                }))
+            })
+            .collect();
+        Self {
+            slots,
+            retiring: Default::default(),
+            warm,
+            refreshed: AtomicUsize::new(0),
+            cursor: AtomicUsize::new(0),
+            bindings: std::sync::Mutex::new(bindings),
         }
     }
-    pub async fn reserve_site(
+    pub fn snapshots(&self) -> Vec<Value> {
+        let bindings = self.bindings.lock().unwrap();
+        self.slots
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| {
+                let (mut value, due) = if let Ok(s) = slot.try_lock() {
+                    (json!(s.binding), Instant::now() >= s.next_refresh)
+                } else {
+                    (json!(bindings[i]), false)
+                };
+                value["refresh_due"] = json!(due);
+                value
+            })
+            .collect()
+    }
+    pub fn remember(&self, slot: &Slot) {
+        self.bindings.lock().unwrap()[slot.binding.id] = slot.binding.clone();
+    }
+    pub fn warm_count(&self) -> usize {
+        self.warm.load(Ordering::Relaxed)
+    }
+    pub fn refresh_count(&self) -> usize {
+        self.refreshed.load(Ordering::Relaxed)
+    }
+    pub fn refreshed(&self) {
+        self.refreshed.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn site_warm_count(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|s| s.try_lock().is_ok_and(|s| s.site.is_some()))
+            .count()
+    }
+    pub async fn reserve_site_grant(
         &self,
         proxy: Option<&Value>,
         reusable: bool,
+        grant: Option<&SlotGrant>,
     ) -> Result<OwnedMutexGuard<Slot>> {
-        self.cancel_warming();
         loop {
             for priority in 0..=2 {
                 for slot in &self.slots {
                     if let Ok(mut guard) = slot.clone().try_lock_owned() {
+                        if grant.is_some_and(|g| g.binding.id != guard.binding.id) {
+                            continue;
+                        }
+                        if let Some(g) = grant
+                            && g.expected_generation != guard.binding.generation
+                        {
+                            bail!("STALE_SLOT");
+                        }
                         let cached = guard.site.as_ref();
                         if site_priority(
                             guard.session.is_some(),
@@ -136,70 +296,44 @@ impl Pages {
                             continue;
                         }
                         let site = guard.site.take();
-                        guard.discard();
+                        guard.discard().await?;
                         guard.site = site;
-                        // A foreground site profile must not trigger a cycle of
-                        // warming and immediately destroying a search profile.
-                        guard.next_refresh = Instant::now() + RETRY;
+                        if let Some(g) = grant {
+                            guard.binding = g.binding.clone();
+                        }
+                        self.remember(&guard);
                         return Ok(guard);
                     }
                 }
             }
-            self.cancel_warming();
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
-    pub fn new(n: usize) -> Self {
-        let warm = Arc::new(AtomicUsize::new(0));
-        let slots = (0..n)
-            .map(|_| {
-                Arc::new(Mutex::new(Slot {
-                    session: None,
-                    site: None,
-                    proxy: None,
-                    engine: None,
-                    planned_engine: None,
-                    google_failure: None,
-                    dirty: false,
-                    generation: 0,
-                    next_refresh: Instant::now(),
-                    warm: false,
-                    count: warm.clone(),
-                }))
+    pub async fn wait_retired(&self, job: &str) -> Result<()> {
+        let receiver = self.retiring.lock().unwrap().get(job).cloned();
+        if let Some(mut receiver) = receiver {
+            tokio::time::timeout(Duration::from_secs(4), async move {
+                while !*receiver.borrow_and_update() {
+                    receiver.changed().await?;
+                }
+                Ok::<_, tokio::sync::watch::error::RecvError>(())
             })
-            .collect();
-        Self {
-            slots,
-            routes: Default::default(),
-            warm,
-            refreshed: Default::default(),
-            cursor: Default::default(),
-            warming: (0..n).map(|_| std::sync::Mutex::new(None)).collect(),
+            .await??;
         }
-    }
-    pub fn warm_count(&self) -> usize {
-        self.warm.load(Ordering::Relaxed)
-    }
-    pub fn refresh_count(&self) -> usize {
-        self.refreshed.load(Ordering::Relaxed)
-    }
-    pub fn site_warm_count(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|slot| slot.try_lock().is_ok_and(|s| s.site.is_some()))
-            .count()
+        Ok(())
     }
     pub async fn acquire(
         &self,
         app: &App,
         proxy: Option<&Value>,
-        engine: Option<&str>,
-    ) -> Result<OwnedMutexGuard<Slot>> {
-        self.cancel_warming();
+        _engine: Option<&str>,
+        grant: Option<&SlotGrant>,
+        job_id: &str,
+    ) -> Result<Reservation> {
         let start = self.cursor.fetch_add(1, Ordering::Relaxed);
         loop {
             let mut best = None;
-            let mut best_rank = 10;
+            let mut rank = 10;
             for i in 0..self.slots.len() {
                 let Ok(slot) = self.slots[start.wrapping_add(i) % self.slots.len()]
                     .clone()
@@ -207,176 +341,77 @@ impl Pages {
                 else {
                     continue;
                 };
-                let rank = if slot.matches(proxy) && slot.session.is_some() {
-                    usize::from(engine.is_some() && engine != slot.engine.as_deref())
-                } else if slot.session.is_none() {
-                    2
-                } else {
-                    3
-                };
-                if rank < best_rank {
-                    best = Some(slot);
-                    best_rank = rank;
+                if let Some(g) = grant {
+                    if g.binding.id != slot.binding.id {
+                        continue;
+                    }
+                    if g.expected_generation != slot.binding.generation {
+                        bail!("STALE_SLOT");
+                    }
                 }
-                if rank == 0 {
+                let score = if slot.matches(proxy) && slot.session.is_some() {
+                    0
+                } else if slot.session.is_none() {
+                    1
+                } else {
+                    2
+                };
+                if score < rank {
+                    best = Some(slot);
+                    rank = score;
+                }
+                if score == 0 {
                     break;
                 }
             }
-            if let Some(mut slot) = best {
-                slot.establish(app, proxy).await?;
-                slot.generation = self.routes.read().await.0;
+            if let Some(slot) = best {
+                let mut slot = Reservation::new(slot, job_id, self.retiring.clone());
+                slot.establish(app, proxy, grant).await?;
+                self.remember(&slot);
                 return Ok(slot);
             }
-            self.cancel_warming();
-            tokio::time::sleep(Duration::from_millis(30)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 }
-pub async fn configure(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Json(routes): Json<Vec<Route>>,
-) -> std::result::Result<Json<Value>, StatusCode> {
-    if !authorized(&headers, &app.key) {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    if routes
-        .iter()
-        .any(|r| !matches!(r.engine.as_str(), "google" | "baidu"))
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let mut config = app.pages.routes.write().await;
-    let same = config.1.len() == routes.len()
-        && config.1.iter().zip(&routes).all(|(a, b)| {
-            a.engine == b.engine
-                && a.proxy.as_ref().map(|p| (&p["id"], &p["version"]))
-                    == b.proxy.as_ref().map(|p| (&p["id"], &p["version"]))
-        });
-    if !same {
-        config.0 = config.0.wrapping_add(1);
-        config.1 = routes;
-        app.pages.cancel_warming();
-    }
-
-    Ok(Json(json!({"configured":true})))
-}
+// Maintenance only validates local state. All actual navigation is admitted by
+// the API scheduler as a low-priority job with proxy and slot permits.
 pub async fn maintain(app: App) {
-    let mut tasks = tokio::task::JoinSet::new();
-    let preparing = Arc::new(tokio::sync::Semaphore::new(2));
-    for i in 0..app.pages.slots.len() {
-        let app = app.clone();
-        let preparing = preparing.clone();
-        tasks.spawn(async move {
-            tokio::time::sleep(Duration::from_millis(i as u64 * 170)).await;
-            let mut tick = tokio::time::interval(Duration::from_millis(500));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tick.tick().await;
-                if app.slots.available_permits() < app.pages.slots.len() {
-                    continue;
-                }
-                let (generation, routes) = app.pages.routes.read().await.clone();
-                let Ok(mut slot) = app.pages.slots[i].try_lock() else {
-                    continue;
-                };
-                if slot.session.is_none()
-                    && slot.generation == generation
-                    && Instant::now() < slot.next_refresh
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        for slot in &app.pages.slots {
+            if let Ok(mut slot) = slot.try_lock() {
+                if slot
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.browser.connected())
                 {
-                    continue;
+                    let _ = slot.discard().await;
                 }
-                if routes.is_empty() {
-                    if slot.proxy.is_some() {
-                        slot.discard();
-                        slot.proxy = None;
-                    }
-                    continue;
-                }
-                // Preserve healthy pages between leases. Redistribute idle slots when the
-                // configured exits change, or rebind on demand if all matching slots are busy.
-                let desired = &routes[i % routes.len()];
-                let route = if slot.generation == generation && slot.session.is_some() {
-                    routes
-                        .iter()
-                        .find(|r| slot.matches(r.proxy.as_ref()))
-                        .unwrap_or(desired)
-                } else {
-                    desired
-                };
-                slot.generation = generation;
-                if slot.matches(route.proxy.as_ref())
-                    && slot.planned_engine.as_deref() == Some(&route.engine)
-                    && Instant::now() < slot.next_refresh
-                {
-                    continue;
-                }
-                let Ok(_prepare) = preparing.try_acquire() else {
-                    continue;
-                };
-                if slot.dirty {
-                    slot.discard();
-                }
-                let was_warm = slot.warm;
-                let cancel = CancellationToken::new();
-                *app.pages.warming[i].lock().unwrap() = Some(cancel.clone());
-                if app.slots.available_permits() < app.pages.slots.len() {
-                    cancel.cancel();
-                }
-                let prepare = async {
-                    slot.establish(&app, route.proxy.as_ref()).await?;
-                    let session = slot.session.as_ref().unwrap();
-                    let opened = search::home(&app, session, &route.engine).await;
-                    if let Err(ref e) = opened
-                        && route.engine == "google"
-                        && e.to_string() != "policy"
-                    {
-                        let reason = if e.to_string() == "ENDPOINT_RISK_CONTROL" {
-                            "ENDPOINT_RISK_CONTROL"
-                        } else {
-                            "SEARCH_ENGINE_UNAVAILABLE"
-                        };
-                        search::home(&app, session, "baidu").await?;
-                        return Ok::<_, anyhow::Error>((
-                            "baidu".to_owned(),
-                            Some(reason.to_owned()),
-                        ));
-                    } else {
-                        opened?;
-                    }
-                    Ok((route.engine.clone(), None))
-                };
-                let outcome = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => None,
-                    outcome = tokio::time::timeout(Duration::from_secs(20), prepare) => Some(outcome),
-                };
-                *app.pages.warming[i].lock().unwrap() = None;
-                match outcome {
-                    Some(Ok(Ok((engine, failure)))) => {
-                        slot.set_warm(true);
-                        slot.engine = Some(engine);
-                        slot.google_failure = failure;
-                        if was_warm {
-                            app.pages.refreshed.fetch_add(1, Ordering::Relaxed);
-                        }
-                        slot.next_refresh = Instant::now() + REFRESH;
-                    }
-                    _ => {
-                        slot.discard();
-                        slot.next_refresh = Instant::now() + RETRY;
-                    }
-                }
-                slot.planned_engine = Some(route.engine.clone());
+                app.pages.remember(&slot);
             }
-        });
+        }
+        if app.role == oas_domain::worker::WorkerRole::Shared {
+            let _ = app.host.start().await;
+        }
     }
-    while tasks.join_next().await.is_some() {}
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelled_opening_holds_its_slot_until_retirement_is_confirmed() {
+        let pages = Pages::new(1);
+        let page = pages.slots[0].clone().lock_owned().await;
+        let opening = Reservation::new(page, "cancelled-opening", pages.retiring.clone());
+        assert!(pages.slots[0].try_lock().is_err());
+        drop(opening);
+        pages.wait_retired("cancelled-opening").await.unwrap();
+        assert!(pages.slots[0].try_lock().is_ok());
+        assert!(pages.retiring.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn a_matching_idle_site_is_chosen_before_an_earlier_empty_slot() {
@@ -405,28 +440,6 @@ mod tests {
             2,
             "a different egress cannot reuse the cached process"
         );
-    }
-
-    #[tokio::test]
-    async fn a_foreground_site_preempts_an_incomplete_homepage_warmup() {
-        let pages = Pages::new(1);
-        let cancel = CancellationToken::new();
-        *pages.warming[0].lock().unwrap() = Some(cancel.clone());
-        let slot = pages.slots[0].clone().lock_owned().await;
-        let waiting = cancel.clone();
-        let background = tokio::spawn(async move {
-            waiting.cancelled().await;
-            drop(slot);
-        });
-        let foreground =
-            tokio::time::timeout(Duration::from_secs(1), pages.reserve_site(None, true))
-                .await
-                .expect("foreground waited behind background work")
-                .unwrap();
-        assert!(cancel.is_cancelled());
-        background.await.unwrap();
-        drop(foreground);
-        assert!(pages.slots[0].try_lock().is_ok());
     }
 
     #[tokio::test(start_paused = true)]

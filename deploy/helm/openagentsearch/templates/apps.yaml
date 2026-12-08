@@ -1,4 +1,4 @@
-{{- range $component := list "api" "web" "browser" }}
+{{- range $component := list "api" "web" }}
 {{- $image := index $.Values.images $component }}
 apiVersion: v1
 kind: Service
@@ -20,7 +20,7 @@ metadata:
   name: {{ $.Release.Name }}-{{ $component }}
   labels: {app.kubernetes.io/instance: {{ $.Release.Name }}}
 spec:
-  replicas: {{ if eq $component "browser" }}{{ $.Values.browser.replicas }}{{ else }}1{{ end }}
+  replicas: 1
   {{- if eq $component "api" }}
   strategy: {type: Recreate}
   {{- end }}
@@ -62,7 +62,8 @@ spec:
             - {name: PGDATABASE, value: oas}
             - {name: OAS_PUBLIC_ORIGIN, value: {{ $.Values.publicOrigin | quote }}}
             - {name: OAS_BROWSER_SERVICE, value: "{{ $.Release.Name }}-browser"}
-            - {name: OAS_BROWSER_SLOTS, value: {{ $.Values.browser.slots | quote }}}
+            - {name: OAS_BROWSER_MAX_JOBS, value: {{ $.Values.browser.maxConcurrency | quote }}}
+            - {name: OAS_BROWSER_SLOTS, value: {{ $.Values.browser.shared.slots | quote }}}
             - {name: OAS_RETENTION_DAYS, value: {{ $.Values.history.retentionDays | quote }}}
             {{- include "oas.cache.env" $ | nindent 12 }}
             - {name: OAS_SEARXNG_ENABLED, value: {{ $.Values.searxng.enabled | quote }}}
@@ -74,7 +75,7 @@ spec:
               valueFrom: {secretKeyRef: {name: {{ default (printf "%s-credentials" $.Release.Name) $.Values.credentials.existingSecret }}, key: crawl4ai-key}}
             {{- end }}
             {{- else }}
-            - {name: OAS_WORKER_SLOTS, value: {{ $.Values.browser.slots | quote }}}
+            - {name: OAS_WORKER_SLOTS, value: {{ $.Values.browser.shared.slots | quote }}}
             {{- end }}
             {{- end }}
             {{- if eq $component "api" }}
@@ -101,7 +102,7 @@ spec:
             initialDelaySeconds: 3
             periodSeconds: 3
           {{- if eq $component "browser" }}
-          resources: {{ toYaml $.Values.browser.resources | nindent 12 }}
+          resources: {{ toYaml $.Values.browser.shared.resources | nindent 12 }}
           volumeMounts: [{name: shm, mountPath: /dev/shm}]
       volumes: [{name: shm, emptyDir: {medium: Memory, sizeLimit: 512Mi}}]
           {{- end }}

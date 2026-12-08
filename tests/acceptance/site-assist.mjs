@@ -5,6 +5,7 @@ import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
 import {setup,close,admin,project,sql,sleep,server,cookie} from './context.mjs';
 import {base} from './context.mjs';
+import {install} from './site-node-support.mjs';
 const require=createRequire(new URL('../../web/package.json',import.meta.url));
 const {chromium}=require('playwright-core');
 let tls;
@@ -12,7 +13,7 @@ before(async()=>{
  await setup();tls=await secureSiteFixture();
  for(let n=0;n<200;n++){
   const state=(await admin('diagnostics')).scheduler;
-  if(state.ready_workers>=1&&!state.stopping)break;
+  if(state.ready_interactive_workers>=1&&!state.stopping)break;
   assert.ok(n<199,'worker discovery must complete before sign-in tests');await sleep(100);
  }
 });
@@ -45,7 +46,7 @@ async function resources(name,url,openLogin=true){
 }
 
 test('authorized password sign-in selects its login agreement automatically, keeps authentication private, and reuses its verified profile',async()=>{
- const {root,task,page,account}=await resources('assist-owner-canary',origin+'/site/assist?agreement=1');
+ const {root,task,page,account,project}=await resources('assist-owner-canary',origin+'/site/assist?agreement=1');
  try{
   const begin=server.requests.length;
   const state=await advance(root,task.id);
@@ -55,7 +56,7 @@ test('authorized password sign-in selects its login agreement automatically, kee
   const model=server.requests.slice(begin).filter(r=>r.path==='/v1/chat/completions').map(r=>JSON.stringify(r.input));
   assert.ok(model.length>0);assert.ok(model.every(v=>!v.includes('site-test-password')&&!v.includes('assist-owner-canary')&&!v.includes('/site/terms')));
   assert.equal((await admin('endpoint-calls?request_id='+task.id+'&limit=100')).items.length,0,'authentication decisions do not create replayable business model calls');
-  const trial=await admin(root+'trials',{page_id:page.id,query:'Beijing weather'},'POST',202);
+  await install(project.id,page);const trial=await admin(root+'trials',{page_id:page.id,query:'Beijing weather'},'POST',202);
   const completed=await wait(root,trial.id,'complete');assert.equal(completed.result.verified,true);assert.equal(completed.result.browser_job.reused_context,true);
  }finally{await admin(root+'tasks/'+task.id,undefined,'DELETE').catch(()=>{});}
 });

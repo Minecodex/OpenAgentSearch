@@ -10,7 +10,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -27,27 +27,34 @@ static STARTING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 type Replies = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 pub struct Browser {
-    _process: BrowserProcess,
+    inner: Arc<Instance>,
+    context: Option<String>,
+}
+struct Instance {
+    generation: String,
+    _process: tokio::sync::Mutex<BrowserProcess>,
     _profile: tempfile::TempDir,
     tx: mpsc::Sender<Value>,
     replies: Replies,
     next: AtomicU64,
+    contexts: Arc<AtomicUsize>,
+    readers: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 
-fn extension(storage: &Value) -> Result<Vec<u8>> {
+fn extension(storage: &Value, shared: bool) -> Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let manifest = json!({"manifest_version":2,"name":"OpenAgentSearch browser controller","version":"1.0.0",
         "browser_specific_settings":{"gecko":{"id":EXTENSION}},
-        "permissions":["nativeMessaging","tabs","contextualIdentities","cookies","webRequest","webRequestBlocking","<all_urls>"],
-        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","site-freshness.js","query-node-pure.js","site-background.js","background.js"]},
+        "permissions":["proxy","nativeMessaging","tabs","contextualIdentities","cookies","webRequest","webRequestBlocking","<all_urls>"],
+        "background":{"scripts":["config.js","search-state.js","search-readiness.js","resources.js","slot-routing.js","site-freshness.js","query-node-pure.js","site-background.js","background.js"]},
         "content_scripts":[{"matches":["<all_urls>"],"js":["search-state.js","dom-text.js","search-material.js","google.js","baidu.js","form.js","search.js","layout.js","site-dom.js","site-auth.js","site-freshness.js","site-archive.js","query-node.js","content.js"],"run_at":"document_start"}]});
     let files = [
         ("manifest.json", manifest.to_string()),
         (
             "config.js",
             format!(
-                "const OAS_ALLOWED_HOSTS={};const OAS_NATIVE_DEBUG={};",
+                "const OAS_ALLOWED_HOSTS={};const OAS_NATIVE_DEBUG={};const OAS_SHARED={};",
                 json!(
                     std::env::var("OAS_EGRESS_ALLOW_HOSTS")
                         .unwrap_or_default()
@@ -55,10 +62,15 @@ fn extension(storage: &Value) -> Result<Vec<u8>> {
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                 ),
-                std::env::var("OAS_NATIVE_DEBUG").as_deref() == Ok("1")
+                std::env::var("OAS_NATIVE_DEBUG").as_deref() == Ok("1"),
+                shared
             ),
         ),
         ("resources.js", include_str!("native/resources.js").into()),
+        (
+            "slot-routing.js",
+            include_str!("native/slot-routing.js").into(),
+        ),
         ("background.js", include_str!("native/background.js").into()),
         ("form.js", include_str!("native/form.js").into()),
         (
@@ -132,7 +144,7 @@ fn extension(storage: &Value) -> Result<Vec<u8>> {
     Ok(zip.finish()?.into_inner())
 }
 
-fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str) -> Result<()> {
+fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str, shared: bool) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let profile = root.join("profile");
     let hosts = root.join("home/.mozilla/native-messaging-hosts");
@@ -178,7 +190,10 @@ fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str) -> Result<(
     };
     std::fs::write(
         profile.join("extensions").join(format!("{EXTENSION}.xpi")),
-        extension(&session.get("storages").cloned().unwrap_or(json!({})))?,
+        extension(
+            &session.get("storages").cloned().unwrap_or(json!({})),
+            shared,
+        )?,
     )?;
     std::fs::write(
         hosts.join(format!("{HOST}.json")),
@@ -189,7 +204,7 @@ fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str) -> Result<(
     let config = hosts.join("bridge.json");
     std::fs::write(&config, json!({"socket":socket,"token":token}).to_string())?;
     std::fs::set_permissions(config, std::fs::Permissions::from_mode(0o600))?;
-    let prefs = json!({
+    let mut prefs = json!({
         "xpinstall.signatures.required":false,"extensions.autoDisableScopes":0,"extensions.enabledScopes":15,"extensions.startupScanScopes":15,
         "browser.startup.page":0,"browser.startup.homepage":"about:blank","browser.sessionstore.resume_from_crash":false,
         "browser.shell.checkDefaultBrowser":false,"browser.aboutwelcome.enabled":false,"browser.newtabpage.enabled":false,
@@ -205,6 +220,18 @@ fn prepare(root: &Path, proxy_port: u16, socket: &Path, token: &str) -> Result<(
         "privacy.userContext.enabled":true,"privacy.userContext.ui.enabled":true,
         "intl.accept_languages":"zh-CN,zh,en-US,en","devtools.console.stdout.content":std::env::var("OAS_NATIVE_DEBUG").as_deref()==Ok("1")
     });
+    if shared {
+        prefs.as_object_mut().unwrap().extend(
+            json!({
+                "dom.ipc.processReuse.unusedGraceMs":0,
+                "browser.sessionstore.max_tabs_undo":0,"browser.sessionstore.max_windows_undo":0,
+                "browser.sessionhistory.max_total_viewers":0
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+    }
     let lines = prefs
         .as_object()
         .unwrap()
@@ -228,12 +255,20 @@ impl Drop for Pending {
 
 impl Browser {
     pub async fn start(proxy_port: u16) -> Result<Self> {
-        Self::start_site(proxy_port, None, None).await
+        Self::start_instance(proxy_port, None, None, true).await
     }
     pub async fn start_site(
         proxy_port: u16,
         profile: Option<&str>,
         display: Option<&str>,
+    ) -> Result<Self> {
+        Self::start_instance(proxy_port, profile, display, false).await
+    }
+    async fn start_instance(
+        proxy_port: u16,
+        profile: Option<&str>,
+        display: Option<&str>,
+        shared: bool,
     ) -> Result<Self> {
         let _starting = STARTING.acquire().await?;
         let root = tempfile::Builder::new().prefix("oas-native-").tempdir()?;
@@ -245,7 +280,7 @@ impl Browser {
         let socket = root.path().join("bridge.sock");
         let listener = UnixListener::bind(&socket)?;
         let token = format!("{}{}", oas_domain::id(), oas_domain::id());
-        prepare(root.path(), proxy_port, &socket, &token)?;
+        prepare(root.path(), proxy_port, &socket, &token, shared)?;
         let mut command =
             Command::new(std::env::var("FIREFOX_BINARY").unwrap_or_else(|_| "firefox".into()));
         let debug = std::env::var("OAS_NATIVE_DEBUG").as_deref() == Ok("1");
@@ -289,10 +324,20 @@ impl Browser {
         let (tx, mut rx) = mpsc::channel::<Value>(16);
         let replies: Replies = Arc::new(Mutex::new(HashMap::new()));
         let pending = replies.clone();
+        let contexts = Arc::new(AtomicUsize::new(0));
+        let readers = Arc::new(AtomicUsize::new(0));
+        let context_count = contexts.clone();
+        let reader_count = readers.clone();
         let task = tokio::spawn(async move {
             let receive = async {
                 loop {
                     let value = read_frame(&mut read, RESPONSE_LIMIT).await?;
+                    if let Some(n) = value["context_count"].as_u64() {
+                        context_count.store(n as usize, Ordering::Relaxed);
+                    }
+                    if let Some(n) = value["reader_count"].as_u64() {
+                        reader_count.store(n as usize, Ordering::Relaxed);
+                    }
                     if let Some(id) = value["id"].as_u64()
                         && let Some(reply) = pending.lock().unwrap().remove(&id)
                     {
@@ -312,12 +357,18 @@ impl Browser {
             pending.lock().unwrap().clear();
         });
         let browser = Self {
-            _process: process,
-            _profile: root,
-            tx,
-            replies,
-            next: AtomicU64::new(1),
-            task,
+            context: None,
+            inner: Arc::new(Instance {
+                generation: oas_domain::id(),
+                _process: tokio::sync::Mutex::new(process),
+                _profile: root,
+                tx,
+                replies,
+                next: AtomicU64::new(1),
+                contexts,
+                readers,
+                task,
+            }),
         };
         let state = browser
             .call("health", json!({}), Duration::from_secs(3))
@@ -325,7 +376,11 @@ impl Browser {
         if state["driver"] != "native_messaging" || state["webdriver"] != false {
             bail!("native browser automation state invalid")
         }
-        let session_file = browser._profile.path().join("profile/oas-session.json");
+        let session_file = browser
+            .inner
+            ._profile
+            .path()
+            .join("profile/oas-session.json");
         if session_file.exists() {
             let session: Value = serde_json::from_slice(&std::fs::read(&session_file)?)
                 .context("SITE_PROFILE_RESTORE_FAILED")?;
@@ -361,14 +416,71 @@ impl Browser {
             .call("site_export", json!({}), Duration::from_secs(3))
             .await?;
         std::fs::write(
-            self._profile.path().join("profile/oas-session.json"),
+            self.inner._profile.path().join("profile/oas-session.json"),
             serde_json::to_vec(&state)?,
         )?;
-        self._process.shutdown().await;
-        crate::site_profile::snapshot(&self._profile.path().join("profile"))
+        self.inner.shutdown().await;
+        crate::site_profile::snapshot(&self.inner._profile.path().join("profile"))
     }
 
+    pub async fn close_context(&mut self) -> Result<()> {
+        if let Some(id) = self.context.clone()
+            && self
+                .inner
+                .call(
+                    None,
+                    "context_close",
+                    json!({"context":id}),
+                    Duration::from_secs(3),
+                )
+                .await
+                .is_err()
+        {
+            self.inner.shutdown().await;
+        }
+        self.context = None;
+        Ok(())
+    }
+    pub async fn shutdown(&self) {
+        self.inner.shutdown().await;
+    }
+    pub async fn initialize_context(&self, port: u16) -> Result<()> {
+        let id = self.context.as_ref().context("missing browser context")?;
+        self.inner
+            .call(
+                None,
+                "context_open",
+                json!({"context":id,"port":port}),
+                Duration::from_secs(3),
+            )
+            .await?;
+        Ok(())
+    }
+    pub fn connected(&self) -> bool {
+        !self.inner.task.is_finished() && !self.inner.tx.is_closed()
+    }
+    pub fn generation(&self) -> &str {
+        &self.inner.generation
+    }
     pub async fn call(&self, op: &str, args: Value, timeout: Duration) -> Result<Value> {
+        self.inner
+            .call(self.context.as_deref(), op, args, timeout)
+            .await
+    }
+}
+impl Instance {
+    async fn shutdown(&self) {
+        self.task.abort();
+        self.replies.lock().unwrap().clear();
+        self._process.lock().await.shutdown().await;
+    }
+    async fn call(
+        &self,
+        context: Option<&str>,
+        op: &str,
+        args: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.replies.lock().unwrap().insert(id, tx);
@@ -377,7 +489,7 @@ impl Browser {
             replies: self.replies.clone(),
         };
         self.tx
-            .send(json!({"id":id,"op":op,"args":args,"timeout_ms":timeout.as_millis() as u64}))
+            .send(json!({"id":id,"context":context,"op":op,"args":args,"timeout_ms":timeout.as_millis() as u64}))
             .await
             .context("native host disconnected")?;
         let value = tokio::time::timeout(timeout, rx)
@@ -420,9 +532,107 @@ impl Browser {
     }
 }
 
-impl Drop for Browser {
+impl Drop for Instance {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if let Some(id) = self.context.take() {
+            let inner = self.inner.clone();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    if inner
+                        .call(
+                            None,
+                            "context_close",
+                            json!({"context":id}),
+                            Duration::from_secs(3),
+                        )
+                        .await
+                        .is_err()
+                    {
+                        inner.shutdown().await;
+                    }
+                });
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub struct SharedHost {
+    current: tokio::sync::Mutex<Option<Arc<Instance>>>,
+    generation: std::sync::RwLock<String>,
+}
+impl SharedHost {
+    async fn instance(&self) -> Result<Arc<Instance>> {
+        let mut current = self.current.lock().await;
+        if current
+            .as_ref()
+            .is_some_and(|b| b.task.is_finished() || b.tx.is_closed())
+            && let Some(old) = current.take()
+        {
+            self.generation.write().unwrap().clear();
+            old.shutdown().await;
+        }
+        if current.is_none() {
+            *current = Some(
+                tokio::time::timeout(Duration::from_secs(12), Browser::start(9))
+                    .await
+                    .context("native startup timed out")??
+                    .inner
+                    .clone(),
+            );
+            *self.generation.write().unwrap() = current.as_ref().unwrap().generation.clone();
+        }
+        Ok(current.as_ref().unwrap().clone())
+    }
+    pub async fn start(&self) -> Result<()> {
+        self.instance().await?;
+        Ok(())
+    }
+    pub fn generation(&self) -> String {
+        self.generation.read().unwrap().clone()
+    }
+    pub fn metrics(&self) -> Value {
+        self.current.try_lock().ok().and_then(|g|g.as_ref().map(|b|json!({"contexts":b.contexts.load(Ordering::Relaxed),"readers":b.readers.load(Ordering::Relaxed)}))).unwrap_or(json!({"contexts":0,"readers":0}))
+    }
+    pub fn count(&self) -> usize {
+        self.current
+            .try_lock()
+            .ok()
+            .and_then(|g| {
+                g.as_ref()
+                    .map(|b| usize::from(!b.task.is_finished() && !b.tx.is_closed()))
+            })
+            .unwrap_or(0)
+    }
+    pub async fn open(&self) -> Result<Browser> {
+        let inner = self.instance().await?;
+        let id = oas_domain::id();
+        let browser = Browser {
+            inner,
+            context: Some(id.clone()),
+        };
+        Ok(browser)
+    }
+    pub async fn inventory(&self) -> Result<Value> {
+        let current = self.current.lock().await.clone();
+        if let Some(current) = current {
+            current
+                .call(None, "inventory", json!({}), Duration::from_secs(2))
+                .await
+        } else {
+            Ok(json!({"contexts":0,"readers":0,"tabs":0,"scoped_tabs":0}))
+        }
+    }
+    pub async fn shutdown(&self) {
+        if let Some(inner) = self.current.lock().await.take() {
+            self.generation.write().unwrap().clear();
+            inner.shutdown().await;
+        }
     }
 }
 
@@ -432,7 +642,7 @@ mod tests {
     use std::io::Read;
     #[test]
     fn restored_origins_on_the_same_host_cannot_seed_each_others_session_storage() {
-        let bytes=extension(&json!({"https://example.test:1":[["token","first-session"]],"https://example.test:2":[["token","second-session"]]})).unwrap();
+        let bytes=extension(&json!({"https://example.test:1":[["token","first-session"]],"https://example.test:2":[["token","second-session"]]}), false).unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut first = String::new();
         zip.by_name("session-state-0.js")

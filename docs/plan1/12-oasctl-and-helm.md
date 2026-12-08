@@ -22,7 +22,12 @@ oasctl doctor --kube-context my-cluster --namespace search --release oas
 
 ```yaml
 browser:
-  replicas: 3
+  shared:
+    replicas: 3
+    slots: 6
+  interactive:
+    replicas: 1
+    slots: 1
 history:
   retentionDays: 7
 searxng:
@@ -33,7 +38,7 @@ crawl4ai:
 
 `history.retentionDays` 为首次安装初始化一份全局历史设置，默认 7 天，接受 1–36500 的整数。新记录创建时固定生效的天数和到期时间，完整材料、调用和统计贡献继承所属请求的期限。升级保留用户已保存的设置。历史清理限于请求、回放、调用与统计，项目配置、凭据和正在用于调度的出口状态各自按生命周期管理。[保留与回放](06-observability.md#evidence)
 
-这个例子要求 3 个 Firefox Pod，并启用 Crawl4AI。运维调整 `browser.replicas` 即可扩缩容，项目引用的两个内置能力 ID 保持稳定，新就绪 Pod 自动承接已有项目的搜索、正文任务。Atlas 运行观测显示每次实际使用的 Pod。可选组件只在相应开关启用时创建工作负载和 Service。采用集群外的 SearXNG 或 Crawl4AI 时，项目可配置相应实例的原生 HTTP 接口。[实例发现](01-system.md#browser-discovery)
+这个例子要求 3 个共享检索 Pod，另保留默认 1 个交互查询 Pod，并启用 Crawl4AI。运维调整 `browser.shared.replicas` 即可扩缩容，项目引用的两个内置能力 ID 保持稳定，新就绪 Pod 自动承接已有项目的搜索、正文任务。Atlas 运行观测显示每次实际使用的 Pod。可选组件只在相应开关启用时创建工作负载和 Service。采用集群外的 SearXNG 或 Crawl4AI 时，项目可配置相应实例的原生 HTTP 接口。[实例发现](01-system.md#browser-discovery)
 
 ### 失败、重试与升级验收
 
@@ -95,4 +100,6 @@ crawl4ai:
 
 ## 服务时区与浏览器容量
 
-Helm 的 `timeZone` 默认为 `Asia/Shanghai`。省略调用方时间时，API 依据这个时区解释相对日期。`browser.replicas` 默认 1，`browser.slots` 默认 6，分别控制浏览器 Pod 数量和每个 Pod 的独立 Firefox 搜索会话数。增加槽位时应相应配置 `browser.resources` 的内存请求与限制。
+默认共享检索资源请求为 1500m CPU、1Gi 内存，内存上限 2Gi；交互查询请求为 1500m CPU、768Mi 内存，内存上限 1536Mi。两类执行器均不设置 CPU 硬上限，允许使用节点空余 CPU。两个默认副本合计预留 3 核、1792Mi 内存，API、数据库与可选缓存组件另计。网页体积、脚本复杂度和交互并发会影响实际需求，应在目标负载下核验，不能仅由槽位数推导任意网站的绝对最低配置。
+
+Helm 的 `timeZone` 默认为 `Asia/Shanghai`。省略调用方时间时，API 依据这个时区解释相对日期。`browser.shared.replicas` 默认 1、`browser.shared.slots` 默认 6；每个共享检索 Pod 使用一个 Firefox 和多个独立容器标签页。`browser.interactive.replicas` 默认 1、`browser.interactive.slots` 固定为 1，承接账号、人工登录与系统输入。`browser.maxConcurrency` 默认 6，限制所有角色合计作业数。资源分别由 `browser.shared.resources` 和 `browser.interactive.resources` 配置；CPU request 用于调度预留，未设 CPU limit 时允许使用节点空余 CPU，内存 limit 为硬边界。增加槽位或交互副本前应在相同负载下验证延迟、吞吐和峰值内存。

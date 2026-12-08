@@ -39,6 +39,9 @@ export function tunnel(socket,remote,label,head=Buffer.alloc(0)){
     transform(chunk,_encoding,done){
       if(prefix===null)return done(null,chunk);
       const data=prefix.length?Buffer.concat([prefix,chunk]):chunk;
+      // A CONNECT tunnel may carry TLS records. Preserve encrypted bytes; the
+      // local target records the connected proxy through its source port.
+      if(data[0]===0x16){prefix=null;return done(null,data);}
       const at=data.indexOf('\r\n\r\n');
       if(at<0){
         if(data.length>16384)return done(new Error('Fixture HTTP headers exceeded their limit'));
@@ -70,6 +73,7 @@ export function tunnel(socket,remote,label,head=Buffer.alloc(0)){
 }
 export async function proxies(){
   const owned=new Set();
+  const socksClients=new Set();
   let closing=false;
   const track=socket=>{
     owned.add(socket);socket.once('close',()=>owned.delete(socket));
@@ -87,8 +91,9 @@ export async function proxies(){
     const closed=()=>failed(socket.errored||new Error('Fixture connection closed'));
     socket.once('connect',connected);socket.once('error',failed);socket.once('close',closed);
   });
-  const count={socks:0,https:0};
+  const count={socks:0,https:0},egressPorts=new Map();
   const socks=net.createServer({allowHalfOpen:true},async socket=>{
+    socksClients.add(socket);socket.once('close',()=>socksClients.delete(socket));
     track(socket);
     socket.on('error',()=>{});
     try{
@@ -102,7 +107,7 @@ export async function proxies(){
       else throw Error('unsupported address');
       const port=(await read(2)).readUInt16BE();
       if(host!=='host.docker.internal')throw Error('fixture destination only');
-      const remote=await connect('127.0.0.1',port);count.socks++;socket.write(Buffer.from([5,0,0,1,127,0,0,1,0,0]));tunnel(socket,remote,'socks');
+      const remote=await connect('127.0.0.1',port),peerPort=remote.localPort;egressPorts.set(peerPort,'socks');remote.once('close',()=>egressPorts.delete(peerPort));count.socks++;socket.write(Buffer.from([5,0,0,1,127,0,0,1,0,0]));tunnel(socket,remote,'socks');
     }catch{socket.end();}
   });
   const secure=https.createServer({key:readFileSync(resolve(process.env.OAS_PROXY_FIXTURE_DIR||'artifacts','proxy-key.pem')),cert:readFileSync(resolve(process.env.OAS_PROXY_FIXTURE_DIR||'artifacts','proxy-cert.pem'))});
@@ -113,9 +118,9 @@ export async function proxies(){
     try{
       if(req.headers['proxy-authorization']!=='Basic '+Buffer.from('sample:sample-password').toString('base64')){socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');return;}
       const[host,port]=req.url.split(':');if(host!=='host.docker.internal')throw Error('fixture destination only');
-      const remote=await connect('127.0.0.1',Number(port));count.https++;socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');tunnel(socket,remote,'https',head);
+      const remote=await connect('127.0.0.1',Number(port)),peerPort=remote.localPort;egressPorts.set(peerPort,'https');remote.once('close',()=>egressPorts.delete(peerPort));count.https++;socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');tunnel(socket,remote,'https',head);
     }catch{socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');}
   });
   await Promise.all([new Promise(r=>socks.listen(18781,'0.0.0.0',r)),new Promise(r=>secure.listen(18782,'0.0.0.0',r))]);
-  return {count,close(){closing=true;socks.close();secure.close();for(const socket of owned)socket.destroy();}};
+  return {count,egressPorts,stopSocks(){socks.close();for(const socket of socksClients)socket.destroy();},close(){closing=true;socks.close();secure.close();for(const socket of owned)socket.destroy();}};
 }

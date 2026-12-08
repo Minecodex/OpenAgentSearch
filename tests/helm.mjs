@@ -26,7 +26,7 @@ const values={
   images:process.env.OAS_TEST_IMAGES_JSON?JSON.parse(process.env.OAS_TEST_IMAGES_JSON):Object.fromEntries(['api','web','browser'].map(k=>[k,{repository:'oas/'+k,tag:'task',pullPolicy:'Never'}])),
   credentials:{adminPassword:'values-must-not-win'},postgres:{storage:'1Gi',password:'fixture:@#/?[]%Ab123'},
   api:{extraEnv:[{name:'OAS_EGRESS_ALLOW_HOSTS',value:'host.docker.internal'}]},
-  browser:{replicas:2,slots:2,resources:browserTestResources,extraEnv:[{name:'OAS_EGRESS_ALLOW_HOSTS',value:'host.docker.internal'},{name:'OAS_TEST_GOOGLE_ORIGIN',value:source},{name:'OAS_TEST_BAIDU_ORIGIN',value:source}]},
+  browser:{maxConcurrency:6,shared:{replicas:2,slots:2,resources:browserTestResources},interactive:{replicas:1,slots:1,resources:browserTestResources},extraEnv:[{name:'OAS_EGRESS_ALLOW_HOSTS',value:'host.docker.internal'},{name:'OAS_TEST_GOOGLE_ORIGIN',value:source},{name:'OAS_TEST_BAIDU_ORIGIN',value:source}]},
   searxng:{enabled:false,settings:{use_default_settings:{engines:{keep_only:[]}},search:{formats:['html','json']},engines:[{name:'fixture',shortcut:'fixture',engine:'json_engine',network:{enable_http:true},search_url:source+'/search?format=json&q={query}',results_query:'results',url_query:'url',title_query:'title',content_query:'content',paging:false}]}},
   crawl4ai:{enabled:false,extraEnv:[{name:'CRAWL4AI_ALLOW_INTERNAL_URLS',value:'true'}]},
 };
@@ -52,10 +52,10 @@ async function database(statement){const result=await capture('kubectl',[...kube
 async function componentShape(search,crawl){
  const result=await capture('kubectl',[...kube,'--namespace',namespace,'get','deployments,services','-o','json']);assert.equal(result.code,0,result.text);const objects=JSON.parse(result.text).items;
  for(const [name,enabled]of [['searxng',search],['crawl4ai',crawl]])for(const kind of ['Deployment','Service'])assert.equal(objects.some(o=>o.kind===kind&&o.metadata.name==='oas-'+name),enabled,kind+' '+name);
- for(const name of ['api','web','browser'])assert.ok(objects.some(o=>o.kind==='Deployment'&&o.metadata.name==='oas-'+name&&o.status.readyReplicas===o.spec.replicas));
+ for(const name of ['api','web','browser-shared','browser-interactive'])assert.ok(objects.some(o=>o.kind==='Deployment'&&o.metadata.name==='oas-'+name&&o.status.readyReplicas===o.spec.replicas));
  check('A16.independent_switches',()=>{assert.equal(objects.filter(o=>o.kind==='Deployment'&&['oas-searxng','oas-crawl4ai'].includes(o.metadata.name)).length,Number(search)+Number(crawl));});
 }
-async function readyUids(){const result=await capture('kubectl',[...kube,'--namespace',namespace,'get','pods','-l','app=oas-browser','-o','json']);assert.equal(result.code,0,result.text);return new Set(JSON.parse(result.text).items.filter(p=>p.status.conditions.some(c=>c.type==='Ready'&&c.status==='True')).map(p=>p.metadata.uid));}
+async function readyUids(){const result=await capture('kubectl',[...kube,'--namespace',namespace,'get','pods','-l','app=oas-browser-shared','-o','json']);assert.equal(result.code,0,result.text);return new Set(JSON.parse(result.text).items.filter(p=>p.status.conditions.some(c=>c.type==='Ready'&&c.status==='True')).map(p=>p.metadata.uid));}
 async function callsFor(id){for(let i=0;i<80;i++){const calls=await admin('endpoint-calls?request_id='+id);if(calls.items.length)return calls.items;await pause(100);}assert.fail('calls were not persisted');}
 
 async function kubeObject(ns, kind, name) {
@@ -85,7 +85,7 @@ async function verifyCrawlResolver() {
   const lookup = await capture('kubectl', [...kube,'-n',namespace,'exec','deployment/oas-crawl4ai','-c','crawl4ai','--','python','-c',`import socket; print(socket.gethostbyname('oas-api.${namespace}.svc.${clusterDomain}'))`]);
   assert.equal(lookup.code, 0, lookup.text);
   assert.equal(lookup.text.trim(), api.spec.clusterIP);
-  assert.notEqual((await kubeObject(namespace, 'deployment', 'oas-browser')).spec.template.spec.dnsPolicy, 'None');
+  assert.notEqual((await kubeObject(namespace, 'deployment', 'oas-browser-shared')).spec.template.spec.dnsPolicy, 'None');
 }
 
 try{
@@ -119,7 +119,7 @@ try{
     if(search&&crawl)await prove('A16.combined_pipeline',async()=>{const result=await business(addon.api_key,'summary',{query:'!fixture rainfall'});assert.ok(result.data.citations.length);const calls=await callsFor(result.request_id);assert.ok(calls.some(c=>c.endpoint_id==='00000000-0000-4000-8000-000000000003'));assert.ok(calls.some(c=>c.endpoint_id==='00000000-0000-4000-8000-000000000004'));assert.ok(calls.every(c=>!c.browser_job));});
   }
   await prove('A16.crawl4ai_dns', verifyCrawlResolver);
-  values.browser.replicas=3;values.searxng.enabled=false;values.crawl4ai.enabled=false;await upgrade();await prove('A22.scale_2_to_3',async()=>assert.equal((await capacity(3)).ready_pods,3));
+  values.browser.shared.replicas=3;values.searxng.enabled=false;values.crawl4ai.enabled=false;await upgrade();await prove('A22.scale_2_to_3',async()=>assert.equal((await capacity(3)).ready_pods,3));
   await prove('A16.disabled_reference',async()=>{await available('searxng','component_disabled');await available('crawl4ai','component_disabled');const saved=await admin('projects/'+retainedAddon.project.id);assert.deepEqual(saved.search_pools,[['00000000-0000-4000-8000-000000000003']]);assert.deepEqual(saved.reader_pools,[['00000000-0000-4000-8000-000000000004']]);});
   const pods=new Set(),history=[];const readyPods=await readyUids();
   for(let n=0;n<3;n++){
@@ -127,14 +127,14 @@ try{
     for(let i=0;i<40;i++){const calls=await admin('endpoint-calls?request_id='+result.request_id);if(calls.items.length){const uid=calls.items[0].browser_job.pod_uid;pods.add(uid);history.push({id:result.request_id,uid});check('A22.ready_only',()=>assert.ok(readyPods.has(uid)));break;}await pause(100);}
   }
   check('A22.new_capacity',()=>assert.equal(pods.size,3));
-  await kubectl('rollout','restart','deployment/oas-browser');await kubectl('rollout','status','deployment/oas-browser','--timeout=120s');await capacity(3);
+  await kubectl('rollout','restart','deployment/oas-browser-shared');await kubectl('rollout','status','deployment/oas-browser-shared','--timeout=120s');await capacity(3);
   const replaced=await business(browser.api_key,'content',{url:source+'/article'});
   for(let i=0;i<60;i++){const calls=await admin('endpoint-calls?request_id='+replaced.request_id);if(calls.items.length){check('A22.rolling_replace',()=>assert.ok(!pods.has(calls.items[0].browser_job.pod_uid)));break;}if(i===59)assert.fail('replacement call not recorded');await pause(100);}
 
-  values.browser.replicas=0;await upgrade();await capacity(0);
+  values.browser.shared.replicas=0;await upgrade();await capacity(0);
   await prove('A22.zero_preserves_refs',async()=>{const saved=await admin('projects/'+browser.project.id);assert.deepEqual(saved.search_pools,[['00000000-0000-4000-8000-000000000001']]);assert.deepEqual(saved.reader_pools,[['00000000-0000-4000-8000-000000000002']]);const r=await fetch(base+'/v1/search/content',{method:'POST',headers:{Authorization:'Bearer '+browser.api_key,'Content-Type':'application/json'},body:JSON.stringify({url:source+'/article'})});assert.equal(r.status,503);});
   assert.equal((await business(project.api_key,'list',{query:'rainfall'})).data.items.length,1);
-  values.browser.replicas=2;await upgrade();await prove('A22.restore',async()=>{assert.equal((await capacity(2)).ready_pods,2);assert.ok((await business(browser.api_key,'content',{url:source+'/article'})).data.text.length);});
+  values.browser.shared.replicas=2;await upgrade();await prove('A22.restore',async()=>{assert.equal((await capacity(2)).ready_pods,2);assert.ok((await business(browser.api_key,'content',{url:source+'/article'})).data.text.length);});
   await prove('A22.historical_pod',async()=>{for(const row of history){const calls=await callsFor(row.id);assert.equal(calls[0].browser_job.pod_uid,row.uid);}});
   await prove('A25.preserve_config',async()=>assert.deepEqual(await admin('projects/'+project.project.id),originalProject));
   await prove('A25.preserve_key',async()=>assert.equal((await business(project.api_key,'list',{query:'rainfall'})).data.items.length,1));
@@ -147,9 +147,9 @@ try{
     await prove('A25.migration_failure',async()=>{const failed=await capture(prefix[0],ctlArgs('upgrade','8s'));assert.notEqual(failed.code,0);assert.match(failed.text,/Helm apply\/wait stage failed/);assert.match(failed.text,/migrat|checksum/i);});
   }finally{await database("UPDATE _sqlx_migrations SET checksum=decode('"+checksum+"','hex') WHERE version=4");}
   await upgrade();assert.equal((await business(project.api_key,'list',{query:'rainfall'})).data.items.length,1);
-  values.browser.resources={requests:{cpu:'100000',memory:'512Mi'},limits:{memory:'2Gi'}};await save();
+  values.browser.shared.resources={requests:{cpu:'100000',memory:'512Mi'},limits:{memory:'2Gi'}};await save();
   await prove('A25.command_timeout',async()=>{const timeout=await capture(prefix[0],ctlArgs('upgrade','8s'));assert.notEqual(timeout.code,0);assert.match(timeout.text,/Helm apply\/wait stage failed/);assert.match(timeout.text,/timed out|deadline|timeout/i);});
-  values.browser.resources=browserTestResources;await upgrade();await capacity(2);
+  values.browser.shared.resources=browserTestResources;await upgrade();await capacity(2);
   const inspected=await capture(prefix[0],ctlArgs('status'));check('A25.retry_inspection',()=>{assert.equal(inspected.code,0);assert.match(inspected.text,/deployed/);});
   const diagnosis=await capture(prefix[0],[...ctlArgs('doctor'),'--json']);assert.equal(diagnosis.code,0,diagnosis.text);const doctor=JSON.parse(diagnosis.text);
   check('A25.doctor_service_account',()=>{const checks=doctor.checks.filter(c=>c.check.startsWith('service-account/'));assert.equal(checks.length,3);assert.ok(checks.every(c=>c.status==='ok'));});

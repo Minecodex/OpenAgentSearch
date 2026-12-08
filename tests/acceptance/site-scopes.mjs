@@ -3,7 +3,8 @@ import {assert} from './proof.mjs';
 import {secureSiteFixture} from '../site-fixture.mjs';
 import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
-import {setup,close,admin,project,business,recorded,sql,sleep,server,base,upstream,cookie,csrf,learnWorkflow} from './context.mjs';
+import {install,verifyAndEnable as verifyNode} from './site-node-support.mjs';
+import {setup,close,admin,project,business,recorded,sql,sleep,server,base,upstream,cookie,csrf} from './context.mjs';
 
 let tls,a,b,oldSettings,baselineCatalog,publicCategory,aCategory,bCategory,publicAccount,aAccount,sharedPage,aPage,bPage,protectedRequest;
 const tracked=[],logins=[];
@@ -40,7 +41,7 @@ async function runs(answer){await recorded(answer.request_id);return (await admi
 
 before(async()=>{
  await setup();baselineCatalog=await admin('site-catalog');tls=await secureSiteFixture();
- for(let n=0;n<200;n++){const status=(await admin('diagnostics')).scheduler;if(status.ready_workers>=1&&!status.stopping)break;assert.ok(n<199);await sleep(100);}
+ for(let n=0;n<200;n++){const status=(await admin('diagnostics')).scheduler;if(status.ready_interactive_workers>=1&&!status.stopping)break;assert.ok(n<199);await sleep(100);}
  a=await project({name:'Scope caller A'});b=await project({name:'Scope caller B'});oldSettings=await admin('site-settings');
 });
 after(async()=>{
@@ -93,7 +94,7 @@ test('public analysis, confirmation and trial use the configured model without c
  await denied(global+'tasks/'+analysis.id+'/confirm',{page:analyzed.result.page,category_id:aCategory.id,category_version:aCategory.version});
  const confirmed=await admin(global+'tasks/'+analysis.id+'/confirm',{page:analyzed.result.page,category_id:publicCategory.id,category_version:publicCategory.version});
  tracked.push({prefix:global,kind:'pages',id:confirmed.page.id});assert.equal(confirmed.page.project_id,null);
- const trial=await admin(global+'trials',{page_id:confirmed.page.id,query:'Beijing weather'},'POST',202);
+ await install(null,confirmed.page);const trial=await admin(global+'trials',{page_id:confirmed.page.id,query:'Beijing weather'},'POST',202);
  assert.equal((await task(global,trial.id)).result.verified,true);
  await recorded(analysis.id);
  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
@@ -108,13 +109,13 @@ test('public analysis, confirmation and trial use the configured model without c
  }finally{await browser.close();}
  assert.equal(sql("SELECT project_id IS NULL FROM requests WHERE id='"+analysis.id+"'"),'t');
  assert.equal(sql("SELECT count(*) FROM resources WHERE kind='projects'"),before);
- await admin(global+'pages/'+confirmed.page.id+'?expected_version='+confirmed.page.version,undefined,'DELETE');
+ const current=await admin(global+'pages/'+confirmed.page.id);await admin(global+'pages/'+confirmed.page.id+'?expected_version='+current.version,undefined,'DELETE');
 });
 
 test('both same-name categories and same-URL accounts reach results and the public profile is reused by another caller',async()=>{
  const publicLogin=await signIn(global,sharedPage);await denied(root(a.project.id)+'tasks/'+publicLogin.id);
  await signIn(root(a.project.id),aPage);
- await learnWorkflow(null,sharedPage);await learnWorkflow(a.project.id,aPage);await learnWorkflow(b.project.id,bPage);
+ await verifyNode(null,sharedPage);await verifyNode(a.project.id,aPage);await verifyNode(b.project.id,bPage);
  assert.equal(sql("SELECT project_id IS NULL FROM site_sessions WHERE account_id='"+publicAccount.id+"'"),'t');
  assert.equal(sql("SELECT project_id::text FROM site_sessions WHERE account_id='"+aAccount.id+"'"),a.project.id);
  const start=server.requests.length,answerA=await business(a,'list',{query:'Beijing weather'});protectedRequest=answerA.request_id;
@@ -133,7 +134,7 @@ test('both same-name categories and same-URL accounts reach results and the publ
 
 test('revoking a public account during browser capacity wait prevents navigation and denies its previous protected history',async()=>{
  assert.ok(protectedRequest,'a successful protected query is required before its history can be revoked');
- const holds=[],capacity=Number(process.env.OAS_TEST_BROWSER_SLOTS||2),seen=[];
+ const holds=[],capacity=1,seen=[];
  const observe=request=>seen.push(request.url);tls.on('request',observe);
  try{
   for(let n=0;n<capacity;n++){

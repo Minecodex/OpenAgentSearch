@@ -320,7 +320,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct WorkerNode {
     pub uid: String,
     pub name: String,
@@ -328,6 +328,14 @@ pub struct WorkerNode {
     pub slots: usize,
     #[serde(default)]
     pub boot_id: String,
+    #[serde(default)]
+    pub browser_generation: String,
+    #[serde(default)]
+    pub role: worker::WorkerRole,
+    #[serde(default)]
+    pub bindings: Vec<worker::SlotBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<worker::SlotGrant>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

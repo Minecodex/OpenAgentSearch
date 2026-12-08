@@ -20,6 +20,9 @@ properties:
           stopping: {type: boolean}
           active_requests: {type: integer, minimum: 0}
           ready_workers: {type: integer, minimum: 0}
+          ready_shared_workers: {type: integer, minimum: 0}
+          ready_interactive_workers: {type: integer, minimum: 0}
+          slot_generations: {type: object, additionalProperties: {type: integer, minimum: 0}, description: 调度器已确认的槽位代次，键包含 worker UID、boot 与槽位编号。}
           recovering_workers: {type: integer, minimum: 0}
           active_leases: {type: object, additionalProperties: {type: integer, minimum: 0}}
           reserved_rpm: {type: object, additionalProperties: {type: integer, minimum: 0}}

@@ -126,6 +126,7 @@ async fn run(
         address: "http://unused".into(),
         slots,
         boot_id: "boot".into(),
+        ..Default::default()
     }]);
     let engine = Engine {
         cache: None,
