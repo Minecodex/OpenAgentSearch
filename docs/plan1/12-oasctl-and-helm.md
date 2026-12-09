@@ -1,6 +1,6 @@
 # 12 在已有 Kubernetes 集群上安装与升级
 
-`oasctl` 是 OpenAgentSearch 的运维命令行。运维人员指定已有集群的 kubeconfig 上下文、命名空间和 Helm release，执行安装、升级、状态、诊断和地名数据维护。Helm Chart 定义前端、Rust API、PostgreSQL 和 Firefox 执行器的期望状态；`searxng.enabled` 与 `crawl4ai.enabled` 各自默认关闭。
+`oasctl` 是 OpenAgentSearch 的运维命令行，使用 Helm 3.16 或更新的 3.x 版本。运维人员指定已有集群的 kubeconfig 上下文、命名空间和 Helm release，执行安装、升级、状态、诊断和地名数据维护。Helm Chart 定义前端、Rust API、PostgreSQL 和 Firefox 执行器的期望状态；`searxng.enabled` 与 `crawl4ai.enabled` 各自默认关闭。
 
 | 命令 | 输入、动作和成功条件 |
 | --- | --- |
@@ -8,6 +8,8 @@
 | `oasctl upgrade` | 读取原 release 配置，合并本次显式修改，校验迁移与版本兼容性，执行升级并核对迁移、工作负载和 API 就绪状态。普通升级保留数据库卷、主加密密钥、项目 Key 和已保存的项目及接入点配置。 |
 | `oasctl status` | 展示目标 release 和修订、数据库迁移版本、API 就绪状态、Firefox 的期望及就绪副本数。SearXNG、Crawl4AI 分别显示未启用、就绪或不可用。 |
 | `oasctl doctor` | 只读检查目标集群的可达性和权限、配置及 Secret 引用是否存在、卷绑定、迁移状态、Firefox 实例发现及已启用组件的连通性。逐项给出结论，权限不足的检查标为无法核验。输出仅含引用及状态。 |
+
+升级使用 Helm `--reset-then-reuse-values`：先采用目标 Chart 的默认配置，再合并原 release 保存的用户配置，最后应用本次显式覆盖。新增的浏览器角色、缓存等配置因此可取得新默认值；用户明确设置的服务地址、镜像及其他覆盖继续保留。更新自定义镜像时应在 values 中明确写入目标版本。数据库中的管理员、项目、站点与凭据按各自初始化及持久化规则保留。
 
 四个命令用 `--kube-context`、`--namespace`、`--release` 指定同一个目标。安装和升级另接受 `--chart-version`、`--values` 与 `--timeout`。以下是调用形式，`site-values.yaml` 为部署方维护的配置文件。
 
