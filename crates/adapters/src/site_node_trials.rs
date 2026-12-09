@@ -108,29 +108,24 @@ impl Repository {
         }
         let result: Value = task.get("result");
         let error: Value = task.get("error");
-        let passed = state == "complete"
+        let current = matches!(state.as_str(), "complete" | "error")
             && task.get::<bool, _>("alive")
             && page["version"] == input["_node_page_version"]
             && site_node::contract_matches(&page, &page["_node"])
-            && !input["parameters"].is_object()
-            && result["planning_mode"] == "natural_language"
-            && result["queries"].as_array().is_some_and(|queries| {
-                !queries.is_empty()
-                    && queries.iter().all(|q| {
-                        q["node"]["contract_valid"] == true
-                            && q["node"]["sha256"] == page["_node"]["sha256"]
-                            && matches!(q["node"]["status"].as_str(), Some("ready" | "empty"))
-                            && q["result"]["collection"]["owner"] == "platform"
-                            && q["result"]["answer"]["supported"] == true
-                            && q["verified"] == true
-                            && q["result"]["documents"]
-                                .as_array()
-                                .is_some_and(|d| !d.is_empty())
-                    })
-            });
+            && !input["parameters"].is_object();
+        let mut node = page["_node"].clone();
+        let passed = current
+            && oas_domain::site_acceptance::record(
+                &mut node, &page, &input, &result, &error, task_id,
+            );
+        if current {
+            page["_node"]["acceptance"] = node["acceptance"].clone();
+        }
         page["_node"]["state"] = json!(if passed {
             "trial_passed"
-        } else if state == "cancelled" {
+        } else if state == "cancelled"
+            || current && oas_domain::site_acceptance::outcome(&result, &error).is_some()
+        {
             "pending_trial"
         } else if error["code"] == "SITE_LOGIN_REQUIRES_USER" {
             "needs_login"
@@ -143,6 +138,9 @@ impl Repository {
             Value::Null
         };
         page["_node"]["trial_task"] = Value::Null;
+        if passed {
+            page["_node"]["health"] = json!({"state":"healthy","failures":0});
+        }
         page["_node"]["last_trial"] = json!({"state":state,"request_id":task_id,"error_code":error["code"],"finished_at":chrono::Utc::now()});
         page["enabled"] = json!(false);
         sqlx::query("UPDATE site_resources SET body=$2,updated_at=now() WHERE id=$1")

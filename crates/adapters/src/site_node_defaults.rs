@@ -140,6 +140,21 @@ fn sample_queries(entry: &Value, samples: &Value) -> Value {
     )
 }
 
+fn acceptance_cases(entry: &Value, samples: &Value) -> Value {
+    let queries = sample_queries(entry, samples);
+    let mut cases = entry["acceptance_cases"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for case in &mut cases {
+        if let Some(index) = case["sample_index"].as_u64() {
+            case["query"] = queries[index as usize].clone();
+            case.as_object_mut().unwrap().remove("sample_index");
+        }
+    }
+    json!(cases)
+}
+
 pub(crate) fn builtin_sample_queries(page: &Value, source: &str, samples: &Value) -> Option<Value> {
     if !matches_builtin(page, source) {
         return None;
@@ -199,11 +214,11 @@ impl Repository {
             sites::validate("pages", &body)?;
             let samples = samples(entry)?;
             for sample in samples.as_array().unwrap() {
-                site_node::validate_input(&body, sample)?;
+                site_node::validate_sample(&body, sample)?;
             }
             body["_node"] = json!({"version":1,"source":source,"sha256":crate::crypto::hash(source),"sdk_version":site_node::SDK_VERSION,
                 "definition":site_node::definition(&body),"input_schema":site_node::input_schema(&body),"description":entry["description"],"sample_queries":sample_queries(entry,&samples),
-                "requested_outputs":entry["requested_outputs"],"samples":samples,"authoring_status":entry["authoring_status"],
+                "requested_outputs":entry["requested_outputs"],"samples":samples,"scope":entry["scope"],"acceptance_cases":acceptance_cases(entry,&samples),"acceptance":null,"health":{"state":"untested","failures":0},"authoring_status":entry["authoring_status"],
                 "state":"pending_trial","epoch":0,"trial":null,"last_run":null,"builtin":true});
             let id = Uuid::new_v4();
             body["id"] = json!(id);

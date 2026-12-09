@@ -20,7 +20,7 @@ const images=Object.fromEntries(['api','browser','web'].map(k=>[k,tag+':'+k]));
 const api=process.env.OAS_TEST_API||'http://127.0.0.1:18080';const port=new URL(api).port||'18080';
 const password=process.env.OAS_TEST_PASSWORD||'admin123';
 const testMasterKey=randomBytes(32).toString('hex');
-const browserSlots=Number(process.env.OAS_TEST_BROWSER_SLOTS||2);
+const browserSlots=Number(process.env.OAS_TEST_BROWSER_SLOTS||6);
 if(!Number.isInteger(browserSlots)||browserSlots<1||browserSlots>8)throw Error('Invalid test browser capacity');
 const artifacts=resolve('artifacts/local-'+tag);
 const cert=(name)=>resolve(artifacts,name);
@@ -184,7 +184,7 @@ try{
   const env={OAS_TEST_API:api,OAS_TEST_PASSWORD:password,OAS_TEST_BROWSER_SLOTS:String(browserSlots),OAS_PROXY_FIXTURE_DIR:artifacts,OAS_TEST_DB:names.db,OAS_TEST_BROWSER:names.browser,OAS_TEST_INTERACTIVE_BROWSER:names.interactive,OAS_TEST_TRANSFER_BROWSER:tag+'-interactive-transfer',OAS_TEST_BROWSER_IMAGE:images.browser,OAS_TEST_SERVER:names.api,OAS_TEST_WORKER_KEY:workerKey,OAS_BOOTSTRAP_DEFAULT_ADMIN:process.env.OAS_TEST_PASSWORD?'0':'1',OAS_RUNTIME_FILE:resolve(reports,'browser-runtime.jsonl')};
   await run(process.execPath,['tests/acceptance/bootstrap.mjs','after'],{...env,...bootstrapEnv});
   await checkSuite('site-console',()=>run(process.execPath,['--test','tests/site-login-ui.test.mjs'],{...env,OAS_UI_TEST_BASE:api},resolve(reports,'site-console.log')));
-  for(const test of (process.env.OAS_TEST_FILES?.split(',')||['acceptance/site-nodes.mjs','acceptance/node-collection.mjs','acceptance/project-timeouts.mjs','acceptance/site-flows.mjs','acceptance/site-timeouts.mjs','acceptance/site-controls.mjs','acceptance/site-dates.mjs','acceptance/site-replay.mjs','acceptance/site-model.mjs','integration.mjs','deepseek.integration.mjs','regression.integration.mjs','browser.integration.mjs','native-browser.integration.mjs','browser-shared.integration.mjs','acceptance/browser-concurrency.mjs','browser-reaping.integration.mjs','proxy.integration.mjs','web.e2e.mjs','trace-ui.e2e.mjs','acceptance/api.mjs','acceptance/project-snippets.mjs','acceptance/history.mjs','acceptance/browser.mjs','acceptance/ui.mjs','administrator.integration.mjs','acceptance/cache.mjs','acceptance/site-scopes.mjs','acceptance/sites.mjs','acceptance/site-lifecycle.mjs','acceptance/site-transfer.mjs','acceptance/site-assist.mjs']))await executeSuite(test,env);
+  for(const test of (process.env.OAS_TEST_FILES?.split(',')||['acceptance/site-nodes.mjs','acceptance/site-contracts.mjs','acceptance/node-collection.mjs','acceptance/project-timeouts.mjs','acceptance/site-flows.mjs','acceptance/site-timeouts.mjs','acceptance/site-controls.mjs','acceptance/site-dates.mjs','acceptance/site-replay.mjs','acceptance/site-model.mjs','integration.mjs','deepseek.integration.mjs','regression.integration.mjs','browser.integration.mjs','native-browser.integration.mjs','browser-shared.integration.mjs','acceptance/browser-concurrency.mjs','browser-reaping.integration.mjs','proxy.integration.mjs','web.e2e.mjs','trace-ui.e2e.mjs','acceptance/api.mjs','acceptance/project-snippets.mjs','acceptance/history.mjs','acceptance/browser.mjs','acceptance/ui.mjs','administrator.integration.mjs','acceptance/cache.mjs','acceptance/site-scopes.mjs','acceptance/sites.mjs','acceptance/site-lifecycle.mjs','acceptance/site-transfer.mjs','acceptance/site-assist.mjs']))await executeSuite(test,env);
 
   if(process.env.OAS_TEST_NODE_LIVE==='1'&&!process.env.OAS_TEST_FILES?.split(',').includes('site-node-live.mjs'))await executeSuite('site-node-live.mjs',env);
   if(builder){
@@ -193,11 +193,12 @@ try{
     finally{await docker('network','disconnect',network,builder);}
   }
   await checkSuite('contracts',()=>run(process.env.PYTHON||'python',['tests/contracts.py'],{...env,...(existsSync(resolve("artifacts/python-deps"))?{PYTHONPATH:resolve("artifacts/python-deps")}: {})}));
+  if(!suiteFailures.length&&process.env.OAS_TEST_REAL_CONTRACTS==='1'&&!process.env.OAS_TEST_FILES?.split(',').includes('site-contract-live.mjs'))await executeSuite('site-contract-live.mjs',env);
   // User authentication is the last integration step after the deterministic
   // core, storage and contract checks; a failed baseline never consumes a login.
   if(!process.env.OAS_TEST_FILES&&!suiteFailures.length){
     if(process.env.OAS_REAL_MANUAL_URL)await executeSuite('manual-sites.mjs',env);
-    if(process.env.OAS_REAL_NAMESPACE)await executeSuite('real-sites.mjs',env);
+    if(process.env.OAS_REAL_NAMESPACE&&process.env.OAS_TEST_REAL_CONTRACTS!=='1')await executeSuite('real-sites.mjs',env);
   }
   const runtime=readDevelopmentRuntime();
   await writeFile(resolve(reports,'development-runtime.json'),JSON.stringify({before:budget.runtime,after:runtime},null,2));

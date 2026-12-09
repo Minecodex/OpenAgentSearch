@@ -130,6 +130,7 @@ pub(crate) async fn check_grants(
             };
             if stale
                 || current["enabled"] != true
+                    && (exact || kind == "accounts")
                     && !(kind == "pages" && item["administration"] == true)
                 || item
                     .get(owner_field)

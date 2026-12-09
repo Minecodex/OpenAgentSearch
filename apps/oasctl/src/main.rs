@@ -76,7 +76,7 @@ fn main() -> Result<()> {
                 command
                     .args(["upgrade", &cli.release])
                     .arg(&cli.chart)
-                    .arg("--reuse-values");
+                    .arg("--reset-then-reuse-values");
             } else {
                 command
                     .args(["install", &cli.release])

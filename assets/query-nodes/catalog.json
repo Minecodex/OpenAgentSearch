@@ -44,7 +44,15 @@
             "unemployment",
             "gold price"
           ],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "自由检索文字；示例关键词不限制其他正常输入。",
+            "semantic_type": "search_text",
+            "source": "free_text",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -66,7 +74,53 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "在FRED搜索{search_term}，列出当前结果页前10个经济序列名称和链接，并保留可见的频率及更新信息。"
+      "query_template": "在FRED搜索{search_term}，列出当前结果页前10个经济序列名称和链接，并保留可见的频率及更新信息。",
+      "scope": {
+        "operation": "经济数据系列关键词检索",
+        "entities": "搜索经济数据",
+        "time_range": "仅系列列表中可见的更新信息",
+        "coverage": "当前系列搜索列表，不提供具体观测值、历史数值或修订版本",
+        "limitations": [
+          "输入关键词并进入FRED经济数据系列检索结果页；名称、频率、更新信息及链接由平台按问题读取。"
+        ],
+        "result_identity": [
+          "search_term"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "请直接给出美国2020年1月CPI的精确观测值和修订版本。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        },
+        {
+          "id": "explicit_empty",
+          "query": "在FRED搜索关键词zxqvnonexistentseries9237，列出搜索结果；如果明确没有结果就如实说明。",
+          "expected": "empty",
+          "covers": [
+            "empty"
+          ]
+        }
+      ]
     },
     {
       "key": "us_nws",
@@ -80,7 +134,15 @@
           "type": "text",
           "label": "城市与州",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -103,7 +165,47 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "查看{location}当前的本地天气预报，说明天气、气温、风力以及来源更新时间。"
+      "query_template": "查看{location}当前的本地天气预报，说明天气、气温、风力以及来源更新时间。",
+      "scope": {
+        "operation": "城市与州本地预报",
+        "entities": "城市与州",
+        "time_range": "当前条件及页面可见的未来预报；不提供历史观测",
+        "coverage": "当前本地预报页面",
+        "limitations": [
+          "按城市与州进入NWS本地预报页；平台读取相关预报、当前条件与来源时间，不提供历史观测查询。"
+        ],
+        "result_identity": [
+          "location"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation",
+            "selection"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase",
+            "selection"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "请查询Boston, MA在2000年1月1日的历史实测气温。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        }
+      ]
     },
     {
       "key": "cn_12306",
@@ -117,21 +219,45 @@
           "type": "text",
           "label": "出发地",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         },
         {
           "key": "to_station",
           "type": "text",
           "label": "目的地",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         },
         {
           "key": "train_date",
           "type": "date",
           "label": "出发日期",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "ISO日期，必须符合页面实际可查询范围；相对日期基于请求参考日期。",
+            "semantic_type": "calendar_date",
+            "source": "free_text",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -165,7 +291,50 @@
           "train_date": 7
         }
       ],
-      "query_template": "查询{train_date}从{from_station}到{to_station}的列车，列出前10趟的出发到达时刻和二等座余票，保留实际车站和查询日期。"
+      "query_template": "查询{train_date}从{from_station}到{to_station}的列车，列出前10趟的出发到达时刻和二等座余票，保留实际车站和查询日期。",
+      "scope": {
+        "operation": "精确车站单日余票",
+        "entities": "出发地、目的地",
+        "time_range": "仅限网站当前可售日期",
+        "coverage": "当前车次表及可见席别；不购票",
+        "limitations": [
+          "按精确出发站、到达站和日期执行12306查询；平台按问题读取本次列车表和可见席别、时刻与票价。"
+        ],
+        "result_identity": [
+          "from_station",
+          "to_station",
+          "train_date"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation",
+            "selection"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase",
+            "selection"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "查询1900年1月1日从北京南到上海虹桥的实时余票。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported",
+            "date_boundary"
+          ]
+        }
+      ]
     },
     {
       "key": "cn_nmc",
@@ -179,7 +348,15 @@
           "type": "text",
           "label": "中文城市名称",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -202,7 +379,47 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "查看{city}未来几天的天气预报，按页面实际可见数据说明天气现象、温度和风向风力，保留各预报日期。"
+      "query_template": "查看{city}未来几天的天气预报，按页面实际可见数据说明天气现象、温度和风向风力，保留各预报日期。",
+      "scope": {
+        "operation": "城市预报",
+        "entities": "中文城市名称",
+        "time_range": "当前页面实际可见的预报日期；不提供历史观测",
+        "coverage": "当前城市预报页面",
+        "limitations": [
+          "按中文城市进入中央气象台当前预报页，读取页面实际可见的预报日期、天气、温度和风向风力。当天白天结束后通常只展示当晚最低温，后续完整日有最高/最低温；按可见数据查询时，已过且未显示的时段仅说明未提供，不要求补出。页面未显示预报发布时刻，不能将访问时间或版权年份当更新时间；用户未要求发布时间时不额外添加。用户明确要求的具体日期或时段若未提供仍不支持，不查询历史天气。"
+        ],
+        "result_identity": [
+          "city"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation",
+            "selection"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase",
+            "selection"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "请查询广州2000年1月1日的历史实测天气。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        }
+      ]
     },
     {
       "key": "cn_weather",
@@ -216,7 +433,15 @@
           "type": "text",
           "label": "城市",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -239,11 +464,51 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "查看{city}今天夜间的天气，告诉我气温、风力和天气现象；附页面实况时间，并如实说明页面是否标注了预报发布时间。"
+      "query_template": "查看{city}今天夜间的天气，告诉我气温、风力和天气现象；附页面实况时间，并如实说明页面是否标注了预报发布时间。",
+      "scope": {
+        "operation": "城市当天预报",
+        "entities": "城市",
+        "time_range": "当前日；不提供历史观测",
+        "coverage": "当前城市页面及实际显示的时段",
+        "limitations": [
+          "切换本站热门城市并查询当天预报。目标城市今天夜间预报可给天气、温度和风力；页面实况区有自己的观测时刻。周边地区列表的18:00等更新时间只属于周边列表，不能当目标城市预报发布时间。当天预报区未显示独立发布时间时明确说明未标注，不能用访问时间、实况时刻或周边更新时间补造；可同时报告已标注的实况时间并区分。用户必须取得精确预报发布时间时本站不支持；不查询历史天气。"
+        ],
+        "result_identity": [
+          "city"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation",
+            "selection"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase",
+            "selection"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "请查询广州2000年1月1日的历史实测天气。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        }
+      ]
     },
     {
       "key": "cn_eastmoney",
-      "name": "东方财富行情中心股票及指数行情查询",
+      "name": "东方财富A股行情查询",
       "url": "https://quote.eastmoney.com/center/",
       "country": "CN",
       "category": "finance",
@@ -251,9 +516,17 @@
         {
           "key": "keyword",
           "type": "text",
-          "label": "股票代码、名称或简拼",
+          "label": "A股代码或名称",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -275,7 +548,47 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "查询A股{keyword}的行情，说明证券名称、最新价、涨跌幅、页面可见的最高价、最低价和交易状态，并注明更新时间。"
+      "query_template": "查询A股{keyword}的行情，说明证券名称、最新价、涨跌幅、页面可见的最高价、最低价和交易状态，并注明更新时间。",
+      "scope": {
+        "operation": "A股证券当前行情",
+        "entities": "A股代码或名称",
+        "time_range": "当前页面行情及其真实时间；不提供任意历史报价",
+        "coverage": "当前A股证券详情，不包含指数或其他市场",
+        "limitations": [
+          "根据精确A股代码选择真实证券候选并进入行情页；平台读取价格、涨跌幅、交易指标和状态。"
+        ],
+        "result_identity": [
+          "keyword"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation",
+            "selection"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase",
+            "selection"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "查询上证指数在2000年1月1日的历史收盘价。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        }
+      ]
     },
     {
       "key": "cn_cninfo",
@@ -289,7 +602,15 @@
           "type": "text",
           "label": "代码/简称/拼音/关键字",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "自由检索文字；示例关键词不限制其他正常输入。",
+            "semantic_type": "search_text",
+            "source": "free_text",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -311,7 +632,45 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "在巨潮资讯用标题+全文搜索{keyword}，列出当前结果前5条公告的名称、证券代码、发布时间和详情链接。"
+      "query_template": "在巨潮资讯用标题+全文搜索{keyword}，列出当前结果前5条公告的名称、证券代码、发布时间和详情链接。",
+      "scope": {
+        "operation": "公告标题和全文关键词检索",
+        "entities": "代码/简称/拼音/关键字",
+        "time_range": "网站默认日期条件",
+        "coverage": "当前结果页；不提供精确主体筛选、翻页或公告正文财务数据",
+        "limitations": [
+          "按关键词执行巨潮资讯标题+全文检索，平台读取当前结果页的公告名称、代码、日期和详情链接；不提供精确公司或日期筛选。"
+        ],
+        "result_identity": [
+          "keyword"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "请精确筛选贵州茅台2020年的全部公告，并读取各年报净利润。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        }
+      ]
     },
     {
       "key": "us_sec",
@@ -325,7 +684,15 @@
           "type": "text",
           "label": "全文关键词",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "自由检索文字；示例关键词不限制其他正常输入。",
+            "semantic_type": "search_text",
+            "source": "free_text",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -347,11 +714,49 @@
       "enabled": false,
       "authoring_status": "complete",
       "reason": null,
-      "query_template": "在SEC EDGAR全文搜索{query}这个关键词，列出前5条命中记录的申报主体、类型、申报日期和文件链接，不按公司精确筛选。"
+      "query_template": "在SEC EDGAR全文搜索{query}这个关键词，列出前5条命中记录的申报主体、类型、申报日期和文件链接，不按公司精确筛选。",
+      "scope": {
+        "operation": "申报文件全文关键词检索",
+        "entities": "全文关键词",
+        "time_range": "保留网站默认日期范围",
+        "coverage": "当前结果页；不提供精确主体筛选、翻页或文件正文数值",
+        "limitations": [
+          "执行SEC EDGAR全文关键词查询，按当前结果页读取主体、类型、日期与文件链接，不是精确公司筛选。表格当前可见的100行等只是本页记录数，不能当全站总命中数；只有读到明确的搜索总数回显才能报告总命中数，否则只说明本次前N条及未翻页。保留页面实际默认日期范围。"
+        ],
+        "result_identity": [
+          "query"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "请精确筛选Apple的2020年10-K并读取净利润数值。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported"
+          ]
+        }
+      ]
     },
     {
       "key": "cn_csair",
-      "name": "南航国内与国际航班查询",
+      "name": "南航国内单程航班查询",
       "url": "https://www.csair.com/cn/",
       "country": "CN",
       "category": "flights",
@@ -361,21 +766,45 @@
           "type": "text",
           "label": "出发城市",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         },
         {
           "key": "arrival_city",
           "type": "text",
           "label": "到达城市",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "保留用户给出的父级地区、市场和实体类型，根据本次真实候选确定唯一目标；不能使用默认地点或第一项兜底。",
+            "semantic_type": "entity_identity",
+            "source": "dynamic",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         },
         {
           "key": "departure_date",
           "type": "date",
           "label": "出发日期",
           "choices": [],
-          "required": true
+          "required": true,
+          "contract": {
+            "description": "ISO日期，必须符合页面实际可查询范围；相对日期基于请求参考日期。",
+            "semantic_type": "calendar_date",
+            "source": "free_text",
+            "complete": false,
+            "options": [],
+            "depends_on": []
+          }
         }
       ],
       "allowed_origins": [
@@ -410,7 +839,50 @@
           "departure_date": 7
         }
       ],
-      "query_template": "查询{departure_date}从{departure_city}到{arrival_city}的南航单程航班，列出前6班的起降时间、机场和可见票价。"
+      "query_template": "查询{departure_date}从{departure_city}到{arrival_city}的南航单程航班，列出前6班的起降时间、机场和可见票价。",
+      "scope": {
+        "operation": "国内单程航班",
+        "entities": "出发城市、到达城市",
+        "time_range": "仅限网页可查询日期",
+        "coverage": "当前航班结果和未绑定舱位的可见票价；到达城市限当前选择器支持范围",
+        "limitations": [
+          "按出发候选、到达热门城市和日期查询南航国内单程航班，读取本页机场、当地起降时刻和可见票价列表。当前能力不提供已核验的舱位对应关系：不为价格附加头等、公务或经济舱名，不能忽略空白槽位把价格左移；若用户必须指定舱位报价则不支持。不下单。"
+        ],
+        "result_identity": [
+          "departure_city",
+          "arrival_city",
+          "departure_date"
+        ]
+      },
+      "acceptance_cases": [
+        {
+          "id": "target_a",
+          "sample_index": 0,
+          "expected": "ready",
+          "covers": [
+            "variation",
+            "selection"
+          ]
+        },
+        {
+          "id": "target_b",
+          "sample_index": 1,
+          "expected": "ready",
+          "covers": [
+            "paraphrase",
+            "selection"
+          ]
+        },
+        {
+          "id": "unsupported",
+          "query": "查询广州到北京的往返航班，并购买指定公务舱机票。",
+          "expected": "unsupported",
+          "covers": [
+            "unsupported",
+            "date_boundary"
+          ]
+        }
+      ]
     }
   ]
 }

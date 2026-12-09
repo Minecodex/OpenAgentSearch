@@ -97,11 +97,10 @@ impl Run<'_> {
             value["node"]["sha256"] = node["sha256"].clone();
             value["constraints"] = constraints.clone();
         }
-        if page["_node_debug"] == true
-            || execution
-                .as_ref()
-                .is_err_and(|e| e.details["phase"] == "collection")
-        {
+        let diagnostic_failure = execution
+            .as_ref()
+            .is_err_and(|e| !matches!(site_node::failure_kind(e), "script" | "source"));
+        if page["_node_debug"] == true || diagnostic_failure {
             registration.finish();
         } else if let Err(error) = &execution {
             registration.fail(error);
@@ -111,7 +110,7 @@ impl Run<'_> {
                 json!({"status":value["node"]["status"],"contract":"valid","business":value["result"]["validation"]["business"],"sha256":node["sha256"],"request_id":self.request,"finished_at":chrono::Utc::now()})
             }
             Err(error) => {
-                json!({"status":if error.code=="SITE_LOGIN_REQUIRES_USER"{"requires_user"}else{"error"},"error":{"code":error.code},"details":error.details,"sha256":node["sha256"],"request_id":self.request,"finished_at":chrono::Utc::now()})
+                json!({"status":if error.code=="SITE_LOGIN_REQUIRES_USER"{"requires_user"}else{"error"},"failure_kind":site_node::failure_kind(error),"error":{"code":error.code},"details":error.details,"sha256":node["sha256"],"request_id":self.request,"finished_at":chrono::Utc::now()})
             }
         };
         self.end(
@@ -139,9 +138,17 @@ impl Run<'_> {
         if page["_node_override"].is_object() {
             registration.finish();
         }
-        if !page["_node_override"].is_object() && page["_node_debug"] != true && execution.is_ok() {
-            self.site_io("node_result",&json!({"page_id":page["id"],"page_version":loaded["page_version"],"sha256":node["sha256"],"epoch":node["epoch"],"formal_trial":page["_node_formal_trial"]==true,"result":summary})).await?;
+        if !page["_node_override"].is_object()
+            && page["_node_debug"] != true
+            && (execution.is_ok() || diagnostic_failure)
+        {
+            let recorded=self.site_io("node_result",&json!({"page_id":page["id"],"page_version":loaded["page_version"],"sha256":node["sha256"],"epoch":node["epoch"],"formal_trial":page["_node_formal_trial"]==true,"result":summary})).await;
             registration.finish();
+            if execution.is_ok() {
+                recorded?;
+            } else if let Err(error) = recorded {
+                self.site_note(json!({"page_id":page["id"],"diagnostic_index_error":error.code}));
+            }
         }
         execution
     }
@@ -188,14 +195,16 @@ impl Run<'_> {
         let _interpreter_guard = InterpreterGuard(interrupted.clone());
         let source = source.to_owned();
         let input = parameters.clone();
+        let context = json!({"fields":page["fields"],"constraints":constraints,"reference_date":page["request_date"],"query_date":page["reference_date"]});
         let deadline = std::time::Instant::now()
             + self
                 .deadline
                 .saturating_duration_since(tokio::time::Instant::now());
         let mut execution = tokio::task::spawn_blocking(move || {
-            site_node::execute(
+            site_node::execute_context(
                 &source,
                 input,
+                context,
                 deadline,
                 interrupted,
                 move |method, args| {
@@ -213,6 +222,7 @@ impl Run<'_> {
         let mut actions = Vec::new();
         let mut operations = 0;
         let mut last_receipt = Value::Null;
+        let mut resolutions = 0;
         let outcome: Result<Value> = loop {
             tokio::select! {
                 result=&mut execution=>break result.map_err(|_|site_node::failure("SITE_NODE_EXECUTION_FAILED")).and_then(|result|result),
@@ -221,12 +231,16 @@ impl Run<'_> {
                     if operations>site_node::OPERATION_LIMIT {break Err(site_node::failure("SITE_NODE_LIMIT"));}
                     let at=std::time::Instant::now();
                     if rpc.method!="_pure"{self.site_note(json!({"page_id":page["id"],"node_pending":{"method":rpc.method,"args":rpc.args}}));}
-                    let result=self.site_command(&handle,"node_op",json!({"method":rpc.method,"args":rpc.args})).await;
+                    let result=if rpc.method=="resolveOption" {
+                        resolutions+=1;
+                        if resolutions>16 {Err(site_node::failure("SITE_NODE_LIMIT"))}else{self.node_resolve_option(&handle,page,parameters,constraints,&rpc.args).await}
+                    }else{self.site_command(&handle,"node_op",json!({"method":rpc.method,"args":rpc.args})).await};
                     if rpc.method!="_pure"{
                         let control=result.as_ref().ok().and_then(|v|v.get("control")).cloned();
                         let action=json!({"method":rpc.method,"args":rpc.args,"elapsed_ms":at.elapsed().as_millis() as u64,
                             "control":control,"actual_value":result.as_ref().ok().map(|v|v["actual_value"].clone()),
                             "value_matches":result.as_ref().ok().map(|v|v["value_matches"].clone()),"url":result.as_ref().ok().map(|v|v["url"].clone()),
+                            "candidate_resolution":if rpc.method=="resolveOption" {result.as_ref().ok().map(|v|json!({"field":rpc.args[0],"requested":rpc.args[0].as_str().and_then(|k|parameters.get(k)),"status":v["status"],"candidate":{"selector":v["candidate"]["selector"],"text":v["candidate"]["text"],"properties":v["candidate"]["properties"],"links":v["candidate"]["links"]},"generation":v["generation"]}))}else{None},
                             "error":result.as_ref().err().map(|e|&e.code)});
                         self.site_note(json!({"page_id":page["id"],"node_action":action}));
                         actions.push(action);
@@ -234,6 +248,9 @@ impl Run<'_> {
                             && let Ok(receipt)=self.site_command(&handle,"node_op",json!({"method":"_receipt","args":[]})).await {
                                 self.site_note(json!({"page_id":page["id"],"node_network":receipt["network"]}));last_receipt=receipt;
                         }
+                    }
+                    if rpc.method=="resolveOption" && result.as_ref().is_err_and(|e|e.code.starts_with("MODEL_")||e.code.starts_with("UPSTREAM_")||matches!(e.code.as_str(),"TIMEOUT"|"CANCELLED"|"SERVICE_UNAVAILABLE")) {
+                        break result.map_err(|mut e|{if !e.details.is_object(){e.details=Box::new(json!({}));}e.details["phase"]=json!("resolution");e});
                     }
                     if result.as_ref().is_err_and(|e|e.code=="SITE_LOGIN_REQUIRES_USER"){break Err(oas_domain::site_flow::human_required());}
                     let _=rpc.reply.send(result);
@@ -250,7 +267,16 @@ impl Run<'_> {
         } else {
             last_receipt
         };
-        self.site_note(json!({"page_id":page["id"],"node_output":outcome.as_ref().ok(),"actions":actions,"network":receipt["network"]}));
+        let failure_observation = if (outcome.is_err()
+            || outcome.as_ref().is_ok_and(|v| v["status"] == "error"))
+            && tokio::time::Instant::now() < self.deadline
+        {
+            tokio::time::timeout(Duration::from_millis(500),self.site_command(&handle,"node_op",json!({"method":"inspect","args":[]}))).await.ok().and_then(std::result::Result::ok).map(|v|
+                json!({"url":v["url"],"generation":v["generation"],"title":v["title"].as_str().map(|s|oas_domain::truncate(s,500)),"text":v["text"].as_str().map(|s|oas_domain::truncate(s,6000)),"controls":v["controls"].as_array().map(|c|c.iter().take(20).map(|c|json!({"selector":c["selector"],"label":c["label"],"value":c["value"],"tag":c["tag"],"role":c["role"]})).collect::<Vec<_>>())})).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        self.site_note(json!({"page_id":page["id"],"node_output":outcome.as_ref().ok(),"failure_observation":failure_observation,"actions":actions,"network":receipt["network"]}));
         let output = outcome.map_err(|mut error| {
             let mut details = *error.details;
             if !details.is_object() {
@@ -258,25 +284,35 @@ impl Run<'_> {
             }
             details["actions"] = json!(actions);
             details["network"] = receipt["network"].clone();
+            details["observation"] = failure_observation.clone();
             error.details = Box::new(details);
             error
         })?;
-        if matches!(output["status"].as_str(), Some("error" | "requires_user")) {
+        if matches!(
+            output["status"].as_str(),
+            Some("error" | "requires_user" | "unsupported" | "ambiguous")
+        ) {
             let mut error = if output["status"] == "requires_user" {
                 oas_domain::site_flow::human_required()
+            } else if output["status"] == "unsupported" {
+                sites::failed("SITE_QUERY_UNSUPPORTED")
+            } else if output["status"] == "ambiguous" {
+                site_node::failure("SITE_INPUT_AMBIGUOUS")
             } else {
                 site_node::failure("SITE_NODE_EXECUTION_FAILED")
             };
             error.details = Box::new(
-                json!({"node_error":output["error"],"diagnostics":output["diagnostics"],"actions":actions,"network":receipt["network"]}),
+                json!({"node_error":output["error"],"diagnostics":output["diagnostics"],"observation":failure_observation,"actions":actions,"network":receipt["network"]}),
             );
             return Err(error);
         }
+        let mut collection_page = page.clone();
+        collection_page["_node_reported_outcome"] = output["status"].clone();
         let super::collection::NodeCollected { result, archive } = self
             .site_collect_node(
                 &handle,
                 super::collection::NodeCollection {
-                    page,
+                    page: &collection_page,
                     parameters,
                     constraints,
                     question,
@@ -294,6 +330,11 @@ impl Run<'_> {
                 error.details["phase"] = json!("collection");
                 error
             })?;
+        if page["_node_debug"] != true
+            && (output["status"] == "empty") != (result["answer"]["empty"] == true)
+        {
+            return Err(sites::failed("SITE_RESULT_UNVERIFIED"));
+        }
         self.site_check_identity(&handle).await?;
         self.site_material(call, page, &result, archive);
         self.site_validate_access(true).await?;

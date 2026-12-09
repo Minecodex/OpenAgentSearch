@@ -7,8 +7,55 @@
     return response.value;
   }
   const pure=(method,args)=>call('_pure',[method,args]);
-  const methods=['goto','inspect','read','fill','type','press','click','submit','select','waitFor','wait','url'];
-  Object.defineProperty(globalThis,'__oas_page',{value:Object.freeze(Object.fromEntries(methods.map(method=>[method,async(...args)=>call(method,args)])))});
+  const methods=['goto','inspect','read','fill','type','press','click','submit','select','waitFor','wait','url','resolveOption'];
+  const page=Object.fromEntries(methods.map(method=>[method,async(...args)=>call(method,args)]));
+  page.waitUntil=async(check,{timeout_ms=10000,interval_ms=150}={})=>{
+    if(typeof check!=='function'||!Number.isFinite(timeout_ms)||timeout_ms<1||timeout_ms>30000)throw Error('SITE_NODE_LIMIT');
+    const end=Date.now()+timeout_ms;
+    while(Date.now()<end){const value=await check();if(value)return value;await page.wait(Math.max(50,Math.min(500,interval_ms)));}
+    throw Error('SITE_NODE_WAIT_TIMEOUT');
+  };
+  page.waitForState=async(states,options={})=>page.waitUntil(async()=>{
+    const found=[];
+    for(const [state,target] of Object.entries(states)){
+      const rows=await page.read(target);if(rows.length)found.push({state,rows});
+    }
+    if(found.length>1)throw Error('SITE_NODE_STATE_AMBIGUOUS');
+    return found[0];
+  },options);
+  page.searchOption=async(field,value,{input,candidates,timeout_ms=5000}={})=>{
+    let search=String(value),last={status:'not_found',candidate:null};
+    let resolutions=0,staleRetries=0,stableMiss=false;
+    const attempted=[];
+    for(let attempt=0;attempt<3;attempt++){
+      stableMiss=false;
+      await page.fill(input,search);
+      const ready=await page.waitUntil(async()=>{
+        const control=(await page.inspect(input)).controls.find(c=>c.value!==undefined);
+        if(!control||control.value!==search)return {overwritten:true};
+        return (await page.read(candidates)).length?{ready:true}:false;
+      },{timeout_ms,interval_ms:350}).catch(error=>{if(error.message==='SITE_NODE_WAIT_TIMEOUT')return {ready:false};throw error;});
+      if(ready.overwritten)continue;
+      if(resolutions>=3)break;
+      resolutions++;
+      if(!attempted.includes(search))attempted.push(search);
+      try{last=await page.resolveOption(field,candidates,{search_text:search,attempted_searches:[...attempted]});}
+      catch(error){if(error.message==='SITE_DOCUMENT_CHANGED'&&attempt<2&&staleRetries<1){staleRetries++;resolutions--;continue;}throw error;}
+      const control=(await page.inspect(input)).controls.find(c=>c.value!==undefined);
+      if(!control||control.value!==search)continue;
+      if(last.status==='selected'||last.status==='ambiguous')return last;
+      stableMiss=last.status==='not_found';
+      if(!last.search_text||attempted.includes(last.search_text))return last;
+      search=last.search_text;
+    }
+    if(stableMiss)return {...last,search_text:null,lookup_exhausted:true,attempted_searches:attempted};
+    throw Error('SITE_NODE_STATE_UNSTABLE');
+  };
+  Object.defineProperty(globalThis,'__oas_page',{value:Object.freeze(page)});
+  Object.defineProperty(globalThis,'__oas_context',{value:value=>{
+    const freeze=item=>{if(item&&typeof item==='object'&&!Object.isFrozen(item)){for(const child of Object.values(item))freeze(child);Object.freeze(item);}return item;};
+    return freeze(value);
+  }});
 
   class URLSearchParams {
     constructor(value='',changed=null) {

@@ -2,7 +2,7 @@ import {test,before,after} from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {assert} from './proof.mjs';
 import {setup,close,admin,project,recorded,upstream,sleep} from './context.mjs';
-import {fields,install,trial,root,source,terminal} from './site-node-support.mjs';
+import {fields,install,trial,root,source,terminal,acceptance} from './site-node-support.mjs';
 import {recordBrowserRuntime} from '../resources.mjs';
 let made,category;
 before(async()=>{await setup();made=await project({name:'Uploaded execution recovery'});category=await admin(root(made.project.id)+'categories',{name:'Weather'},'POST',201);});after(close);
@@ -18,5 +18,5 @@ test('a queued node task waits for its interactive executor and continues after 
  let restarted=false;try{for(let n=0;n<200;n++){if((await admin('diagnostics')).scheduler.ready_interactive_workers===0)break;assert.ok(n<199);await sleep(50);}const current=await admin(root(made.project.id)+'pages/'+p.id),started=await admin(root(made.project.id)+'pages/'+p.id+'/node-test',{query:'Beijing weather',expected_version:current.version},'POST',202);await sleep(400);assert.ok(['pending','running'].includes((await admin(root(made.project.id)+'tasks/'+started.id)).state));execFileSync('docker',['start',worker],{stdio:'ignore'});restarted=true;const done=await terminal(made.project.id,started.id);assert.equal(done.state,'complete',JSON.stringify(done.error));assert.equal(done.result.verified,true);runtime();}finally{if(!restarted)execFileSync('docker',['start',worker],{stdio:'ignore'});}
 });
 test('script failures do not grant activation and an explicit replacement must pass a fresh trial',async()=>{
- const p=await webpage('Script recovery',{source:'module.exports=async()=>({status:"error",error:{code:"SOURCE_FAILED",message:"Fixture source unavailable"}});'}),failed=await trial(made.project.id,p);assert.equal(failed.state,'error');assert.equal((await admin(root(made.project.id)+'pages/'+p.id)).node.can_enable,false);await install(made.project.id,p,{source});const done=await trial(made.project.id,p);assert.equal(done.state,'complete',JSON.stringify(done.error));assert.equal((await admin(root(made.project.id)+'pages/'+p.id)).node.can_enable,true);
+ const p=await webpage('Script recovery',{source:'module.exports=async()=>({status:"error",error:{code:"SOURCE_FAILED",message:"Fixture source unavailable"}});'}),failed=await trial(made.project.id,p);assert.equal(failed.state,'error');assert.equal((await admin(root(made.project.id)+'pages/'+p.id)).node.can_enable,false);await install(made.project.id,p,{source});const done=await trial(made.project.id,p);assert.equal(done.state,'complete',JSON.stringify(done.error));assert.equal((await acceptance(made.project.id,p)).node.can_enable,true);
 });

@@ -195,8 +195,9 @@ function oasSiteQueryForm(form){
 }
 function oasSiteQueryField(node){return oasSiteQueryFieldLabel(node,oasSiteControlLabel(node));}
 function oasSiteQueryFieldLabel(node,label){
-  if(!node.matches('input,select,textarea,[role=combobox],[role=searchbox],[contenteditable=true]')||
-    ['hidden','submit','button','reset','image','file','password'].includes(node.type)||oasSiteSensitive(node)||oasSiteUnsafeLabel(node,label))return false;
+  const choice=node.matches('[role=combobox],[role=listbox],[aria-haspopup=listbox]');
+  if(!node.matches('input,select,textarea,[role=combobox],[role=listbox],[aria-haspopup=listbox],[role=searchbox],[contenteditable=true]')||
+    ['hidden','submit','reset','image','file','password'].includes(node.type)||node.type==='button'&&!choice||oasSiteSensitive(node)||oasSiteUnsafeLabel(node,label))return false;
   const scope=node.form||node.closest('form,[role=form],[role=search]');
   if(scope)return oasSiteQueryForm(scope);
   const hint=label+' '+oasSiteHints(node,['id','name','placeholder']);
@@ -355,13 +356,14 @@ function oasSiteObserveRows(args) {
       const rect=node.getBoundingClientRect();
       const label=oasSiteName(node,labelText)||(!args.auth&&node.matches('input,img')&&oasSiteSearchWidget(node)?'Search':'');
       return {ref:oasSiteRef(node),locator:args.auth?undefined:oasSiteLocator(node),allowed_actions:args.auth?undefined:oasSiteActions(node,label),tag:node.tagName.toLowerCase(),role:node.getAttribute('role'),type:node.type||null,
-        label,name:node.name||node.id||'',required:!!node.required,disabled:!!node.disabled,readonly:!!node.readOnly,
+        label,name:node.name||node.id||'',required:!!node.required,disabled:!!node.disabled,readonly:!!node.readOnly,min:node.getAttribute('min'),max:node.getAttribute('max'),
         form:node.form?oasSiteRef(node.form):null,form_label:node.form?labelText(node.form).trim().slice(0,250):undefined,href:node.tagName==='A'?node.href:undefined,
         navigation_href:!args.auth&&node.tagName==='A'&&!suggestions.has(node)&&!node.closest('form,[role=listbox],[role=option]')&&oasSiteReadLinkLabel(node,label)?node.href:undefined,
-        autocomplete:node.getAttribute('autocomplete'),expanded:node.getAttribute('aria-expanded'),candidate_for:suggestions.get(node),
+        autocomplete:node.getAttribute('autocomplete'),expanded:node.getAttribute('aria-expanded'),popup:node.getAttribute('aria-haspopup'),controls:node.getAttribute('aria-controls'),candidate_for:suggestions.get(node),
         checked:node.matches('input[type=checkbox],input[type=radio]')?node.checked:undefined,
         validation:node.validationMessage||node.getAttribute('aria-invalid')||null,
-        value:args.auth||oasSiteSensitive(node)?undefined:node.value,options:node.tagName==='SELECT'?[...node.options].slice(0,100).filter(o=>args.auth||oasSiteDisplayed(o)).map(o=>({value:o.value,label:args.auth?o.textContent.trim():labelText(o).trim()})):undefined,
+        value:args.auth||oasSiteSensitive(node)?undefined:node.value,options:node.tagName==='SELECT'&&(args.auth||!oasSiteSensitive(node))?[...node.options].slice(0,512).filter(o=>args.auth||!o.closest('[data-private]')&&!oasSiteSensitive(o)).map(o=>({value:o.value,label:(o.label||o.textContent).replace(/\s+/g,' ').trim(),disabled:o.disabled||o.parentElement?.disabled===true})):undefined,
+        options_complete:node.tagName==='SELECT'?node.options.length<=512:undefined,option_count:node.tagName==='SELECT'?node.options.length:undefined,
         bounds:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}};
     });
   const viewport=node=>{const r=node.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight;};

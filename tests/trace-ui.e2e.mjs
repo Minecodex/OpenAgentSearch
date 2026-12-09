@@ -58,7 +58,10 @@ async function pageFor(language='zh',theme='light',width=1440,overrides={}) {
      data=overrides.record||fixture.record;
    }
    else if(overrides.alternateRecord&&path==='requests/'+overrides.alternateRecord.metadata.request_id)data=overrides.alternateRecord;
-   else if(path.endsWith('/evidence'))data=overrides.evidence||fixture.evidence;
+   else if(path.endsWith('/evidence')){
+     if(overrides.waitForEvidence)await overrides.waitForEvidence();
+     data=overrides.evidence||fixture.evidence;
+   }
    else if(path.includes('/spans/')){
      const span=decodeURIComponent(path.split('/spans/')[1]);
      if(span===overrides.deniedSpan)return denied(route,403,'Access to this site record was revoked');
@@ -90,6 +93,32 @@ async function stage(page,key){
  await page.locator('.stage-list [data-stage='+key+']').click();
  await page.waitForFunction(key=>document.querySelector('.stage-list [data-stage="'+key+'"]')?.getAttribute('aria-pressed')==='true',key);
 }
+
+test('a citation clicked before lazy evidence arrives opens its original source in both locales',async()=>{
+ for(const [language,theme,width]of [['zh','light',1440],['en','dark',390]]){
+  const gate=Promise.withResolvers(),started=Promise.withResolvers(),record=structuredClone(fixture.record);
+  record.response_payload.data={summary:'记录降水。',sources:[{id:'s1',title:'雨量计说明',url:'https://example.test/gauge',kind:'body',score:90,segments:[{id:'p1',summary:'记录降水。'}]}],citations:[{source_id:'s1',segment_id:'p1'}]};
+  const {page:p,context}=await pageFor(language,theme,width,{record,search:'?tab=evidence',waitForEvidence:async()=>{started.resolve();await gate.promise;}});
+  const delivered=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/evidence'));
+  try{
+   await started.promise;await p.getByRole('button',{name:language==='en'?'Open citation 1':'查看引用 1',exact:true}).click();
+   await p.waitForURL(url=>url.searchParams.get('source')==='s1');assert.equal(new URL(p.url()).searchParams.get('segment'),'p1');assert.equal(await p.locator('.inspect-sheet').count(),0);
+   gate.resolve();await delivered;const sheet=p.locator('.inspect-sheet');await sheet.waitFor();await sheet.getByRole('heading',{name:'雨量计说明',exact:true}).waitFor();assert.equal(await sheet.locator('.source-address').innerText(),'https://example.test/gauge');
+   assert.equal(new URL(p.url()).searchParams.get('segment'),'p1');
+  }finally{gate.resolve();await delivered.catch(()=>{});await context.close();}
+ }
+});
+
+test('leaving the result view clears a pending citation before its evidence arrives',async()=>{
+ const gate=Promise.withResolvers(),started=Promise.withResolvers(),record=structuredClone(fixture.record);
+ record.response_payload.data={summary:'记录降水。',sources:[{id:'s1',title:'雨量计说明',url:'https://example.test/gauge',kind:'body',score:90,segments:[{id:'p1',summary:'记录降水。'}]}],citations:[{source_id:'s1',segment_id:'p1'}]};
+ const {page:p,context}=await pageFor('en','dark',390,{record,search:'?tab=evidence',waitForEvidence:async()=>{started.resolve();await gate.promise;}}),delivered=p.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/evidence'));
+ try{
+  await started.promise;await p.getByRole('button',{name:'Open citation 1',exact:true}).click();await p.waitForURL(url=>url.searchParams.get('source')==='s1');
+  await p.getByRole('tab',{name:'Execution',exact:true}).click();await p.waitForURL(url=>url.searchParams.get('tab')==='execution'&&!url.searchParams.has('source'));
+  gate.resolve();await delivered;await p.getByRole('tab',{name:'Request and result',exact:true}).click();await p.getByRole('button',{name:'Open citation 1',exact:true}).waitFor();assert.equal(await p.locator('.inspect-sheet').count(),0);
+ }finally{gate.resolve();await delivered.catch(()=>{});await context.close();}
+});
 
 test('execution tabs retain each outcome and duration, including URL-selected failed attempts',async()=>{
  const {page:p,context}=await pageFor();

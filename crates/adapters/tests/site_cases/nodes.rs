@@ -3,6 +3,46 @@ use super::*;
 const SOURCE: &str = "module.exports = async function query(ctx,input){await ctx.page.fill('#q',input.term);return {status:'ready'};};";
 
 #[tokio::test]
+async fn disabled_query_admission_does_not_revoke_history_but_archival_still_does() {
+    let (repo, pid) = fixture().await;
+    let owner = Some(uuid::Uuid::parse_str(&pid).unwrap());
+    let category = repo
+        .site_save(
+            owner,
+            "categories",
+            None,
+            json!({"name":"History admission"}),
+        )
+        .await
+        .unwrap();
+    let page=repo.site_save(owner,"pages",None,json!({"name":"Stopped query","url":"https://history.example/search","country":"","category_id":category["id"],"fields":[],"enabled":false,"protected":false,"account_id":null})).await.unwrap();
+    let access = json!([{"caller_project_id":owner,"page_id":page["id"],"page_project_id":owner,"account_id":null,"page_version":page["version"],"administration":false}]);
+    assert!(repo.site_check_access(owner, &access, false).await.is_ok());
+    assert_eq!(
+        repo.site_check_access(owner, &access, true)
+            .await
+            .unwrap_err()
+            .code,
+        "SITE_ACCESS_REVOKED"
+    );
+    repo.site_archive(
+        owner,
+        "pages",
+        page["id"].as_str().unwrap(),
+        page["version"].as_i64().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        repo.site_check_access(owner, &access, false)
+            .await
+            .unwrap_err()
+            .code,
+        "SITE_ACCESS_REVOKED"
+    );
+}
+
+#[tokio::test]
 async fn only_current_formal_trial_unlocks_activation_and_replacement_invalidates_it() {
     let (repo, pid) = fixture().await;
     let owner = Some(uuid::Uuid::parse_str(&pid).unwrap());
@@ -16,7 +56,9 @@ async fn only_current_formal_trial_unlocks_activation_and_replacement_invalidate
         .await
         .unwrap();
     let key = page["id"].as_str().unwrap();
-    let saved=repo.site_node_save(owner,key,json!({"expected_version":page["version"],"source":SOURCE,"authoring_status":"complete"})).await.unwrap();
+    let saved=repo.site_node_save(owner,key,json!({"expected_version":page["version"],"source":SOURCE,"authoring_status":"complete",
+        "scope":{"operation":"search","entities":"term","time_range":"current","coverage":"current result","limitations":["no history"],"result_identity":["term"]},
+        "acceptance_cases":[{"id":"one","query":"Find one","expected":"ready","covers":["variation"]},{"id":"two","query":"Find two","expected":"ready","covers":["paraphrase"]},{"id":"negative","query":"unsupported history","expected":"unsupported","covers":["unsupported"]}]})).await.unwrap();
     assert_eq!(saved["node"]["state"], "pending_trial");
     assert_eq!(saved["node"]["can_enable"], false);
     // Persisted pages may omit an empty origin list. A normal form submission
@@ -68,10 +110,39 @@ async fn only_current_formal_trial_unlocks_activation_and_replacement_invalidate
         .unwrap();
     assert_eq!(progress["phase"], "collecting");
     assert_eq!(progress["planned_queries"][0]["parameters"]["term"], "one");
-    let result = json!({"planning_mode":"natural_language","queries":[{"verified":true,"node":{"status":"ready","contract_valid":true,"sha256":saved["node"]["sha256"]},"result":{"collection":{"owner":"platform"},"answer":{"supported":true},"documents":[{"text":"matching result","markdown":"matching result","url":"https://example.org/search"}]}}]});
-    repo.site_task_update(owner, task_id, "complete", Some(result), None)
+    let result = json!({"planning_mode":"natural_language","queries":[{"parameters":{"term":"one"},"verified":true,"node":{"status":"ready","contract_valid":true,"sha256":saved["node"]["sha256"]},"result":{"collection":{"owner":"platform"},"answer":{"supported":true,"empty":false},"documents":[{"text":"matching result","markdown":"matching result","url":"https://example.org/search"}]}}]});
+    repo.site_task_update(owner, task_id, "complete", Some(result.clone()), None)
         .await
         .unwrap();
+    assert_eq!(
+        repo.site_resource(owner, "pages", key).await.unwrap()["node"]["can_enable"],
+        false
+    );
+    for query in ["Find two", "unsupported history", "Find one"] {
+        let pending=repo.site_task_create(owner,"trial","tester",json!({"page_id":key,"query":query,"_node_execution":true,"_node_page_version":saved["version"]})).await.unwrap();
+        let pending_id = pending["id"].as_str().unwrap();
+        repo.site_node_begin_trial(owner, key, pending_id, &saved["version"])
+            .await
+            .unwrap();
+        if query == "unsupported history" {
+            repo.site_task_update(
+                owner,
+                pending_id,
+                "error",
+                None,
+                Some(json!({"code":"SITE_QUERY_UNSUPPORTED"})),
+            )
+            .await
+            .unwrap();
+        } else {
+            let mut actual = result.clone();
+            actual["queries"][0]["parameters"]["term"] =
+                json!(if query == "Find two" { "two" } else { "one" });
+            repo.site_task_update(owner, pending_id, "complete", Some(actual), None)
+                .await
+                .unwrap();
+        }
+    }
     let passed = repo.site_resource(owner, "pages", key).await.unwrap();
     assert_eq!(passed["node"]["state"], "trial_passed");
     assert_eq!(passed["node"]["can_enable"], true);

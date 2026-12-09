@@ -1,8 +1,8 @@
 timeZone: Asia/Shanghai
 images:
-  api: {repository: docker.io/kakj/openagentsearch-api, tag: "v0.0.1-beta", pullPolicy: IfNotPresent}
-  web: {repository: docker.io/kakj/openagentsearch-web, tag: "v0.0.1-beta", pullPolicy: IfNotPresent}
-  browser: {repository: docker.io/kakj/openagentsearch-browser, tag: "v0.0.1-beta", pullPolicy: IfNotPresent}
+  api: {repository: docker.io/kakj/openagentsearch-api, tag: "v0.0.2-beta", pullPolicy: IfNotPresent}
+  web: {repository: docker.io/kakj/openagentsearch-web, tag: "v0.0.2-beta", pullPolicy: IfNotPresent}
+  browser: {repository: docker.io/kakj/openagentsearch-browser, tag: "v0.0.2-beta", pullPolicy: IfNotPresent}
 publicOrigin: http://localhost:8080
 credentials:
   existingSecret: ""

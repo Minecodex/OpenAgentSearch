@@ -217,6 +217,26 @@ pub(super) fn plan_parameters(input: &Value) -> Value {
 
 pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
     let success = match task {
+        "site_resolve_option" => object(&[
+            ("status", choice(&["selected", "ambiguous", "not_found"])),
+            (
+                "selector",
+                if input["candidates"].as_array().is_none_or(|a| a.is_empty()) {
+                    json!({"type":"null"})
+                } else {
+                    nullable(enumeration(
+                        input["candidates"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|c| c["selector"].clone())
+                            .collect(),
+                    ))
+                },
+            ),
+            ("reason", text()),
+            ("search_text", nullable(text())),
+        ]),
         "site_collect" => {
             let refs = input["observation"]["regions"]
                 .as_array()
@@ -337,7 +357,30 @@ pub(super) fn schema(task: &str, input: &Value) -> Result<Value> {
                     ("label", text()),
                     ("type", choice(&["text", "date", "number", "enum"])),
                     ("required", boolean()),
-                    ("choices", array(text())),
+                    (
+                        "choices",
+                        nullable(array(
+                            json!({"anyOf":[text(),object(&[("value",text()),("label",text())])]}),
+                        )),
+                    ),
+                    (
+                        "contract",
+                        nullable(object(&[
+                            ("description", text()),
+                            ("semantic_type", text()),
+                            (
+                                "source",
+                                choice(&["free_text", "static", "dynamic", "cascade"]),
+                            ),
+                            ("depends_on", array(text())),
+                            ("minimum", nullable(json!({"type":"number"}))),
+                            ("maximum", nullable(json!({"type":"number"}))),
+                            ("min_date", nullable(text())),
+                            ("max_date", nullable(text())),
+                            ("min_day_offset", nullable(json!({"type":"integer"}))),
+                            ("max_day_offset", nullable(json!({"type":"integer"}))),
+                        ])),
+                    ),
                     ("ref", text()),
                 ])),
             ),

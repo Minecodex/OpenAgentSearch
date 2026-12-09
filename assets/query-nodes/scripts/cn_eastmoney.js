@@ -18,12 +18,15 @@ module.exports = async function query(ctx, input) {
     await page.wait(1400);
     await page.type('#search_box',query);
     const selector='#suggest_wrapper .modules_stock tr[data-stockdata]';
-    await page.waitFor(selector,{text:query,timeout_ms:7000});
+    await page.waitFor(selector,{timeout_ms:7000});
     const choices=await page.read(selector);
     const exact=choices.filter(r=>r.rows[0]?.some(col=>col.trim()===query));
-    const link=exact.length===1 && exact[0].links.find(a=>a.text==='行情');
+    const resolution=exact.length===1?{status:'selected',candidate:exact[0]}:await page.resolveOption('keyword',selector);
+    if(resolution.status!=='selected')return {status:resolution.status==='ambiguous'?'ambiguous':'unsupported',diagnostics:{resolution}};
+    const selected=resolution.candidate;
+    const link=selected.links.find(a=>a.text==='行情');
     if(!link)return fail('NO_EXACT_SECURITY','当前候选不能唯一确定证券。');
-    const [,symbol,name]=exact[0].rows[0];
+    const [,symbol,name]=selected.rows[0];
     const target=new URL(link.href);
     if(target.hostname!=='quote.eastmoney.com')return fail('QUOTE_HOST_MISMATCH',target.hostname);
     await openPage(target.href);

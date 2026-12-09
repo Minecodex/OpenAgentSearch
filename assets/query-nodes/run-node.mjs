@@ -31,10 +31,16 @@ try{
     const session=await request('/admin/v1/session',{method:'POST',body:JSON.stringify({username:process.env.OAS_ADMIN_USERNAME,password:process.env.OAS_ADMIN_PASSWORD})});
     cookie=session.cookie;csrf=session.data.csrf_token;ownsSession=true;
   }
-  const samples=inputFile?[JSON.parse(await readFile(inputFile,'utf8'))]:task.sample_queries;
+  const metadata=source.trimStart().startsWith('/* OAS_QUERY_METADATA')?JSON.parse(source.trimStart().slice('/* OAS_QUERY_METADATA'.length).split('*/')[0]):{};
+  const cases=metadata.acceptance_cases||task.acceptance_cases;
+  if(!inputFile&&(!Array.isArray(cases)||cases.length<3||!cases.some(c=>c.expected==='unsupported')||cases.filter(c=>c.expected==='ready').length<2))throw Error('Supply a frozen acceptance plan with two different supported targets and an unsupported case.');
+  if(!inputFile)for(const tag of task.required_coverage||[])if(!cases.some(c=>c.covers?.includes(tag)))throw Error('Acceptance plan is missing coverage: '+tag);
+  const samples=inputFile?[JSON.parse(await readFile(inputFile,'utf8'))]:cases.map(c=>c.query);
   if(!samples?.length)throw Error('Add at least two different natural-language sample_queries to the temporary task before complete-chain acceptance. Parameter-only inputs are development diagnostics.');
   if(!inputFile&&(samples.length<2||new Set(samples).size<2||samples.some(q=>typeof q!=='string'||!q.trim())))throw Error('Natural-language acceptance needs two different questions.');
-  const inputs=inputFile?samples:[...samples,samples[0]];
+  const first=cases?.find(c=>c.expected==='ready');
+  const inputs=inputFile?samples:[...samples,first.query];
+  const expected=inputFile?[]:[...cases,first];
   const hash=createHash('sha256').update(source).digest('hex');
   const directory=resolve('node-results-'+new Date().toISOString().replace(/[:.]/g,'-'));
   await mkdir(directory);
@@ -44,7 +50,7 @@ try{
     try{
       const local=new Date(),offset=-local.getTimezoneOffset(),shifted=new Date(local.getTime()+offset*60000);
       const current_time=shifted.toISOString().slice(0,-1)+(offset<0?'-':'+')+String(Math.floor(Math.abs(offset)/60)).padStart(2,'0')+':'+String(Math.abs(offset)%60).padStart(2,'0');
-      job=(await request(task.test_path,{method:'POST',body:JSON.stringify({source,...(typeof input==='string'?{query:input,current_time}:{parameters:input}),expected_version:task.resource_version})})).data;
+      job=(await request(task.test_path,{method:'POST',body:JSON.stringify({source,current_time,...(typeof input==='string'?{query:input}:{parameters:input}),expected_version:task.resource_version})})).data;
       activeJob=job.id;
       while(['pending','running'].includes(job.state)){
         if(Date.now()>=deadline)throw Error('Total node test deadline reached.');
@@ -53,7 +59,7 @@ try{
       }
       activeJob=null;
     }catch(error){clientError=String(error.message).slice(0,1500);}
-    const result={input,script_sha256:hash,business_validation:typeof input==='string'?'platform_model_and_author_review':'parameter_debug_only',elapsed_ms:Date.now()-started,client_error:clientError,task:job};
+    const result={input,expected:expected[index],script_sha256:hash,business_validation:typeof input==='string'?'platform_model_and_author_review':'parameter_debug_only',elapsed_ms:Date.now()-started,client_error:clientError,task:job};
     const prefix=directory+'/'+(index+1);
     await writeFile(prefix+'.json',JSON.stringify(result,null,2)+'\n');
     const runs=job?.result?.queries||[job?.result];
@@ -61,7 +67,10 @@ try{
     await writeFile(prefix+'.md',docs.map(doc=>doc.markdown).join('\n\n'));
     await writeFile(prefix+'.txt',docs.map(doc=>doc.text).join('\n\n'));
     console.log(JSON.stringify({run:index+1,input,state:clientError?'error':job.state,client_error:clientError,documents:docs.length,elapsed_ms:Date.now()-started,evidence:prefix+'.json'}));
-    if(clientError||job.state!=='complete'){process.exitCode=1;break;}
+    const semanticError={unsupported:'SITE_QUERY_UNSUPPORTED',ambiguous:'SITE_INPUT_AMBIGUOUS'}[expected[index]?.expected];
+    let matched=semanticError?job?.error?.code===semanticError:job?.state==='complete'&&(!expected[index]||job.result.queries?.every(q=>q.node.status===expected[index].expected&&q.result.answer.empty===(expected[index].expected==='empty')));
+    if(expected[index]?.parameters)matched&&=job?.result?.queries?.some(q=>Object.entries(expected[index].parameters).every(([key,value])=>q.parameters[key]===value));
+    if(clientError||!matched){process.exitCode=1;break;}
   }
 }finally{
   if(activeJob)await request(task.task_path+'/'+encodeURIComponent(activeJob),{method:'DELETE'},true).catch(()=>{});

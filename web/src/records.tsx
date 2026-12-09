@@ -652,7 +652,9 @@ export function Trace() {
     const c = evidence.data?.candidates?.find(
       (c: Entity) => c.source_id === source,
     );
-    if (c) update({ candidate: c.candidate_id, segment });
+    // The answer can render before the lazy evidence mapping. Keep the source
+    // identity in the URL so that arrival of the mapping completes this click.
+    update({ candidate: c?.candidate_id || "", source, segment });
   };
   const data = detail.data,
     meta = data?.metadata;

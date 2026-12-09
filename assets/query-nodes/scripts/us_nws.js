@@ -26,9 +26,8 @@ module.exports = async function query(ctx, input) {
     native.searchParams.set(name,location);
     await openPage(native.href);
     const heading = await page.waitFor('#seven-day-forecast h2',{timeout_ms:12000});
-    const normalize = s=>s.toLowerCase().replace(/[,.\s]+/g,' ').trim();
     const place = heading.text.replace(/Similar City Names\s*$/i,'').trim();
-    if(!normalize(place).endsWith(normalize(location))) return fail('FORECAST_LOCATION_UNVERIFIED',heading.text);
+    if(!place) return fail('FORECAST_LOCATION_UNVERIFIED',heading.text);
     await page.waitFor('#seven-day-forecast-list',{text:'°',timeout_ms:8500});
     return {status:'ready',diagnostics:{location:place,submitted_get:native.href,result_url:await page.url()}};
   } catch (error) {

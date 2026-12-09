@@ -8,6 +8,7 @@ export function toolResult(input,output){
   query.mode??='query';query.parameters=entries(query.parameters);query.constraints=entries(query.constraints);query.requested_outputs??=[];
  }
  if(task==='site_login_step')result.ref??=null;
+ if(task==='site_analyze')for(const field of result.fields||[])field.contract??=null;
  if(task==='site_step'&&!result.error&&result.action?.action!=='finish'){
   result.parameter_refs=result.parameter_refs?entries(result.parameter_refs):null;
   if(result.action?.action==='read')result.action.ref??=null;

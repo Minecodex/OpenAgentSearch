@@ -1,7 +1,7 @@
 use crate::{Endpoint, Error, Result, tokens};
 use serde_json::{Value, json};
 
-pub const PROMPT_VERSION: &str = "11";
+pub const PROMPT_VERSION: &str = "13";
 pub const SEGMENT_VERSION: &str = "4";
 pub const CORRECTION: &str =
     "请调用指定函数，在 result 参数中补齐每个必填项，逐字保留本次允许的引用标识。";
@@ -58,7 +58,10 @@ pub fn request(endpoint: &Endpoint, task: &str, input: &Value) -> Result<(Value,
                     })
                 })
             });
-        let query_chain = matches!(task, "site_collect" | "site_answer") || query_plan;
+        let query_chain = matches!(
+            task,
+            "site_collect" | "site_answer" | "site_resolve_option" | "site_analyze"
+        ) || query_plan;
         payload["reasoning_effort"] = if query_chain
             && matches!(effort.as_str(), Some("medium" | "high" | "xhigh" | "max"))
         {
@@ -119,7 +122,13 @@ mod tests {
         let mut endpoint = endpoint();
         endpoint.options["reasoning_effort"] = json!("max");
         let input = json!({"allow_learning":false,"pages":[{"id":"p","name":"City query","fields":[{"key":"city","type":"text","required":true}],"capabilities":[{"id":"query","mode":"query","validation":"platform_collection","inputs":["city"],"required_inputs":["city"],"description":"Query city","outputs":["Forecast"]}]}],"observation":{"regions":[{"ref":"current:1","text":"Forecast"}]},"documents":[{"id":"current:1","text":"Forecast"}],"constraints":{},"requested_outputs":[]});
-        for stage in ["site_plan", "site_collect", "site_answer"] {
+        for stage in [
+            "site_plan",
+            "site_collect",
+            "site_answer",
+            "site_resolve_option",
+            "site_analyze",
+        ] {
             assert_eq!(
                 request(&endpoint, stage, &input).unwrap().0["reasoning_effort"],
                 "low"

@@ -56,6 +56,8 @@ pub struct Field {
     pub required: bool,
     #[serde(default)]
     pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<crate::site_fields::Contract>,
 }
 pub fn text<'a>(body: &'a Value, key: &str, max: usize) -> Result<&'a str> {
     body[key]
@@ -219,6 +221,7 @@ pub fn validate(kind: &str, body: &Value) -> Result<()> {
             return Err(Error::invalid("fields"));
         }
         let mut keys = HashSet::new();
+        crate::site_fields::validate(&fields)?;
         for f in fields {
             if f.key.is_empty()
                 || f.key.len() > 80
@@ -278,9 +281,10 @@ pub fn parameters(page: &Value, input: &Value) -> Result<BTreeMap<String, Value>
     if let Some(unknown) = map.keys().find(|k| !fields.iter().any(|f| &f.key == *k)) {
         return Err(Error::invalid(unknown));
     }
+    let normalized = crate::site_fields::normalize(&fields, map)?;
     let mut output = BTreeMap::new();
     for f in fields {
-        let Some(value) = map.get(&f.key) else {
+        let Some(value) = normalized.get(&f.key) else {
             if f.required {
                 return Err(Error::invalid(&f.key));
             }
@@ -303,6 +307,18 @@ pub fn parameters(page: &Value, input: &Value) -> Result<BTreeMap<String, Value>
             return Err(Error::invalid(&f.key));
         }
         output.insert(f.key, value.clone());
+    }
+    for field in serde_json::from_value::<Vec<Field>>(page["fields"].clone())
+        .map_err(|_| Error::invalid("fields"))?
+    {
+        if let Some(value) = output.get(&field.key) {
+            crate::site_fields::validate_value(
+                &field,
+                value,
+                &output,
+                page["request_date"].as_str(),
+            )?;
+        }
     }
     Ok(output)
 }

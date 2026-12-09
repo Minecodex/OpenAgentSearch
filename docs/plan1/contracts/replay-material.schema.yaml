@@ -85,6 +85,7 @@ properties:
     - site_step
     - site_collect
     - site_answer
+    - site_resolve_option
   prompt_version:
     type: string
     minLength: 1

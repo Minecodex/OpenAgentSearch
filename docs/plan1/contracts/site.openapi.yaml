@@ -3082,6 +3082,18 @@
               "maxLength": 512
             },
             "maxItems": 512
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteFieldContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本站输入语义、真实选项、依赖和范围。动态候选及截断列表不是完整枚举。",
+            "x-description-en": "Site-owned semantics, native choices, dependencies and bounds. Dynamic candidates and truncated lists are not closed enums."
           }
         },
         "required": [
@@ -4420,6 +4432,37 @@
               "minLength": 1,
               "maxLength": 2048
             }
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteCapabilityScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "acceptance_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAcceptanceCase"
+            },
+            "maxItems": 32
+          },
+          "acceptance": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "health": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
           }
         }
       },
@@ -4485,6 +4528,23 @@
               "minLength": 1,
               "maxLength": 2048
             }
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteCapabilityScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "acceptance_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAcceptanceCase"
+            },
+            "maxItems": 32
           }
         }
       },
@@ -4523,6 +4583,23 @@
               "minLength": 1,
               "maxLength": 2048
             }
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiteCapabilityScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "acceptance_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteAcceptanceCase"
+            },
+            "maxItems": 32
           }
         }
       },
@@ -4608,6 +4685,215 @@
             ],
             "additionalProperties": true,
             "description": "当前脚本源码、可信契约、作者声明和最近运行诊断。只有同归属的管理会话可读取。"
+          }
+        }
+      },
+      "SiteFieldOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "maxItems": 32
+          },
+          "parents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        }
+      },
+      "SiteFieldContract": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "semantic_type": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "source": {
+            "enum": [
+              "free_text",
+              "static",
+              "dynamic",
+              "cascade"
+            ]
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteFieldOption"
+            },
+            "maxItems": 512
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 16
+          },
+          "minimum": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "maximum": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "min_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "max_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "min_day_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -36600,
+            "maximum": 36600
+          },
+          "max_day_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": -36600,
+            "maximum": 36600
+          }
+        }
+      },
+      "SiteCapabilityScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation",
+          "entities",
+          "time_range",
+          "coverage",
+          "limitations",
+          "result_identity"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "entities": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "time_range": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "coverage": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "maxItems": 32
+          },
+          "result_identity": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "maxItems": 32
+          }
+        }
+      },
+      "SiteAcceptanceCase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "query",
+          "expected",
+          "covers"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "expected": {
+            "enum": [
+              "ready",
+              "empty",
+              "unsupported",
+              "ambiguous"
+            ]
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "maxItems": 16
+          },
+          "parameters": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
           }
         }
       }
@@ -5535,7 +5821,10 @@
                   "$ref": "#/components/schemas/SiteTaskInput"
                 },
                 {
-                  "required": ["page_id", "query"]
+                  "required": [
+                    "page_id",
+                    "query"
+                  ]
                 }
               ]
             }

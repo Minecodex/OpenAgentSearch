@@ -65,30 +65,30 @@ fn analysis_correction_identifies_unsupported_and_stale_refs_without_rewriting_f
         feedback["invalid_field_refs"][2]["reason"],
         "unknown_control_ref"
     );
+    assert!(feedback["validation_error"].is_object());
     assert!(
-        !feedback["message"]
-            .as_str()
+        feedback["supported_field_refs"]
+            .as_array()
             .unwrap()
-            .contains("省略必需参数")
-    );
-    assert!(
-        feedback["message"]
-            .as_str()
-            .unwrap()
-            .contains("若必需参数只有未支持控件则返回 error")
+            .iter()
+            .all(|r| ["doc:2", "doc:3", "doc:4"].contains(&r["ref"].as_str().unwrap()))
     );
     assert_eq!(rejected["fields"].as_array().unwrap().len(), 4);
 }
 
 #[test]
-fn analysis_prompt_explains_native_control_boundary_and_required_custom_controls() {
-    let prompt = oas_domain::site_prompt::messages(
-        "site_analyze",
-        &json!({"page":{"controls":observation()}}),
-    )
-    .unwrap();
-    let system = prompt[0]["content"].as_str().unwrap();
-    assert!(system.contains("tag 为 input、select、textarea"));
-    assert!(system.contains("必需参数若只有未支持控件，返回 error"));
-    assert!(system.contains("用户明确指定的人数、舱位等条件仍须"));
+fn analysis_accepts_real_composite_fields_and_rejects_missing_parent_dependencies() {
+    let controls = vec![
+        json!({"ref":"country","tag":"select","options_complete":true,"options":[{"value":"CN","label":"中国"}]}),
+        json!({"ref":"city","tag":"button","role":"combobox","popup":"listbox"}),
+    ];
+    let mut fields = json!([{"key":"country","label":"国家","type":"enum","required":true,"choices":[],"ref":"country"},{"key":"city","label":"城市","type":"text","required":true,"choices":[],"ref":"city","contract":{"source":"cascade","depends_on":["country"]}}]);
+    let input = json!({"url":"https://new-portal.example/query"});
+    assert!(analysis_schema(
+        &analyzed(fields.clone()),
+        &input,
+        &controls
+    ));
+    fields[1]["contract"]["depends_on"] = json!(["unobserved_parent"]);
+    assert!(!analysis_schema(&analyzed(fields), &input, &controls));
 }

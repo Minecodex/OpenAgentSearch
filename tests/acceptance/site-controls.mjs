@@ -3,7 +3,7 @@ import {assert} from './proof.mjs';
 import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
 import {setup,close,admin,project,cookie,base,upstream,sleep} from './context.mjs';
-import {fields,install,trial,root,pageInput} from './site-node-support.mjs';
+import {fields,install,trial,root,pageInput,acceptance} from './site-node-support.mjs';
 const {chromium}=createRequire(new URL('../../web/package.json',import.meta.url))('playwright-core');
 const press=toggle=>toggle.locator('xpath=ancestor-or-self::*[@data-slot="switch-content"]').click();
 before(setup);after(close);
@@ -15,7 +15,7 @@ test('the real management UI gates activation on a saved script trial, preserves
   const context=await browser.newContext({viewport:{width:1440,height:1000}});await context.addCookies([{name:'oas_admin_session',value:cookie.split('=')[1],url:base,httpOnly:true,sameSite:'Strict'}]);const ui=await context.newPage();ui.setDefaultTimeout(15000);
   async function show(){await ui.goto(base+'/site-categories');await ui.getByRole('tab',{name:'项目专属',exact:true}).click();await ui.getByRole('button',{name:/所属项目/}).click();await ui.getByRole('option',{name:made.project.name,exact:true}).click();}
   await show();const toggle=ui.getByRole('switch',{name:'启用网页 UI control page',exact:true});await toggle.waitFor();assert.equal(await toggle.isEnabled(),false);assert.equal(await toggle.isChecked(),false);
-  await install(made.project.id,page);const done=await trial(made.project.id,page);assert.equal(done.state,'complete',JSON.stringify(done.error));page=await admin(prefix+'pages/'+page.id);assert.equal(page.node.can_enable,true);assert.equal(page.enabled,false);
+  await install(made.project.id,page);const done=await trial(made.project.id,page);assert.equal(done.state,'complete',JSON.stringify(done.error));page=await acceptance(made.project.id,page);assert.equal(page.node.can_enable,true);assert.equal(page.enabled,false);
   await show();assert.equal(await toggle.isEnabled(),true);await press(toggle);for(let n=0;n<100&&!await toggle.isChecked();n++)await sleep(30);assert.equal(await toggle.isChecked(),true);
   page=await admin(prefix+'pages/'+page.id);const concurrent=await admin(prefix+'pages/'+page.id,pageInput(page,{enabled:true}),'PUT');await press(toggle);await ui.getByRole('alert').filter({hasText:/版本/}).waitFor();assert.equal((await admin(prefix+'pages/'+page.id)).enabled,true);
   for(let n=0;n<100&&!await toggle.isEnabled();n++)await sleep(30);await press(toggle);for(let n=0;n<100&&await toggle.isChecked();n++)await sleep(30);assert.equal(await toggle.isChecked(),false);page=await admin(prefix+'pages/'+page.id);assert.ok(page.version>concurrent.version);

@@ -1,7 +1,7 @@
 //! Contracts for administrator-authored, parameterized webpage query modules.
 mod runtime;
 use crate::{Error, Result, sites};
-pub use runtime::{execute, validate_source};
+pub use runtime::{execute, execute_context, validate_source};
 use serde_json::{Value, json};
 
 pub const SDK_VERSION: &str = "oas-browser-v2";
@@ -56,6 +56,11 @@ pub fn failure(code: &str) -> Error {
             "The query script exceeded its execution or operation limit.",
             502,
         ),
+        "SITE_INPUT_AMBIGUOUS" => (
+            "查询目标存在歧义，请补充必要条件。",
+            "The query target is ambiguous. Provide the missing details.",
+            422,
+        ),
         _ => (
             "网页查询节点不可用。",
             "The webpage query node is unavailable.",
@@ -65,6 +70,42 @@ pub fn failure(code: &str) -> Error {
     Error::new(code, status, zh, en)
 }
 
+pub fn failure_kind(error: &Error) -> &'static str {
+    if matches!(
+        error.code.as_str(),
+        "SITE_QUERY_UNSUPPORTED" | "SITE_INPUT_AMBIGUOUS"
+    ) {
+        return "input";
+    }
+    if error.details["phase"] == "collection" {
+        return "collection";
+    }
+    if error.details["phase"] == "resolution" {
+        return "resolution";
+    }
+    if error.code.starts_with("MODEL_")
+        || error.code.starts_with("UPSTREAM_")
+        || matches!(
+            error.code.as_str(),
+            "REQUEST_TIMEOUT"
+                | "STAGE_BUDGET_EXCEEDED"
+                | "CANCELLED"
+                | "SERVICE_UNAVAILABLE"
+                | "CAPACITY_EXHAUSTED"
+                | "SITE_BROWSER_UNAVAILABLE"
+                | "SITE_SESSION_BUSY"
+        )
+    {
+        return "infrastructure";
+    }
+    if error.code == "SITE_LOGIN_REQUIRES_USER"
+        || error.details["node_error"]["code"] == "ACCESS_DENIED"
+    {
+        return "source";
+    }
+    "script"
+}
+
 pub fn input_schema(page: &Value) -> Value {
     let mut properties = serde_json::Map::new();
     let mut required = Vec::new();
@@ -72,15 +113,7 @@ pub fn input_schema(page: &Value) -> Value {
         let Some(key) = field["key"].as_str() else {
             continue;
         };
-        let mut schema = match field["type"].as_str() {
-            Some("number") => json!({"type":"number"}),
-            Some("date") => {
-                json!({"type":"string","format":"date","pattern":"^\\d{4}-\\d{2}-\\d{2}$"})
-            }
-            Some("enum") => json!({"type":"string","enum":field["choices"]}),
-            _ => json!({"type":"string","minLength":1,"maxLength":2048,"pattern":"\\S"}),
-        };
-        schema["title"] = field["label"].clone();
+        let schema = crate::site_fields::schema(field);
         properties.insert(key.into(), schema);
         if field["required"] == true {
             required.push(key);
@@ -137,10 +170,14 @@ pub fn contract_matches(page: &Value, node: &Value) -> bool {
 
 pub fn validation_key(page: &Value, node: &Value) -> String {
     crate::cache::hash(&format!(
-        "{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:{}",
         definition(page),
         node["sha256"],
-        SDK_VERSION
+        SDK_VERSION,
+        node["description"],
+        node["scope"],
+        node["acceptance_cases"],
+        node["requested_outputs"]
     ))
 }
 
@@ -150,7 +187,7 @@ pub fn metadata(source: &str) -> Result<Option<Value>> {
     };
     let end = rest
         .find("*/")
-        .filter(|n| *n <= 16384)
+        .filter(|n| *n <= 65536)
         .ok_or_else(|| Error::invalid("metadata"))?;
     let value: Value =
         serde_json::from_str(rest[..end].trim()).map_err(|_| Error::invalid("metadata"))?;
@@ -161,8 +198,15 @@ pub fn metadata(source: &str) -> Result<Option<Value>> {
             "requested_outputs",
             "samples",
             "sample_queries",
+            "scope",
+            "acceptance_cases",
         ],
     )?;
+    if let Some(scope) = value.get("scope").filter(|v| !v.is_null())
+        && !crate::site_acceptance::valid_scope(scope)
+    {
+        return Err(Error::invalid("scope"));
+    }
     Ok(Some(value))
 }
 
@@ -170,11 +214,24 @@ pub fn trial_passed(page: &Value, node: &Value) -> bool {
     node["state"] == "trial_passed"
         && contract_matches(page, node)
         && node["trial"]["fingerprint"] == validation_key(page, node)
+        && crate::site_acceptance::complete(node, page)
 }
 
 pub fn validate_input(page: &Value, input: &Value) -> Result<()> {
     sites::parameters(page, input)?;
     Ok(())
+}
+/// Examples are not executions. Relative bounds need the eventual frozen
+/// request clock; no guessed "today" is introduced while saving a draft.
+pub fn validate_sample(page: &Value, input: &Value) -> Result<()> {
+    let mut definition = page.clone();
+    for field in definition["fields"].as_array_mut().into_iter().flatten() {
+        if let Some(c) = field["contract"].as_object_mut() {
+            c.remove("min_day_offset");
+            c.remove("max_day_offset");
+        }
+    }
+    validate_input(&definition, input)
 }
 
 pub fn validate_output(value: &Value) -> Result<()> {
@@ -200,7 +257,7 @@ pub fn execution_capability(page: &Value, node: &Value) -> Option<Value> {
         "inputs":page["fields"].as_array()?.iter().filter_map(|f|f["key"].as_str()).collect::<Vec<_>>(),
         "required_inputs":page["fields"].as_array()?.iter().filter(|f|f["required"]==true).filter_map(|f|f["key"].as_str()).collect::<Vec<_>>(),
         "checks":[],"outputs":node["requested_outputs"],"description":node["description"],
-        "validation":"platform_collection"}),
+        "scope":node["scope"],"validation":"platform_collection"}),
     )
 }
 

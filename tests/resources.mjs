@@ -1,5 +1,5 @@
 // Local development/test limits. This group never includes persistent services.
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {appendFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
@@ -12,7 +12,7 @@ export function builderName(value=process.env.OAS_IMAGE_BUILDER||'oas-low-resour
 export const imageBuilder=builderName();
 const sharedTaskLimit=1536;
 const rust='rust:1.97.1-slim-bookworm';
-const roles={build:['1.5','3g',512],api:['0.75','768m',256],browser:['1.5','2g',1024],interactive:['1.5','1g',512],db:['0.5','384m',256],index:['0.5','256m',128],hot:['0.25','64m',128],objects:['0.5','256m',256],web:['0.25','64m',128]};
+const roles={build:['1.5','3g',512],api:['0.75','768m',256],browser:['1.5','2g',1024],interactive:['1.5','1536m',1024],db:['0.5','384m',256],index:['0.5','256m',128],hot:['0.25','64m',128],objects:['0.5','256m',256],web:['0.25','64m',128]};
 export function resourceFlags(role){
  const limits=roles[role];if(!limits)throw Error('Unknown resource budget role: '+role);
  const [cpu,memory,pids]=limits;

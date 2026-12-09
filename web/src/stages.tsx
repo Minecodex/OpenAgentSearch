@@ -20,6 +20,7 @@ const stages: Record<string, [string, string]> = {
   site_step:["浏览器动作","Browser action"],
   site_collect:["AI 区域选择","AI region selection"],
   site_answer:["网页条件核对与回答","Webpage checks and answer"],
+  site_resolve_option:["网页候选解析","Webpage candidate resolution"],
   site_query:["网页查询与核验","Webpage query and verification"],
   search: ["网页搜索", "Web search"],
   cache_lookup:["缓存检索","Cache lookup"],

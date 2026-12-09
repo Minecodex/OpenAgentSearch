@@ -3,7 +3,7 @@
   "required": ["status"],
   "additionalProperties": false,
   "properties": {
-    "status": {"enum": ["ready", "empty", "error", "requires_user"]},
+    "status": {"enum": ["ready", "empty", "error", "requires_user", "unsupported", "ambiguous"]},
     "diagnostics": {"type": "object"},
     "error": {"type": "object", "required": ["code", "message"], "additionalProperties": false, "properties": {"code": {"type": "string", "minLength": 1, "maxLength": 100}, "message": {"type": "string", "maxLength": 2000}}}
   },

@@ -7,7 +7,7 @@ import { isObject, object, rows, str, type TraceObject } from "./trace-payload";
 import { StageData, TraceDisclosure, TraceFacts } from "./trace-values";
 
 export function isSiteStage(stage: string) {
-  return ["site_plan", "site_step", "site_analyze", "site_understand", "site_query", "site_collect", "site_answer"].includes(stage);
+  return ["site_plan", "site_step", "site_analyze", "site_understand", "site_query", "site_collect", "site_answer", "site_resolve_option"].includes(stage);
 }
 
 function Context({ input }: { input: TraceObject }) {
@@ -69,6 +69,12 @@ export function SiteStage({ stage, input: recordedInput, output: recordedOutput,
     {hasInput && isObject(input._correction) && <TraceDisclosure title={t("本次纠正要求", "Requested correction")}>
       <StageData value={input._correction}/></TraceDisclosure>}
     {stage === "site_plan" && (!rejected || hasInput) && <SitePlanning input={input} output={output} view={rejected ? "input" : view}/>}
+    {stage === "site_resolve_option" && <section><h4>{t("候选解析", "Candidate resolution")}</h4><TraceFacts items={[
+      [t("参数", "Parameter"),str(object(input.field).label)],
+      [t("查询目标", "Requested target"),str(input.requested)],
+      [t("解析状态", "Resolution"),output.status==="selected"?t("已匹配", "Matched"):output.status==="ambiguous"?t("存在歧义", "Ambiguous"):output.status==="not_found"?t("未找到匹配项", "No match"):""],
+      [t("说明", "Reason"),str(output.reason)],
+    ]}/>{hasInput&&<TraceDisclosure title={t("网页实际候选", "Observed candidates")}><ul>{rows(input.candidates).map((candidate,index)=><li key={index}>{str(candidate.text)}{candidate.selector===output.selector?" · "+t("已选择", "Selected"):""}</li>)}</ul></TraceDisclosure>}</section>}
     {stage === "site_understand" && (!rejected || hasInput) && <SiteUnderstanding input={input} output={output} view={rejected ? "input" : view}/>}
     {stage === "site_analyze" && <>
       {showDecision && <SiteAnalysis output={output}/>}
