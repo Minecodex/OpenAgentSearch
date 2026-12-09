@@ -18,6 +18,64 @@ pub(super) struct NodeCollected {
     pub archive: Value,
 }
 
+fn answer_fields(page: &Value, parameters: &Value) -> Value {
+    json!(page["fields"].as_array().into_iter().flatten().map(|f| {
+        let selected=f["contract"]["options"].as_array().into_iter().flatten().filter(|o|Some(&o["value"])==parameters.get(f["key"].as_str().unwrap_or(""))).cloned().collect::<Vec<_>>();
+        json!({"key":f["key"],"label":f["label"],"type":f["type"],"contract":{"description":f["contract"]["description"],"semantic_type":f["contract"]["semantic_type"],"options":selected,"options_scope":"selected_input_only"}})
+    }).collect::<Vec<_>>())
+}
+fn input_receipts(actions: &[Value]) -> Value {
+    let mut latest = std::collections::BTreeMap::new();
+    for action in actions {
+        if matches!(action["method"].as_str(), Some("fill" | "type" | "select")) {
+            let control = &action["control"];
+            if let Some(selector) = control["selector"].as_str() {
+                latest.insert(selector.to_owned(),json!({"selector":selector,"label":control["label"],"method":action["method"],"actual_value":action["actual_value"],"value_matches":action["value_matches"],"error":action["error"]}));
+            }
+        }
+    }
+    json!(latest.into_values().collect::<Vec<_>>())
+}
+
+fn candidate_receipts(actions: &[Value]) -> Value {
+    let mut latest = std::collections::BTreeMap::new();
+    for action in actions {
+        let resolution = &action["candidate_resolution"];
+        if let Some(field) = resolution["field"].as_str().or_else(|| {
+            (action["method"] == "resolveOption")
+                .then(|| action["args"][0].as_str())
+                .flatten()
+        }) {
+            if action["error"].is_null() && resolution["status"] == "selected" {
+                latest.insert(field.to_owned(), resolution.clone());
+            } else {
+                latest.remove(field);
+            }
+        }
+    }
+    json!(latest.into_values().collect::<Vec<_>>())
+}
+
+fn bind_written_controls(observation: &mut Value, actions: &[Value]) {
+    let written: HashSet<_> = actions
+        .iter()
+        .filter(|a| {
+            a["error"].is_null() && matches!(a["method"].as_str(), Some("fill" | "type" | "select"))
+        })
+        .filter_map(|a| a["control"]["selector"].as_str())
+        .collect();
+    if let Some(controls) = observation["query_values"].as_array_mut() {
+        for control in controls {
+            if control["selector"]
+                .as_str()
+                .is_some_and(|s| written.contains(s))
+            {
+                control["written_by_module"] = json!(true);
+            }
+        }
+    }
+}
+
 fn references(value: &Value, ids: &HashSet<&str>) -> bool {
     value.as_array().is_some_and(|refs| {
         !refs.is_empty()
@@ -32,7 +90,7 @@ fn query_fields_changed(before: &Value, after: &Value) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|v| v["matches_query"] == true)
+        .filter(|v| v["matches_query"] == true || v["written_by_module"] == true)
         .any(|bound| {
             after.as_array().is_none_or(|fields| {
                 !fields.iter().any(|current| {
@@ -88,7 +146,7 @@ fn answer_valid(value: &Value, documents: &[Value], constraints: &Value, outputs
         o["name"].as_str().is_some_and(|name| {
             names.insert(name) && wanted.contains(&o["name"]) && references(&o["source_ids"], &ids)
         })
-    }) && names.len() == wanted.len()
+    }) && (value["empty"] == true || names.len() == wanted.len())
 }
 
 fn selection_reason(characters: usize, fits_model: bool) -> Option<&'static str> {
@@ -144,7 +202,7 @@ fn collection_summary(
     mode: &str,
     trigger: Option<&str>,
 ) -> Value {
-    json!({"owner":"platform","capability_scope":context.scope,"selection_mode":mode,"selection_reason":trigger,
+    json!({"owner":"platform","capability_scope":context.scope,"capability_contract":context.page["_node_override"].get("scope").unwrap_or(&context.page["node"]["scope"]),"selection_mode":mode,"selection_reason":trigger,
         "page_characters":page_characters,"character_limit":oas_domain::site_node::PAGE_CHARACTER_LIMIT,"selected_regions":selected["region_refs"],"reason":selected["reason"],
         "document_count":documents.len(),"characters":documents.iter().filter_map(|d|d["text"].as_str()).map(|s|s.chars().count()).sum::<usize>(),
         "candidate_outline_truncated":mode!="full_page"&&(observation["truncated"]==true||selected["_observation_reduced"]==true),
@@ -187,13 +245,14 @@ impl Run<'_> {
                 .map(|(_, v)| v.clone())
                 .collect::<Vec<_>>()
         );
-        let observation = self
+        let mut observation = self
             .site_command(
                 handle,
                 "node_op",
                 json!({"method":"_capture","args":[null,{"values":values,"outline":false}]}),
             )
             .await?;
+        bind_written_controls(&mut observation, context.actions);
         let mut captured = self.site_command(handle,"node_op",json!({"method":"_capture_page","args":[null,{"generation":observation["generation"]}]})).await?;
         let page_characters = captured["page_characters"]
             .as_u64()
@@ -249,7 +308,7 @@ impl Run<'_> {
                 self.node_trial_progress(page, json!({"phase":"selecting"}))
                     .await?;
                 let endpoint = self.model_endpoint()?;
-                self.site_json("site_collect",json!({"query":question,"page_title":page["name"],"fields":page["fields"],"parameters":parameters,"constraints":constraints,
+                self.site_json("site_collect",json!({"query":question,"page_title":page["name"],"fields":answer_fields(page,parameters),"parameters":parameters,"constraints":constraints,
                     "requested_outputs":page["requested_outputs"],"capability_scope":scope,"observation":outline,
                     "selection_trigger":{"reason":reason,"page_characters":page_characters,"character_limit":oas_domain::site_node::PAGE_CHARACTER_LIMIT,
                         "answer_input_token_limit":oas_domain::model::input_token_limit(endpoint,"site_answer"),"tokenizer":endpoint.options["tokenizer"]}}),|v|{
@@ -337,7 +396,7 @@ impl Run<'_> {
         original: &Value,
         values: &Value,
     ) -> Result<Value> {
-        let current = self
+        let mut current = self
             .site_command(
                 handle,
                 "node_op",
@@ -350,6 +409,18 @@ impl Run<'_> {
         {
             return Err(sites::failed("SITE_DOCUMENT_CHANGED"));
         }
+        if let Some(controls) = current["query_values"].as_array_mut() {
+            for control in controls {
+                if original["query_values"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|v| v["written_by_module"] == true && v["selector"] == control["selector"])
+                {
+                    control["written_by_module"] = json!(true);
+                }
+            }
+        }
         Ok(current)
     }
 
@@ -361,15 +432,31 @@ impl Run<'_> {
         collection: &Value,
     ) -> Value {
         let source:Vec<_>=documents.iter().map(|d|json!({"id":d["id"],"url":d["url"],"title":d["title"],"markdown":d["markdown"],"date_contexts":d["date_contexts"],"truncated":d["truncated"],"total_rows":d["total_rows"],"record_limit":d["record_limit"],"graphics":d["graphics"]})).collect();
-        json!({"query":context.question,"page_title":context.page["name"],"fields":context.page["fields"],"parameters":context.parameters,"constraints":context.constraints,
-            "requested_outputs":context.page["requested_outputs"],"query_context":self.query_context,"capability_scope":context.scope,
-            "execution":{"actions":context.actions,"network":context.receipt["network"],"result_url":current["url"],"query_values":current["query_values"]},"collection":collection,"documents":source})
+        json!({"query":context.question,"page_title":context.page["name"],"fields":answer_fields(context.page,context.parameters),"parameters":context.parameters,"constraints":context.constraints,
+            "requested_outputs":context.page["requested_outputs"],"query_context":self.query_context,"reported_query_outcome":context.page["_node_reported_outcome"],"capability_scope":context.scope,"capability_contract":context.page["_node_override"].get("scope").unwrap_or(&context.page["node"]["scope"]),
+            "execution":{"input_receipts":input_receipts(context.actions),"candidate_resolutions":candidate_receipts(context.actions),"recorded_action_count":context.actions.len(),"recorded_network_events":context.receipt["network"].as_array().map_or(0,Vec::len),"full_diagnostics_in_request_record":true,"result_url":current["url"],"query_values":current["query_values"]},"collection":collection,"documents":source})
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn answer_context_keeps_actual_selected_values_without_unused_choices_or_polling_logs() {
+        let page = json!({"fields":[{"key":"country","type":"enum","label":"Country","contract":{"options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}}]});
+        let compact = answer_fields(&page, &json!({"country":"b"}));
+        assert_eq!(
+            compact[0]["contract"]["options"],
+            json!([{"value":"b","label":"B"}])
+        );
+        let receipts = input_receipts(&[
+            json!({"method":"wait","args":[500]}),
+            json!({"method":"fill","control":{"selector":"#q"},"actual_value":"old"}),
+            json!({"method":"fill","control":{"selector":"#q"},"actual_value":"new"}),
+        ]);
+        assert_eq!(receipts.as_array().unwrap().len(), 1);
+        assert_eq!(receipts[0]["actual_value"], "new");
+    }
     #[test]
     fn unrelated_search_widget_initialization_does_not_change_the_executed_query() {
         let before = json!([{"selector":"#query","value":"Tokyo","matches_query":true},{"selector":"#navbar","value":"Beijing","matches_query":false}]);
@@ -384,6 +471,35 @@ mod tests {
         let unchecked =
             json!([{"selector":"#station","value":"Tokyo","matches_query":true,"checked":false}]);
         assert!(query_fields_changed(&checked, &unchecked));
+        let mut aliased = json!({"query_values":[{"selector":"#query","value":"Native label","matches_query":false},{"selector":"#navbar","value":"default","matches_query":false}]});
+        bind_written_controls(
+            &mut aliased,
+            &[
+                json!({"method":"fill","control":{"selector":"#query"},"actual_value":"Original full name","error":null}),
+            ],
+        );
+        assert_eq!(aliased["query_values"][0]["written_by_module"], true);
+        let mut changed = aliased["query_values"].clone();
+        changed[1]["value"] = json!("new default");
+        assert!(!query_fields_changed(&aliased["query_values"], &changed));
+        changed[0]["value"] = json!("Other entity");
+        assert!(query_fields_changed(&aliased["query_values"], &changed));
+    }
+    #[test]
+    fn candidate_mapping_survives_answer_projection_and_a_failed_reresolution_removes_it() {
+        let resolved = json!({"field":"entity","requested":"Full entity name","status":"selected","candidate":{"text":"Native name","selector":"#actual"},"generation":"current"});
+        let mut actions =
+            vec![json!({"method":"resolveOption","candidate_resolution":resolved,"error":null})];
+        let receipts = candidate_receipts(&actions);
+        assert_eq!(receipts[0]["requested"], "Full entity name");
+        assert_eq!(receipts[0]["candidate"]["text"], "Native name");
+        let mut failed = actions.clone();
+        failed.push(
+            json!({"method":"resolveOption","args":["entity"],"error":"SITE_DOCUMENT_CHANGED"}),
+        );
+        assert_eq!(candidate_receipts(&failed), json!([]));
+        actions.push(json!({"method":"resolveOption","candidate_resolution":{"field":"entity","status":"ambiguous"},"error":null}));
+        assert_eq!(candidate_receipts(&actions), json!([]));
     }
     #[test]
     fn assessment_requires_current_citations_and_all_conditions_and_outputs() {
@@ -399,6 +515,12 @@ mod tests {
         assert!(!answer_valid(&valid, &docs, &constraints, &outputs));
         valid["citations"] = json!(["current"]);
         valid["outputs"].as_array_mut().unwrap().pop();
+        assert!(!answer_valid(&valid, &docs, &constraints, &outputs));
+        valid["empty"] = json!(true);
+        valid["outputs"] = json!([]);
+        valid["answer"] = json!("本次广州查询明确没有匹配记录。");
+        assert!(answer_valid(&valid, &docs, &constraints, &outputs));
+        valid["conditions"][0]["value"] = json!("北京");
         assert!(!answer_valid(&valid, &docs, &constraints, &outputs));
     }
     #[test]

@@ -81,6 +81,8 @@ impl FailureRegistration {
         };
         self.input["code"] = json!(error.code);
         if self.action == "node_result" {
+            self.input["result"]["failure_kind"] =
+                json!(oas_domain::site_node::failure_kind(error));
             self.input["result"]["error"] = json!({"code":error.code});
             self.input["result"]["status"] = json!(if error.code == "SITE_LOGIN_REQUIRES_USER" {
                 "requires_user"

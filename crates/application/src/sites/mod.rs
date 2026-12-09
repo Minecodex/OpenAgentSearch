@@ -9,6 +9,7 @@ mod flows;
 mod login_model;
 mod node;
 mod routing;
+mod selection;
 use crate::{
     SiteInvocation,
     engine::{Engine, Execution, ExecutionContext, Run},
@@ -158,6 +159,7 @@ impl Run<'_> {
                         | "site_analyze"
                         | "site_collect"
                         | "site_answer"
+                        | "site_resolve_option"
                 ) && model_calls < 3
                     && outcome.as_ref().is_err_and(|error| {
                         matches!(
@@ -238,7 +240,12 @@ impl Run<'_> {
                 Err(e) => return Err(e),
             };
             if attempt == 0 && model_calls < 3 {
-                input["_correction"] = correction(stage, &input, &rejected);
+                let mut repair = correction(stage, &input, &rejected);
+                if !repair.is_object() {
+                    repair = json!({"message":repair});
+                }
+                repair["validation"] = failure.clone();
+                input["_correction"] = repair;
             } else {
                 break;
             }
@@ -293,7 +300,7 @@ impl Run<'_> {
                 let result = self
                     .site_json(
                         "site_analyze",
-                        json!({"url":input["url"],"page":observation}),
+                        json!({"url":input["url"],"page":oas_domain::site_analysis::project(&observation)}),
                         |v| analysis_schema(v, input, &controls),
                     )
                     .await?;
@@ -303,11 +310,13 @@ impl Run<'_> {
                 let mut page = json!({"name":result["title"],"url":input["url"],"country":result["country"].as_str().unwrap_or(""),
                     "fields":[],"protected":result["auth_needed"]==true||input["account_id"].is_string(),"enabled":true,"account_id":input["account_id"],"allowed_origins":[]});
                 let mut evidence = Vec::new();
-                for mut field in result["fields"].as_array().cloned().unwrap_or_default() {
+                for field in result["fields"].as_array().cloned().unwrap_or_default() {
                     evidence.push(json!({"field":field["key"],"ref":field["ref"],"observed":controls.iter().find(|c|c["ref"]==field["ref"])}));
-                    field.as_object_mut().unwrap().remove("ref");
-                    page["fields"].as_array_mut().unwrap().push(field);
                 }
+                page["fields"] = json!(oas_domain::site_analysis::fields(
+                    &result["fields"],
+                    &controls
+                )?);
                 sites::validate("pages", &page)?;
                 self.site_command(
                     &handle,
@@ -382,6 +391,8 @@ impl Run<'_> {
                     .cloned()
                     .ok_or_else(|| Error::invalid("page_id"))?;
                 page["_flow_force"] = json!(input["relearn"] == true);
+                page["request_date"] =
+                    json!(oas_domain::site_fields::request_date(&self.query_context));
                 if input["_node_page_version"].is_number()
                     && input["_node_page_version"] != page["version"]
                 {
@@ -412,7 +423,7 @@ impl Run<'_> {
                         })
                         .unwrap_or(json!(["查询结果与来源"]));
                     page["_node_override"] = json!({"source":source,"sha256":oas_domain::cache::hash(source),"sdk_version":oas_domain::site_node::SDK_VERSION,
-                        "description":description,"requested_outputs":outputs});
+                        "description":description,"requested_outputs":outputs,"scope":metadata.get("scope").unwrap_or(&page["node"]["scope"])});
                 }
                 page["_node_debug"] = json!(input["parameters"].is_object());
                 if input["_node_epoch"].is_number() {
@@ -737,6 +748,8 @@ fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
             json!({"index":index,"missing":required.iter().filter(|key|target.get(**key).is_none()).collect::<Vec<_>>()})
         }).collect::<Vec<_>>();
         json!({"message":"targets 每项必须包含全部 required_target_fields。question 是针对该目标保留原条件的查询字符串，不能省略或用 requested_outputs 替代。仅一个目标且不需要改写时可复制 original_query。只返回完整 schema。","required_target_fields":required,"missing_target_fields":missing,"original_query":input["query"]})
+    } else if stage == "site_resolve_option" {
+        json!({"message":"只选择当前 candidates 中真实且唯一匹配原始目标及父条件的引用。not_found 的 search_text 必须是尚未尝试的保留同一目标的搜索词，或 null；不能重复当前 search_text 或 attempted_searches，也不能用无依据的大小写/空格变体循环。无有效新词就返回 null，不修改原始条件。","attempted_searches":input["attempted_searches"],"current_search_text":input["search_text"]})
     } else if stage == "site_plan" {
         let pages = input["pages"]
             .as_array()
@@ -773,7 +786,9 @@ fn correction(stage: &str, input: &Value, rejected: &Value) -> Value {
             })
             .take(64)
             .collect::<Vec<_>>();
-        json!({"message":"纠正上次分析 JSON。字段类型仅允许 text/date/number/enum，checkbox/radio/boolean 都不是字段类型；原生输入中的此类选择用 enum 和可见语义 choices 表达。字段 ref 只允许当前观察中 tag 为 input/select/textarea 的业务输入控件。div、button、a 等自定义选择器不能作为字段 ref，也不能改用不对应的输入框冒充。已有默认值的未支持可选控件可省略，用户明确指定的人数、舱位等条件仍由后续查询规划和结果核验保留；若必需参数只有未支持控件则返回 error，不得省略后声称可查询。已有默认值的原生筛选项设为可选。分类必须包含 name、description。只返回规定 schema。","allowed_field_types":["text","date","number","enum"],"allowed_field_tags":["input","select","textarea"],"invalid_field_types":invalid,"invalid_field_refs":invalid_refs})
+        let validation_error=oas_domain::site_analysis::fields(&rejected["fields"],controls).and_then(|fields|sites::validate("pages",&json!({"name":rejected["title"],"url":input["url"],"country":rejected["country"],"fields":fields,"protected":false,"account_id":null}))).err().map(|e|json!({"code":e.code,"details":e.details}));
+        let supported=controls.iter().filter(|c|analysis_input_control(c)).take(64).map(|c|json!({"ref":c["ref"],"tag":c["tag"],"role":c["role"],"type":c["type"],"label":c["label"]})).collect::<Vec<_>>();
+        json!({"message":"纠正上次分析 JSON。仅支持 text/date/number/enum。ref 必须指向本次实际输入或具有 combobox/listbox/aria-haspopup=listbox 语义的选择器，普通按钮不能冒充字段。选择器可能是 button/div，依据真实角色而不是仅依据标签判断。depends_on 引用本次字段 key，不能使用 ref、label、未知键或自依赖。非枚举的 choices 可为 [] 或 null，原生选项由宿主写入，不能编造。已有有效默认值的筛选可设可选；无法表达的必需控件返回 error，不省略后声称支持。分类包含 name、description。","allowed_field_types":["text","date","number","enum"],"allowed_field_tags":["input","select","textarea"],"allowed_field_roles":["combobox","listbox"],"supported_field_refs":supported,"validation_error":validation_error,"invalid_field_types":invalid,"invalid_field_refs":invalid_refs})
     } else {
         json!(
             "上次输出不符合本阶段的 JSON schema，请检查字段类型、ID、国家代码、查询条件和必填项。只返回本阶段规定的 JSON。"
@@ -859,7 +874,7 @@ fn facts_cover(value: &Value, _parameters: &Value, constraints: &Value) -> bool 
         })
 }
 fn analysis_input_control(control: &Value) -> bool {
-    ["input", "select", "textarea"].contains(&control["tag"].as_str().unwrap_or(""))
+    oas_domain::site_analysis::input_control(control)
 }
 fn analysis_schema(value: &Value, input: &Value, controls: &[Value]) -> bool {
     if !value["auth_needed"].is_boolean()
@@ -884,13 +899,11 @@ fn analysis_schema(value: &Value, input: &Value, controls: &[Value]) -> bool {
         {
             return false;
         }
-        let mut field = field.clone();
-        let Some(map) = field.as_object_mut() else {
-            return false;
-        };
-        map.remove("ref");
-        normalized.push(field);
+        normalized.push(field.clone());
     }
+    let Ok(normalized) = oas_domain::site_analysis::fields(&json!(normalized), controls) else {
+        return false;
+    };
     sites::validate("pages",&json!({"name":value["title"],"url":input["url"],"country":value["country"].as_str().unwrap_or(""),"fields":normalized,
         "protected":input["account_id"].is_string(),"account_id":input["account_id"]})).is_ok()
         && sites::validate("categories",&value["category"]).is_ok()

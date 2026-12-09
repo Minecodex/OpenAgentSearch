@@ -16,6 +16,39 @@ async function page(t,html){
 }
 const op=(view,method,target,options={})=>view.evaluate(({method,target,options})=>oasSiteWithReading(()=>oasNodeDOM(method,target,options)),{method,target,options});
 
+test('native selection rejects ambiguous values instead of choosing the first option',async t=>{
+ const view=await page(t,'<form role="search"><label>City<select id="city"><option value="same">City A</option><option value="same">City B</option></select></label><button>Search</button></form>');
+ await assert.rejects(op(view,'select','#city',{value:'same'}),/SITE_NODE_OPTION_AMBIGUOUS/);
+ await op(view,'select','#city',{value:'City B'});assert.equal(await view.locator('#city').evaluate(n=>n.selectedIndex),1);
+});
+
+test('candidate identities retain native codes and root links without exposing private attributes',async t=>{
+ const view=await page(t,'<main><a id="same" data-code="a" data-secret="PRIVATE_TOKEN" href="/place/a?access_token=PRIVATE_TOKEN">Same city</a><a id="same" data-code="b" href="/place/b">Same city</a></main>');
+ const rows=await op(view,'read','main a');assert.equal(rows.length,2);assert.notEqual(rows[0].selector,rows[1].selector);
+ assert.equal(rows[0].properties['data-code'],'a');assert.equal(rows[1].properties['data-code'],'b');
+ assert.equal(rows[0].links[0].href,'https://fixture.example/place/a');
+ assert.ok(!JSON.stringify(rows).includes('PRIVATE_TOKEN'));
+});
+
+test('a composite query selector owns its real popup without granting account-edit controls',async t=>{
+ const view=await page(t,'<form role="search"><label>City<input id="query"></label><button id="region" role="combobox" aria-haspopup="listbox" aria-controls="regions" type="button">Choose region</button><div id="regions" role="listbox"><button id="option" role="option" type="button">Guangdong</button></div><button>Search</button></form><form aria-label="Edit account"><button id="account" role="combobox" aria-haspopup="listbox" type="button">Change region</button></form>');
+ await op(view,'locate','#region',{method:'click'});
+ await op(view,'locate','#option',{method:'click'});
+ await assert.rejects(op(view,'locate','#account',{method:'click'}),/SITE_ACTION_FORBIDDEN/);
+});
+
+test('analysis retains native option labels and values and marks incomplete option observations',async t=>{
+ const view=await page(t,'<form role="search"><label>Region<select id="region"><option value="gd">广东</option><option disabled value="blocked">Blocked</option></select></label><button>Search</button></form>');
+ const observation=await view.evaluate(()=>oasSiteObserve({}));
+ const region=observation.controls.find(c=>c.tag==='select');
+ assert.equal(region.options_complete,true);assert.equal(region.option_count,2);
+ assert.deepEqual(region.options.map(o=>[o.value,o.label,o.disabled]),[['gd','广东',false],['blocked','Blocked',true]]);
+ await view.locator('#region').evaluate(node=>{for(let i=0;i<511;i++)node.add(new Option('Label '+i,'value-'+i));});
+ const expanded=await view.evaluate(()=>oasSiteObserve({}));
+ assert.equal(expanded.controls.find(c=>c.tag==='select').options_complete,false);
+ assert.equal(expanded.controls.find(c=>c.tag==='select').option_count,513);
+});
+
 test('platform collection reads complete regions and rejects stale or invented references',async t=>{
  const rows=Array.from({length:20},(_,i)=>'<tr><td>Train '+(i+1)+'</td><td>'+(100+i)+'</td></tr>').join('');
  const view=await page(t,'<nav>Unrelated navigation</nav><main id="result"><h1>Tokyo forecast</h1><p>Updated 2026-12-05</p><table><tr><th>Train</th><th>Value</th></tr>'+rows+'</table><div data-private>SECRET_PRIVATE</div><section hidden>SECRET_HIDDEN</section></main>');
@@ -155,4 +188,43 @@ test('full-page body preserves all loaded table rows while excluding private for
  const table=Array.from({length:550},(_,n)=>'<tr><td>Train '+(n+1)+'</td><td>'+n+'</td></tr>').join('');
  const view=await page(t,'<main><table><tr><th>Train</th><th>Fare</th></tr>'+table+'</table></main><aside>Adjacent public panel</aside><form>PRIVATE_FORM_CANARY<input value="PRIVATE_INPUT_CANARY"></form><div contenteditable>PRIVATE_EDITOR_CANARY</div><div role="textbox">PRIVATE_TEXTBOX_CANARY</div><p hidden>PRIVATE_HIDDEN_CANARY</p>');
  const data=await op(view,'capturePage',null,{generation:'current'});assert.match(data.documents[0].markdown,/Train 550/);assert.match(data.documents[0].markdown,/Adjacent public panel/);assert.equal(data.documents[0].truncated,false);assert.doesNotMatch(JSON.stringify(data),/PRIVATE_/);await assert.rejects(op(view,'capturePage',null,{generation:'stale'}),/SITE_DOCUMENT_CHANGED/);
+});
+
+async function weatherPickerModule(failures=0,gate=false){
+ const {runInNewContext}=await import('node:vm'),module={exports:{}},events=[];let attempts=0,submitted=false;
+ const code=readFileSync(new URL('../assets/query-nodes/scripts/cn_weather.js',import.meta.url),'utf8');
+ runInNewContext(code,{module,URL},{timeout:1000});
+ const candidate='a[href$=".shtml#search"]';
+ const page={
+  inspect:async()=>({title:'Weather page',url:'https://weather.example/entry',text:'09:15 实况'}),
+  click:async target=>events.push(['click',target]),
+  press:async(...args)=>events.push(['press',...args]),
+  wait:async ms=>events.push(['wait',ms]),
+  goto:async url=>{events.push(['goto',url]);return {url};},
+  waitFor:async(target,options={})=>{events.push(['waitFor',target]);if(target===candidate){attempts++;if(gate)throw Error('SITE_LOGIN_REQUIRES_USER');if(attempts<=failures)throw Error('SITE_NODE_WAIT_CONDITION');}return {text:submitted?'Observed native place':'Entry default place'};},
+  resolveOption:async(field,target)=>{assert.equal(field,'city');assert.equal(target,candidate);events.push(['resolved']);return {status:'selected',candidate:{selector:'#observed-place',text:'Observed native place',links:[{href:'https://www.weather.com.cn/weather1d/observed.shtml#search'}]}};},
+  submit:async target=>{assert.equal(target,'#observed-place');submitted=true;events.push(['submit',target]);},
+  url:async()=>submitted?'https://weather.example/observed':'https://weather.example/entry',
+  waitUntil:async check=>check(),
+ };
+ const input=Object.freeze({city:'Original requested place'}),result=await module.exports({page,reference_date:'2026-12-09'},input);
+ assert.equal(input.city,'Original requested place');return {result,events};
+}
+test('weather picker normal readiness does not add a recovery delay',async()=>{
+ const {result,events}=await weatherPickerModule();assert.equal(result.status,'ready');assert.equal(events.filter(e=>e[0]==='click').length,1);assert.equal(events.some(e=>e[0]==='wait'),false);
+});
+test('weather picker refocuses once only after its menu failed to open',async()=>{
+ const {result,events}=await weatherPickerModule(1);assert.equal(result.status,'ready');assert.equal(events.filter(e=>e[0]==='click'&&e[1]==='#txtZip').length,2);assert.ok(events.some(e=>e[0]==='press'&&e[1]==='#txtZip'&&e[2]==='Tab'));assert.equal(events.filter(e=>e[0]==='submit').length,1);assert.equal(result.diagnostics.city,'Original requested place');
+});
+test('weather picker unresolved readiness stays a failure and never uses its entry city',async()=>{
+ const {result,events}=await weatherPickerModule(3);assert.equal(result.status,'error');assert.equal(events.filter(e=>e[0]==='click'&&e[1]==='#txtZip').length,3);assert.equal(events.filter(e=>e[0]==='goto').length,1);assert.equal(events.some(e=>e[0]==='resolved'||e[0]==='submit'),false);
+});
+test('weather picker can reload the same observed entry once without changing its target',async()=>{
+ const {result,events}=await weatherPickerModule(2);assert.equal(result.status,'ready');assert.equal(events.filter(e=>e[0]==='goto').length,1);assert.equal(events.filter(e=>e[0]==='submit').length,1);assert.equal(result.diagnostics.city,'Original requested place');
+});
+test('weather candidate observation includes both relative and absolute result links',async t=>{
+ const view=await page(t,'<a id="relative" href="native.shtml#search">Native place</a><a id="absolute" href="https://fixture.example/weather1d/other.shtml#search">Other place</a>');await view.evaluate(()=>history.replaceState(null,'','/weather1d/current.shtml'));const rows=await op(view,'read','a[href$=".shtml#search"]');assert.equal(rows.length,2);assert.equal(rows.find(r=>r.selector==='#relative').links[0].href,'https://fixture.example/weather1d/native.shtml#search');
+});
+test('weather picker human verification is not retried as an initialization error',async()=>{
+ const {result,events}=await weatherPickerModule(0,true);assert.equal(result.status,'error');assert.match(result.error.message,/SITE_LOGIN_REQUIRES_USER/);assert.equal(events.filter(e=>e[0]==='click').length,1);assert.equal(events.some(e=>e[0]==='press'||e[0]==='submit'),false);
 });

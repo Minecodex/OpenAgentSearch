@@ -13,7 +13,7 @@ test('owned image builder names cannot select an unbounded or unrelated default 
 
 test('development and every acceptance service use the shared hard budget without swap',()=>{
  assert.equal(cargoJobs,1);
- for(const role of ['build','api','browser','db','index','hot','objects','web']){
+ for(const role of ['build','api','browser','interactive','db','index','hot','objects','web']){
   const flags=resourceFlags(role);
   assert.ok(flags.includes('--cgroup-parent='+resourceParent));
   const memory=flags.find(x=>x.startsWith('--memory=')).slice('--memory='.length);

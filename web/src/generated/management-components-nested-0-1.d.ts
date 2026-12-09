@@ -5,6 +5,62 @@ import type { $defs } from "./management-$defs";
 import type { operations } from "./management-operations";
 import type { WithRequired } from "./management-WithRequired";
 export interface NestedMap0Part1 {
+    /** @description 仅含已发送的调用，按实际端点 ID 去重，保留首次派发顺序和当时名称。空数组表示未调用，null 表示调用归属缺失。 */
+    usedEndpoints: {
+        /** Format: uuid */
+        endpoint_id: string;
+        endpoint_name: string | null;
+    }[] | null;
+    /**
+     * RequestExecutionSummary
+     * @description 本次请求实际执行的检索、评分、材料与接入点摘要。
+     */
+    "request-execution.schema": {
+        /** @description 列表和总结按实际发出的查询变体计数，原问题仅在参与搜索时计入。其他操作为 null。单项未知为 null，确知无命中为 0。 */
+        retrieval: {
+            variant_count: components["schemas"]["count"];
+            completed_variants: number;
+            incomplete_variants: number;
+            /** @description 已完成分支的已知命中下界。 */
+            known_raw_candidates: number;
+            /** @description 已完成分支的已知去重下界。 */
+            known_unique_candidates: number;
+            raw_candidates: components["schemas"]["count"];
+            unique_candidates: components["schemas"]["count"];
+        } | null;
+        /** @description 按首次派发顺序列逻辑评分批次。同批重试只计一次。已知未评分的总结返回空数组，不适用或批次未知返回 null。 */
+        score_batches: {
+            batch_id: string;
+            candidate_count: components["schemas"]["count"];
+        }[] | null;
+        /**
+         * @description 总结以最终引用的段判断正文、简介或混合。单 URL 正文用 body，成功的列表用 search_results。无结果用 none，测试或来源未知为 null。
+         * @enum {unknown}
+         */
+        answer_source: "body" | "snippet" | "mixed" | "search_results" | "none" | null;
+        endpoints: {
+            search: components["schemas"]["usedEndpoints"];
+            reader: components["schemas"]["usedEndpoints"];
+            model: components["schemas"]["usedEndpoints"];
+        };
+        $defs: {
+            count: number | null;
+            /** @description 仅含已发送的调用，按实际端点 ID 去重，保留首次派发顺序和当时名称。空数组表示未调用，null 表示调用归属缺失。 */
+            usedEndpoints: {
+                /** Format: uuid */
+                endpoint_id: string;
+                endpoint_name: string | null;
+            }[] | null;
+        };
+    };
+    /** CachedOrigin */
+    "cache-origin.schema": {
+        lookup_id: string;
+        snapshot_id: string;
+        call_id: string;
+        source: string;
+        collected_at: number;
+    };
     /** SearchVariantEvidence */
     "search-variant.schema": {
         variant_id: string;
@@ -74,7 +130,7 @@ export interface NestedMap0Part1 {
         model_input?: Record<string, never>;
         model_output?: Record<string, never>;
         /** @enum {unknown} */
-        task?: "rewrite" | "score" | "segments" | "compress" | "synthesis" | "cache_summary" | "site_understand" | "site_plan" | "site_analyze" | "site_step" | "site_collect" | "site_answer";
+        task?: "rewrite" | "score" | "segments" | "compress" | "synthesis" | "cache_summary" | "site_understand" | "site_plan" | "site_analyze" | "site_step" | "site_collect" | "site_answer" | "site_resolve_option";
         /** @description 模型消息版本；版本 4 起使用自然语言任务及参考材料块，用户消息保留原问题。 */
         prompt_version?: string;
         tokenizer?: string;

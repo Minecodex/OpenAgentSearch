@@ -96,6 +96,15 @@
 .site-field-choices {
   grid-column: 1 / -1;
 }
+.site-field-contract { grid-column: 1 / -1; min-width: 0; }
+.site-field-contract summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
+.site-contract-options { display: grid; gap: 6px; max-height: 240px; overflow: auto; }
+.site-contract-options > div { display: flex; gap: 12px; flex-wrap: wrap; padding: 6px; background: var(--subtle); border-radius: 5px; }
+.site-contract-options span { color: var(--muted); overflow-wrap: anywhere; }
+.site-contract-range { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 12px; }
+.site-acceptance-cases { display: grid; gap: 8px; max-height: 240px; overflow: auto; padding: 0; list-style: none; }
+.site-acceptance-cases li { display: flex; align-items: start; gap: 10px; padding: 8px; background: var(--subtle); border-radius: 6px; }
+.site-acceptance-cases li > span { overflow-wrap: anywhere; }
 .site-enabled-control {
   display: flex;
   align-items: center;

@@ -78,7 +78,7 @@ async fn export_with_options(
 }
 async fn package(app: App, path: SitePath, h: HeaderMap, options: Value) -> Response {
     let result=async{
-        oas_domain::validation::allowed_fields(&options,&["description","requested_outputs","samples","sample_queries"])?;
+        oas_domain::validation::allowed_fields(&options,&["description","requested_outputs","samples","sample_queries","scope","acceptance_cases"])?;
         let current=app.repo.site_node(path.project,&path.key).await?;
         let page=&current["page"];
         let node=&current["node"];
@@ -88,16 +88,17 @@ async fn package(app: App, path: SitePath, h: HeaderMap, options: Value) -> Resp
         if outputs.as_array().is_none_or(|a|a.is_empty()||a.len()>32||a.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty()||s.len()>512))){return Err(Error::invalid("requested_outputs"));}
         let samples=options.get("samples").cloned().unwrap_or_else(||node.get("samples").cloned().unwrap_or(json!([])));
         if samples.as_array().is_none_or(|a|a.len()>8){return Err(Error::invalid("samples"));}
-        for sample in samples.as_array().unwrap(){site_node::validate_input(page,sample)?;}
+        for sample in samples.as_array().unwrap(){site_node::validate_sample(page,sample)?;}
         let queries=options.get("sample_queries").cloned().unwrap_or_else(||node.get("sample_queries").cloned().unwrap_or(json!([])));
         if queries.as_array().is_none_or(|a|a.len()>8||a.iter().any(|v|v.as_str().is_none_or(|s|s.trim().is_empty()||s.chars().count()>2048))){return Err(Error::invalid("sample_queries"));}
         let prefix=path.project.map(|p|format!("/admin/v1/projects/{p}")).unwrap_or("/admin/v1".into());
-        let task=json!({"task_version":2,"platform_url":app.origin,"resource_id":page["id"],"resource_version":page["version"],"resource_title":page["name"],
+        let previous=if matches!(node["last_run"]["status"].as_str(),Some("error"|"requires_user")){&node["last_run"]}else if node["last_trial"]["error_code"].is_string(){&node["last_trial"]}else{&Value::Null};
+        let task=json!({"task_version":3,"platform_url":app.origin,"resource_id":page["id"],"resource_version":page["version"],"resource_title":page["name"],
             "entry_url":page["url"],"country":page["country"],"analysis_fields":page["fields"],"input_schema":site_node::input_schema(page),
             "output_schema":serde_json::from_str::<Value>(site_node::OUTPUT_SCHEMA).map_err(|_|Error::internal())?,"sdk_version":site_node::SDK_VERSION,"allowed_origins":page["allowed_origins"],
-            "authoring_goal":description,"requested_outputs":outputs,"samples":samples,"sample_queries":queries,"timeout_ms":120000,
+            "authoring_goal":description,"requested_outputs":outputs,"samples":samples,"sample_queries":queries,"scope":options.get("scope").unwrap_or(&node["scope"]),"acceptance_cases":options.get("acceptance_cases").unwrap_or(&node["acceptance_cases"]),"required_coverage":oas_domain::site_acceptance::required_coverage(page),"timeout_ms":120000,
             "test_path":format!("{prefix}/site-pages/{}/node-test",path.key),"task_path":format!("{prefix}/site-tasks"),
-            "previous_failure":node.get("last_trial").filter(|v|v.is_object()).unwrap_or(&node["last_run"]),"diagnostic_path":node.get("last_trial").and_then(|v|v["request_id"].as_str()).or_else(||node["last_run"]["request_id"].as_str()).map(|id|format!("/admin/v1/requests/{id}/export")),"business_validation":"platform_model"});
+            "previous_failure":previous,"diagnostic_path":previous["request_id"].as_str().map(|id|format!("/admin/v1/requests/{id}/export")),"business_validation":"platform_model"});
         super::node_skill::document(&task,node)
     }.await;
     match result {
@@ -123,7 +124,7 @@ async fn test(
         let current=app.repo.site_node(project,&key).await?;
         if current["page"]["version"]!=input["expected_version"]||!input["expected_version"].is_i64(){return Err(oas_domain::sites::conflict());}
         let debug=input.get("parameters").is_some();
-        if debug {site_node::validate_input(&current["page"],&input["parameters"])?;if input.get("query").is_some(){return Err(Error::invalid("query"));}}
+        if debug {site_node::validate_sample(&current["page"],&input["parameters"])?;if input.get("query").is_some(){return Err(Error::invalid("query"));}}
         else {oas_domain::sites::text(&input,"query",2048)?;}
         let source=input.as_object_mut().unwrap().remove("source");
         if source.is_none()&&!current["node"].is_object(){return Err(site_node::failure("SITE_NODE_REQUIRED"));}

@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseModelPrompt} from './prompt-fixture.mjs';
 import {toolReply} from './model-tools-fixture.mjs';
+import {contractPage,contractModel} from './contract-fixture.mjs';
 const escape=value=>String(value).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
 const json=(res,value)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
 const expired=new Set();
@@ -17,9 +18,13 @@ export const siteFlowEmptyTexts=new Map();
 export const siteFlowOutputLabels=new Map();
 export const expireSiteAccount=name=>expired.add(name);
 function model(input){
+ const taskName=input.tools?.[0]?.function?.name;
+ let contractInput;try{contractInput=JSON.parse(input.messages.find(m=>m.role==='user').content);}catch{}
+ if(contractInput){const result=contractModel(taskName,contractInput);if(result)return result;}
  if(input.tool_choice?.function?.name==='oas_query_page'){
   const data=JSON.parse(input.messages.find(m=>m.role==='user').content);
   if(data.query_module){
+   if(data.query==='Show historical weather observations from 1900')return {unavailable:'Historical observations are outside this fixture capability'};
    const operation={id:'host-bound',mode:'query',validation:'platform_collection',inputs:data.page.fields.map(f=>f.key),required_inputs:data.required_inputs,checks:[],outputs:data.available_outputs};
    const result=model({messages:[{role:'system',content:'受限网页检索组件：逐项判断全部给定网页'},{role:'user',content:JSON.stringify({query:data.query,pages:[{...data.page,id:'current',capabilities:[operation]}],_correction:data.correction})}]}).pages[0];
    if(!result.applicable)return {unavailable:result.reason};
@@ -58,7 +63,6 @@ function model(input){
   return null;
  }
  let data;try{data=JSON.parse(input.messages.find(m=>m.role==='user').content);}catch{return {error:'bad input'};}
- const taskName=input.tools?.[0]?.function?.name;
  if(taskName==='oas_site_collect'){
   if(data.query.includes('scope check')&&!data.capability_scope?.includes('Fixture city query'))return {error:'The operation scope was lost before collection'};
   const regions=data.observation.regions||[],whole=regions.find(r=>r.text.includes('Query conditions:')&&(r.text.includes('Forecast value:')||r.text.includes('No results')));
@@ -76,6 +80,7 @@ function model(input){
  }
  if(system.includes('category_ids=[]')){
   const categories=data.categories.filter(c=>/weather|天气/i.test(c.name));
+  if(/Boston|广州/.test(data.query)){const us=/Boston/.test(data.query);return {category_ids:categories.map(c=>c.id),targets:[{location_kind:'place',location:us?'Boston':'广州',country:us?'US':'CN',country_explicit:true,question:data.query,constraints:{country:us?'US':'CN',city:us?'Boston':'广州'}}]};}
   return {category_ids:/weather|天气/i.test(data.query)?categories.map(c=>c.id):[],targets:[{location_kind:'place',location:/Tokyo/i.test(data.query)?'Tokyo':'Beijing',country:/Tokyo/i.test(data.query)?'JP':'CN',country_explicit:false,question:data.query.includes('workflow-original')?'Resolved target: '+data.query:data.query,constraints:{}}]};
  }
  if(system.includes('逐项判断全部给定网页')){const planned={pages:data.pages.map(p=>{
@@ -157,6 +162,7 @@ function model(input){
  return {error:'Unknown site task'};
 }
 export async function siteHandler(req,res,url,input,raw){
+ const portal=contractPage(url);if(portal!==null){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(portal);return true;}
  if(url.pathname==='/site/replay.css'){
   siteReplayAssetRequests.push({kind:'style',case:url.searchParams.get('case')});
   res.writeHead(200,{'Content-Type':'text/css'});res.end('.archive-marker{color:rgb(12,34,56);border:3px solid rgb(32,64,96);padding:8px}');return true;

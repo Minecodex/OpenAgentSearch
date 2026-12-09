@@ -22,13 +22,34 @@ mod scopes;
 // is covered by nodes::only_current_formal_trial_unlocks_activation_and_replacement_invalidates_it.
 async fn approve_fixture_page(repo: &Repository, owner: Option<uuid::Uuid>, page: &Value) -> Value {
     let key = page["id"].as_str().unwrap();
-    let saved=repo.site_node_save(owner,key,json!({"source":"module.exports=async function query(){return {status:'ready'};};","expected_version":page["version"]})).await.unwrap();
-    let task=repo.site_task_create(owner,"trial","fixture-executor",json!({"page_id":key,"query":"Read authorized fixture material","_node_execution":true,"_node_page_version":saved["version"]})).await.unwrap();
-    let tid = task["id"].as_str().unwrap();
-    repo.site_node_begin_trial(owner, key, tid, &saved["version"])
-        .await
-        .unwrap();
-    repo.site_task_update(owner,tid,"complete",Some(json!({"planning_mode":"natural_language","queries":[{"verified":true,"node":{"status":"ready","contract_valid":true,"sha256":saved["node"]["sha256"]},"result":{"collection":{"owner":"platform"},"answer":{"supported":true},"documents":[{"text":"Authorized fixture material","markdown":"Authorized fixture material","url":page["url"]}]}}]})),None).await.unwrap();
+    let saved=repo.site_node_save(owner,key,json!({"source":"module.exports=async function query(){return {status:'ready'};};","expected_version":page["version"],
+        "scope":{"operation":"read","entities":"authorized fixture","time_range":"current","coverage":"fixed page","limitations":["no mutations"],"result_identity":["material"]},
+        "acceptance_cases":[{"id":"a","query":"Read authorized fixture material","expected":"ready","covers":["variation"]},{"id":"b","query":"Summarize the authorized page","expected":"ready","covers":["paraphrase"]},{"id":"n","query":"Change the account","expected":"unsupported","covers":["unsupported"]}]})).await.unwrap();
+    for question in [
+        "Read authorized fixture material",
+        "Summarize the authorized page",
+        "Change the account",
+        "Read authorized fixture material",
+    ] {
+        let task=repo.site_task_create(owner,"trial","fixture-executor",json!({"page_id":key,"query":question,"_node_execution":true,"_node_page_version":saved["version"]})).await.unwrap();
+        let tid = task["id"].as_str().unwrap();
+        repo.site_node_begin_trial(owner, key, tid, &saved["version"])
+            .await
+            .unwrap();
+        if question == "Change the account" {
+            repo.site_task_update(
+                owner,
+                tid,
+                "error",
+                None,
+                Some(json!({"code":"SITE_QUERY_UNSUPPORTED"})),
+            )
+            .await
+            .unwrap();
+        } else {
+            repo.site_task_update(owner,tid,"complete",Some(json!({"planning_mode":"natural_language","queries":[{"parameters":{},"verified":true,"node":{"status":"ready","contract_valid":true,"sha256":saved["node"]["sha256"]},"result":{"collection":{"owner":"platform"},"answer":{"supported":true,"empty":false},"documents":[{"text":"Authorized fixture material","markdown":"Authorized fixture material","url":page["url"]}]}}]})),None).await.unwrap();
+        }
+    }
     let mut input = json!({"enabled":true,"expected_version":saved["version"]});
     for field in [
         "name",

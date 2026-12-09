@@ -24,6 +24,7 @@ pub(crate) fn view(page: &mut Value) {
     page["node"] = json!({"version":node["version"],"sha256":node["sha256"],"sdk_version":node["sdk_version"],"state":state,"can_enable":can_enable,"can_trial":state!="stale"&&state!="testing","trial":node["trial"],"last_trial":node["last_trial"],
         "description":node["description"],"requested_outputs":node["requested_outputs"],"samples":node["samples"],"sample_queries":node.get("sample_queries").cloned().unwrap_or(json!([])),
         "authoring_status":node["authoring_status"],"contract_validation":"valid","business_validation":"platform_model",
+        "scope":node["scope"],"acceptance_cases":node.get("acceptance_cases").filter(|v|v.is_array()).cloned().unwrap_or(json!([])),"acceptance":node["acceptance"],"health":node["health"],
         "last_run":if node["last_run"].is_object(){json!({"status":node["last_run"]["status"],"error_code":node["last_run"]["error"]["code"],"finished_at":node["last_run"]["finished_at"]})}else{Value::Null},"builtin":node["builtin"]==true});
 }
 
@@ -52,6 +53,8 @@ impl Repository {
                 "samples",
                 "sample_queries",
                 "authoring_status",
+                "scope",
+                "acceptance_cases",
             ],
         )?;
         let source = input["source"]
@@ -77,6 +80,8 @@ impl Repository {
                 "requested_outputs",
                 "samples",
                 "sample_queries",
+                "scope",
+                "acceptance_cases",
             ] {
                 if input.get(key).is_none() && metadata.get(key).is_some() {
                     input[key] = metadata[key].clone();
@@ -131,6 +136,17 @@ impl Repository {
         }) {
             return Err(Error::invalid("sample_queries"));
         }
+        for key in ["scope", "acceptance_cases"] {
+            if input.get(key).is_none() {
+                input[key] = current["node"][key].clone();
+            }
+        }
+        if !input["scope"].is_null() && !oas_domain::site_acceptance::valid_scope(&input["scope"]) {
+            return Err(Error::invalid("scope"));
+        }
+        if !input["acceptance_cases"].is_null() {
+            oas_domain::site_acceptance::validate(&current["page"], &input["acceptance_cases"])?;
+        }
         let outputs = input["requested_outputs"]
             .as_array()
             .filter(|a| {
@@ -170,12 +186,12 @@ impl Repository {
             }
         }
         for sample in samples.as_array().unwrap() {
-            site_node::validate_input(&page, sample)?;
+            site_node::validate_sample(&page, sample)?;
         }
         let epoch = page["_node"]["epoch"].as_u64().unwrap_or(0) + 1;
         page["_node"] = json!({"version":page["_node"]["version"].as_u64().unwrap_or(0)+1,"epoch":epoch,"source":source,"sha256":crate::crypto::hash(&source),
             "sdk_version":site_node::SDK_VERSION,"definition":site_node::definition(&page),"input_schema":site_node::input_schema(&page),
-            "description":description,"requested_outputs":outputs,"samples":samples,"sample_queries":input["sample_queries"],"authoring_status":author,"state":"pending_trial","trial":null,"last_run":null,"builtin":page["_node"]["builtin"]==true||crate::site_node_defaults::matches_builtin(&page,&source)});
+            "description":description,"requested_outputs":outputs,"samples":samples,"sample_queries":input["sample_queries"],"scope":input["scope"],"acceptance_cases":input["acceptance_cases"],"acceptance":null,"health":{"state":"untested","failures":0},"authoring_status":author,"state":"pending_trial","trial":null,"last_run":null,"builtin":page["_node"]["builtin"]==true||crate::site_node_defaults::matches_builtin(&page,&source)});
         page["enabled"] = json!(false);
         page["version"] = json!(page["version"].as_i64().unwrap() + 1);
         page["updated_at"] = json!(chrono::Utc::now());
@@ -249,8 +265,14 @@ impl Repository {
         if !site_node::contract_matches(&page, node) {
             return Err(site_node::failure("SITE_NODE_STALE"));
         }
+        if !administration && node["health"]["state"] == "needs_user" {
+            return Err(oas_domain::site_flow::human_required());
+        }
+        if !administration && node["health"]["state"] == "suspended" {
+            return Err(site_node::failure("SITE_NODE_NOT_READY"));
+        }
         if !administration && (page["enabled"] != true || !site_node::trial_passed(&page, node)) {
-            return Err(site_node::failure("SITE_NODE_REQUIRED"));
+            return Err(site_node::failure("SITE_NODE_NOT_READY"));
         }
         let result =
             json!({"node":node,"page_version":page["version"],"origins":page["allowed_origins"]});
@@ -276,17 +298,23 @@ impl Repository {
         let result = &input["result"];
         page["_node"]["last_run"] = json!({"status":result["status"].as_str(),"error":{"code":result["error"]["code"].as_str()},
             "request_id":result["request_id"].as_str().filter(|id|Uuid::parse_str(id).is_ok()),"sha256":input["sha256"],
-            "contract":result["contract"].as_str(),"business":result["business"].as_str(),"finished_at":chrono::Utc::now()});
+            "contract":result["contract"].as_str(),"business":result["business"].as_str(),"failure_kind":result["failure_kind"],"finished_at":chrono::Utc::now()});
         if input["formal_trial"] != true
             && !matches!(input["result"]["status"].as_str(), Some("ready" | "empty"))
+            && matches!(
+                result["failure_kind"].as_str(),
+                None | Some("script" | "source")
+            )
         {
-            page["_node"]["state"] = json!(if result["status"] == "requires_user" {
-                "needs_login"
-            } else {
-                "failed"
-            });
-            page["_node"]["trial"] = Value::Null;
-            page["enabled"] = json!(false);
+            let failures = page["_node"]["health"]["failures"].as_u64().unwrap_or(0) + 1;
+            page["_node"]["health"] = json!({"state":if result["status"]=="requires_user"{"needs_user"}else if failures>=3{"suspended"}else{"degraded"},"failures":failures,"error_code":result["error"]["code"],"finished_at":chrono::Utc::now()});
+            if failures >= 3 || result["status"] == "requires_user" {
+                page["_node"]["acceptance"] = Value::Null;
+                page["_node"]["trial"] = Value::Null;
+                page["_node"]["state"] = json!("pending_trial");
+            }
+        } else if matches!(result["status"].as_str(), Some("ready" | "empty")) {
+            page["_node"]["health"] = json!({"state":"healthy","failures":0});
         }
         sqlx::query("UPDATE site_resources SET body=$2,updated_at=now() WHERE id=$1")
             .bind(id)

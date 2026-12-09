@@ -70,6 +70,8 @@ export interface NestedMap0Part0 {
          */
         required: boolean;
         choices?: string[];
+        /** @description 本站输入语义、真实选项、依赖和范围。动态候选及截断列表不是完整枚举。 */
+        contract?: components["schemas"]["SiteFieldContract"] | null;
     };
     SiteCategoryInput: {
         name: string;
@@ -1121,6 +1123,31 @@ export interface NestedMap0Part0 {
             as_of: number;
         };
     };
+    SiteFieldOption: {
+        value: string;
+        label: string;
+        aliases?: string[];
+        parents?: {
+            [key: string]: string;
+        };
+    };
+    SiteFieldContract: {
+        description?: string;
+        semantic_type?: string;
+        /** @enum {unknown} */
+        source?: "free_text" | "static" | "dynamic" | "cascade";
+        complete?: boolean;
+        options?: components["schemas"]["SiteFieldOption"][];
+        depends_on?: string[];
+        minimum?: number | null;
+        maximum?: number | null;
+        /** Format: date */
+        min_date?: string | null;
+        /** Format: date */
+        max_date?: string | null;
+        min_day_offset?: number | null;
+        max_day_offset?: number | null;
+    };
     SiteWorkflow: {
         /** @enum {string} */
         state: "unverified" | "learning" | "ready" | "repairing" | "needs_login" | "blocked";
@@ -1134,6 +1161,24 @@ export interface NestedMap0Part0 {
         /** Format: date-time */
         verified_at: string | null;
         attempts: number;
+    };
+    SiteCapabilityScope: {
+        operation: string;
+        entities: string;
+        time_range: string;
+        coverage: string;
+        limitations: string[];
+        result_identity: string[];
+    };
+    SiteAcceptanceCase: {
+        id: string;
+        query: string;
+        /** @enum {unknown} */
+        expected: "ready" | "empty" | "unsupported" | "ambiguous";
+        covers: string[];
+        parameters?: {
+            [key: string]: string | number;
+        } | null;
     };
     SiteQueryNodeSummary: {
         version: number;
@@ -1170,6 +1215,14 @@ export interface NestedMap0Part0 {
             finished_at: string;
         } | null;
         sample_queries: string[];
+        scope?: components["schemas"]["SiteCapabilityScope"] | null;
+        acceptance_cases?: components["schemas"]["SiteAcceptanceCase"][];
+        acceptance?: {
+            [key: string]: unknown;
+        } | null;
+        health?: {
+            [key: string]: unknown;
+        } | null;
     };
     SiteNodeDocument: {
         page: components["schemas"]["SitePage"];
@@ -1194,6 +1247,8 @@ export interface NestedMap0Part0 {
          */
         authoring_status: "complete" | "blocked" | "incomplete" | "unverified";
         sample_queries?: string[];
+        scope?: components["schemas"]["SiteCapabilityScope"] | null;
+        acceptance_cases?: components["schemas"]["SiteAcceptanceCase"][];
     };
     SiteNodeTaskOptions: {
         description?: string;
@@ -1202,6 +1257,8 @@ export interface NestedMap0Part0 {
             [key: string]: unknown;
         }[];
         sample_queries?: string[];
+        scope?: components["schemas"]["SiteCapabilityScope"] | null;
+        acceptance_cases?: components["schemas"]["SiteAcceptanceCase"][];
     };
     /** @description Natural-language query runs planning, the query-only JS, programmatic whole-page collection and one grounded verification/answer call. AI region selection is added only if readable Unicode text/Markdown exceeds 100000 characters or the complete answer request exceeds the configured tokenizer/input/context budget after output reservation. Trial progress phase is executing, collecting, selecting (only when needed), or answering. Only a saved-source natural-language trial may grant activation. parameters selects developer debugging; source selects a draft and never grants activation. The same capability scope is carried through planning, collection and answering; result.collection.capability_scope records it. Region row counts and region timestamps retain their local meaning. */
     SiteNodeTestInput: {
@@ -1642,60 +1699,4 @@ export interface NestedMap0Part0 {
         model_calls: number;
     };
     count: number | null;
-    /** @description 仅含已发送的调用，按实际端点 ID 去重，保留首次派发顺序和当时名称。空数组表示未调用，null 表示调用归属缺失。 */
-    usedEndpoints: {
-        /** Format: uuid */
-        endpoint_id: string;
-        endpoint_name: string | null;
-    }[] | null;
-    /**
-     * RequestExecutionSummary
-     * @description 本次请求实际执行的检索、评分、材料与接入点摘要。
-     */
-    "request-execution.schema": {
-        /** @description 列表和总结按实际发出的查询变体计数，原问题仅在参与搜索时计入。其他操作为 null。单项未知为 null，确知无命中为 0。 */
-        retrieval: {
-            variant_count: components["schemas"]["count"];
-            completed_variants: number;
-            incomplete_variants: number;
-            /** @description 已完成分支的已知命中下界。 */
-            known_raw_candidates: number;
-            /** @description 已完成分支的已知去重下界。 */
-            known_unique_candidates: number;
-            raw_candidates: components["schemas"]["count"];
-            unique_candidates: components["schemas"]["count"];
-        } | null;
-        /** @description 按首次派发顺序列逻辑评分批次。同批重试只计一次。已知未评分的总结返回空数组，不适用或批次未知返回 null。 */
-        score_batches: {
-            batch_id: string;
-            candidate_count: components["schemas"]["count"];
-        }[] | null;
-        /**
-         * @description 总结以最终引用的段判断正文、简介或混合。单 URL 正文用 body，成功的列表用 search_results。无结果用 none，测试或来源未知为 null。
-         * @enum {unknown}
-         */
-        answer_source: "body" | "snippet" | "mixed" | "search_results" | "none" | null;
-        endpoints: {
-            search: components["schemas"]["usedEndpoints"];
-            reader: components["schemas"]["usedEndpoints"];
-            model: components["schemas"]["usedEndpoints"];
-        };
-        $defs: {
-            count: number | null;
-            /** @description 仅含已发送的调用，按实际端点 ID 去重，保留首次派发顺序和当时名称。空数组表示未调用，null 表示调用归属缺失。 */
-            usedEndpoints: {
-                /** Format: uuid */
-                endpoint_id: string;
-                endpoint_name: string | null;
-            }[] | null;
-        };
-    };
-    /** CachedOrigin */
-    "cache-origin.schema": {
-        lookup_id: string;
-        snapshot_id: string;
-        call_id: string;
-        source: string;
-        collected_at: number;
-    };
 }

@@ -5,6 +5,7 @@ import {writeFile} from 'node:fs/promises';
 import {assert} from './proof.mjs';
 import {secureSiteFixture,siteReplayAssetRequests} from '../site-fixture.mjs';
 import {setup,close,admin,project,business,recorded,upstream,sleep,server} from './context.mjs';
+import {acceptanceScope,acceptanceCases,acceptance} from './site-node-support.mjs';
 let made,category,page,tls;
 const fields=[{key:'city',label:'City',type:'text',required:true},{key:'date',label:'Date',type:'date',required:true},{key:'metric',label:'Metric',type:'enum',choices:['Temperature','Rain']}];
 const path=suffix=>'projects/'+made.project.id+'/site-'+suffix;
@@ -19,7 +20,7 @@ const source=String.raw`module.exports=async function query(ctx,input){
 const samples=[{city:'Beijing',date:'2026-11-29',metric:'Temperature'},{city:'Beijing',date:'2026-11-30',metric:'Temperature'}];
 const questions=['Beijing weather on 2026-11-29','Beijing weather on 2026-11-30'];
 async function install(resource,prefix=path('pages/')){
- const current=await admin(prefix+resource.id);return admin(prefix+resource.id+'/node',{source,description:'Fixture city query; the host owns full-page archival',requested_outputs:['Forecast value'],samples,sample_queries:questions,authoring_status:'complete',expected_version:current.version},'PUT');
+ const current=await admin(prefix+resource.id);return admin(prefix+resource.id+'/node',{source,description:'Fixture city query; the host owns full-page archival',requested_outputs:['Forecast value'],samples,sample_queries:questions,scope:acceptanceScope,acceptance_cases:acceptanceCases(current.fields),authoring_status:'complete',expected_version:current.version},'PUT');
 }
 async function create(name,url,extra={}){const value=await admin(path('pages'),pageInput(name,url,extra),'POST',201);await install(value);return value;}
 async function terminal(id,state='complete',allowWaiting=false){
@@ -32,12 +33,12 @@ async function trial(resource,query=questions[0],expected='complete'){
 }
 async function replay(id){await recorded(id);const value=await admin('requests/'+id+'/export');return {value,entries:value.payloads.flatMap(payload=>(payload.replay||[]).filter(m=>m.kind==='webpage').map(material=>({payload,material})))};}
 async function layout(id,material){return admin('requests/'+id+'/replay/'+material.material_id+'/layout');}
-async function activate(prefix,id){const value=await admin(prefix+id);assert.equal(value.node.can_enable,true);return admin(prefix+id,{...Object.fromEntries(['name','url','country','fields','category_id','account_id','protected','allowed_origins','login_origins'].map(k=>[k,value[k]])),enabled:true,expected_version:value.version},'PUT');}
+async function activate(prefix,id){const owner=prefix.match(/^projects\/([^/]+)\//)?.[1]||null,value=await acceptance(owner,{id});assert.equal(value.node.can_enable,true);return admin(prefix+id,{...Object.fromEntries(['name','url','country','fields','category_id','account_id','protected','allowed_origins','login_origins'].map(k=>[k,value[k]])),enabled:true,expected_version:value.version},'PUT');}
 before(async()=>{await setup();tls=await secureSiteFixture();made=await project({name:'Uploaded node replay acceptance',list_timeout_ms:120000,summary_timeout_ms:120000,content_timeout_ms:120000});for(let n=0;n<200;n++){if((await admin('diagnostics')).scheduler.ready_interactive_workers>=1)break;assert.ok(n<199);await sleep(100);}category=await admin(path('categories'),{name:'Weather',description:'Weather for a city and date'},'POST',201);page=await create('Replay weather',upstream+'/site/weather?replay=trial&flow=query-node');});
 after(async()=>{tls?.closeAllConnections();tls?.close();close();});
 
-test('analysis corrects custom controls without archiving an analysis screen',async()=>{
- const started=await admin(path('analysis'),{url:upstream+'/site/flight-controls'},'POST',202),value=await terminal(started.id);assert.deepEqual(value.result.page.fields.map(f=>f.key).sort(),['city','date']);const {value:record,entries}=await replay(value.id);assert.equal(entries.length,0);const attempts=record.payloads.filter(p=>p.span.stage==='site_analyze');assert.equal(attempts.length,2);assert.deepEqual(attempts[1].input._correction.allowed_field_tags,['input','select','textarea']);
+test('analysis excludes unsupported custom controls without archiving an analysis screen',async()=>{
+ const started=await admin(path('analysis'),{url:upstream+'/site/flight-controls'},'POST',202),value=await terminal(started.id);assert.deepEqual(value.result.page.fields.map(f=>f.key).sort(),['city','date']);const {value:record,entries}=await replay(value.id);assert.equal(entries.length,0);const attempts=record.payloads.filter(p=>p.span.stage==='site_analyze');assert.equal(attempts.length,1);assert.ok(!attempts[0].input.page.controls.some(c=>c.tag==='div'&&c.role==='button'));
 });
 test('one frozen uploaded JS records distinct full snapshots for A B and A without archival refetches',async()=>{
  siteReplayAssetRequests.length=0;const calls=new Set(),dates=[];

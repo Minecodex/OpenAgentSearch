@@ -20,10 +20,10 @@ function oasNodeDOM(method,target,options={}) {
   }
   const label=node=>(node.getAttribute('aria-label')||(node.labels?.[0]&&text(node.labels[0]))||node.getAttribute('placeholder')||node.title||text(node)||node.name||'').trim();
   function path(node) {
-    if(node.id)return '#'+CSS.escape(node.id);
+    if(node.id&&document.querySelectorAll('#'+CSS.escape(node.id)).length===1)return '#'+CSS.escape(node.id);
     const parts=[];
     for(let current=node;current&&current!==document.documentElement;current=current.parentElement){
-      if(current.id){parts.unshift('#'+CSS.escape(current.id));break;}
+      if(current.id&&document.querySelectorAll('#'+CSS.escape(current.id)).length===1){parts.unshift('#'+CSS.escape(current.id));break;}
       const siblings=[...(current.parentElement?.children||[])].filter(n=>n.localName===current.localName);
       parts.unshift(current.localName+(siblings.length>1?':nth-of-type('+(siblings.indexOf(current)+1)+')':''));
     }
@@ -153,8 +153,8 @@ function oasNodeDOM(method,target,options={}) {
   }
   function queryField(node) {
     if(oasSiteQueryField(node))return true;
-    if(!node.matches('input,textarea,select,[role=combobox]')||oasSiteSensitive(node)||oasSiteUnsafeControl(node))return false;
-    if(['password','hidden','file','submit','button','reset'].includes(node.type))return false;
+    if(!node.matches('input,textarea,select,[role=combobox],[role=listbox],[aria-haspopup=listbox]')||oasSiteSensitive(node)||oasSiteUnsafeControl(node))return false;
+    if(['password','hidden','file','submit','reset'].includes(node.type)||node.type==='button'&&!node.matches('[role=combobox],[role=listbox],[aria-haspopup=listbox]'))return false;
     if(node===oasNodeInput&&label(node)===oasNodeInputLabel)return true;
     if(node!==oasNodeInput&&oasNodeInput&&oasNodeInputLabel&&label(node)===oasNodeInputLabel&&queryField(oasNodeInput)&&node.matches('input[role=combobox][aria-controls]')&&
        node.getAttribute('aria-controls').split(/\s+/).some(id=>document.getElementById(id)?.isConnected))return true;
@@ -252,9 +252,9 @@ function oasNodeDOM(method,target,options={}) {
     const control='input,textarea,select,button,a[href],[role=button],[role=combobox],[role=option],[role=tab],[contenteditable=true],[onclick],[tabindex],li,summary';
     const controls=[...(root.matches(control)?[root]:[]),...root.querySelectorAll(control)].filter(visible).filter(n=>!privateControl(n)).slice(0,500).map(node=>({
       selector:path(node),tag:node.localName,type:node.type,role:node.getAttribute('role'),label:label(node).slice(0,700),value:node.matches('input,textarea,select')&&!queryField(node)?undefined:node.value,
-      readonly:node.readOnly,disabled:node.disabled,checked:node.matches('input[type=checkbox],input[type=radio]')?node.checked:undefined,href:node.localName==='a'?publicURL(node.href):undefined,
+      readonly:node.readOnly,disabled:node.disabled,min:node.getAttribute('min'),max:node.getAttribute('max'),checked:node.matches('input[type=checkbox],input[type=radio]')?node.checked:undefined,href:node.localName==='a'?publicURL(node.href):undefined,
       controls:node.getAttribute('aria-controls'),expanded:node.getAttribute('aria-expanded'),
-      options:node.localName==='select'&&queryField(node)?[...node.options].map(o=>({value:o.value,text:o.text,selected:o.selected})):undefined
+      options:node.localName==='select'&&queryField(node)?[...node.options].filter(o=>!privateControl(o)&&!o.closest('[data-private]')).map(o=>({value:o.value,text:o.text,selected:o.selected})):undefined
     }));
     const regions=[...root.querySelectorAll('h1,h2,h3,h4,table,main,article,section,div[id],p[id],ul[id]')].filter(visible).filter(n=>n.innerText?.trim().length>3).slice(0,400)
       .map(node=>({selector:path(node),tag:node.localName,text:text(node).trim().slice(0,280)}));
@@ -267,7 +267,7 @@ function oasNodeDOM(method,target,options={}) {
     if(options.generation&&options.generation!==oasDocument)throw Error('SITE_DOCUMENT_CHANGED');
     if(!safeAction(node,kind))throw Error('SITE_ACTION_FORBIDDEN');
     node.scrollIntoView({block:'center',inline:'center'});
-    if(node.matches('input,textarea,select')){oasNodeInput=node;oasNodeInputLabel=label(node);}
+    if(node.matches('input,textarea,select,[role=combobox],[role=listbox],[aria-haspopup=listbox]')&&queryField(node)){oasNodeInput=node;oasNodeInputLabel=label(node);}
     if(method==='focus')node.focus();
     const rect=node.getBoundingClientRect();
     const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
@@ -278,9 +278,12 @@ function oasNodeDOM(method,target,options={}) {
   if(method==='select'){
     const node=one();
     if(node.localName!=='select'||!safeAction(node,'select'))throw Error('SITE_ACTION_FORBIDDEN');
-    const option=[...node.options].find(o=>o.value===String(options.value)||o.text===String(options.value));
-    if(!option||option.disabled)throw Error('SITE_VALUE_INVALID');
-    node.value=option.value;node.dispatchEvent(new Event('input',{bubbles:true}));node.dispatchEvent(new Event('change',{bubbles:true}));
+    const all=[...node.options],byValue=all.filter(o=>o.value===String(options.value));
+    const matches=byValue.length?byValue:all.filter(o=>(o.label||o.text)===String(options.value));
+    if(matches.length>1)throw Error('SITE_NODE_OPTION_AMBIGUOUS');
+    const option=matches[0];
+    if(!option||option.disabled||option.parentElement?.disabled===true||privateControl(option)||option.closest('[data-private]'))throw Error('SITE_VALUE_INVALID');
+    node.selectedIndex=all.indexOf(option);node.dispatchEvent(new Event('input',{bubbles:true}));node.dispatchEvent(new Event('change',{bubbles:true}));
     return {value:node.value};
   }
   if(method==='inputEvents'||method==='setValue'){
@@ -302,9 +305,10 @@ function oasNodeDOM(method,target,options={}) {
     const nodes=select(target);
     if(nodes.length>500)throw Error('SITE_NODE_LIMIT');
     return nodes.map(node=>({...doc(),selector:path(node),tag:node.localName,in_form:!!node.closest('form'),text:text(node).trim().slice(0,60000),
+      properties:Object.fromEntries([...node.attributes].filter(a=>/^(?:id|value|title|aria-label|data-(?:[\w]+-)*(?:code|value|id|key|name))$/i.test(a.name)&&!/secret|token|csrf|password|nonce|session|auth/i.test(a.name)).slice(0,16).map(a=>[a.name,a.value.slice(0,512)])),
       markdown:markdown(node).replace(/\n{3,}/g,'\n\n').trim().slice(0,80000),html:cleanHTML(node).slice(0,100000),
       rows:[...(node.localName==='tr'?[node]:[]),...node.querySelectorAll('tr')].filter(visible).map(row=>[...row.querySelectorAll('th,td')].map(cell=>text(cell).trim())).slice(0,120),
-      links:[...node.querySelectorAll('a[href]')].filter(visible).map(n=>({text:text(n),href:publicURL(n.href)})).filter(n=>n.href).slice(0,100)}));
+      links:[...(node.matches('a[href]')?[node]:[]),...node.querySelectorAll('a[href]')].filter(visible).map(n=>({text:text(n),href:publicURL(n.href)})).filter(n=>n.href).slice(0,100)}));
   }
   throw Error('SITE_ACTION_INVALID');
 }

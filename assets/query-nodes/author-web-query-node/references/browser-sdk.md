@@ -21,6 +21,10 @@ Every page operation is asynchronous and must be awaited.
 | `waitFor(target, {text?,timeout_ms?})` | Wait for a visible match; text may match an input's value |
 | `wait(ms)` | Short explicit UI wait, subject to the task deadline |
 | `url()` | Read the current URL |
+| `resolveOption(field, candidates, {search_text?,attempted_searches?}?)` | Host reads real candidate elements and resolves the declared input, preserving original constraints; returns selected/ambiguous/not_found, candidate, reason and optional refined search text |
+| `searchOption(field, value, {input,candidates,timeout_ms?})` | Fill, await real candidates, resolve and recheck the input; at most three writes and three resolutions, including a search-term refinement or overwritten-input recovery |
+| `waitUntil(asyncCheck, {timeout_ms?,interval_ms?})` | Poll a relevant state; returns its truthy value, bounded by the job deadline and operation limit |
+| `waitForState({ready:target,empty:target,...}, options?)` | Wait for exactly one explicit visible state; simultaneous matches fail as ambiguous |
 
 Target is a CSS string, or `{css?,label?,text?,role?,exact?}`. Matches must be
 unique for actions. The role filter uses explicit DOM role attributes;
@@ -42,6 +46,8 @@ Return `{status:'ready',diagnostics:{...}}` after the current query is ready. Re
 are also defined. The host selects and collects the relevant current regions into documents with URL,
 MD/text, capture time and generated identifiers. Diagnostics are optional JSON.
 
+`unsupported` and `ambiguous` are explicit semantic outcomes; do not use them for loading failures or changed selectors. The read-only context also carries fields, original constraints, the frozen request reference_date and optional query_date. Use that date rather than recalculating today mid-request. Resolution returns a current observed element; use its selector immediately. Any change to document, candidate contents or input values during resolution invalidates it. No first-item, default-target or code-table fallback is performed. A refined search term only changes the next lookup; the host still matches candidates and final material against the original conditions.
+
 Run the supplied client with Node.js 24 or later. The server provides the interpreter, Firefox and SDK.
 
 ```text
@@ -58,3 +64,5 @@ The deployed SDK version is oas-browser-v2. The host checks syntax, SDK boundari
 ## Query readiness and platform collection
 
 Return status ready after the current query result is stable. Do not return source_selectors or fixed result records. The platform owns final collection in the same live browser session, followed by condition checks and a sourced answer. Reading for control discovery and readiness checks remains available. Direct parameter debugging does not unlock activation; formal trials start from a natural-language question.
+
+For manual lookup loops, pass at most three actual `attempted_searches` strings (including the current `search_text`) to `resolveOption`. Repeated next-query suggestions are rejected; an unchanged target may be searched using another evidenced native name, abbreviation or language form. `searchOption` records these attempts automatically, preserves the original input and constraints, and distinguishes a stable unresolved lookup with `lookup_exhausted` from an overwritten or stale widget.

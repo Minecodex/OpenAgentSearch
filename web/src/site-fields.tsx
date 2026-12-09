@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { useApp } from "./state";
 import { Btn, Field, Select, Toggle } from "./ui";
 import { countryCodes, countryLabel, type SiteField } from "./site-types";
+import { SiteFieldContract } from "./site-field-contract";
 export function SiteCountry({
   value,
   change,
@@ -87,17 +88,17 @@ export function SiteFields({
               <Field
                 label={t("可选值，以逗号分隔", "Comma-separated choices")}
                 value={field.choices.join(", ")}
-                change={(v) =>
-                  update(index, {
-                    choices: v
+                change={(v) => {
+                  const choices = v
                       .split(/[,，]/)
                       .map((s) => s.trim())
-                      .filter(Boolean),
-                  })
-                }
+                      .filter(Boolean);
+                  update(index, {choices,...(field.contract?.source==="static"?{contract:{...field.contract,options:choices.map(value=>field.contract?.options?.find(o=>o.value===value)||{value,label:value})}}:{})});
+                }}
               />
             </div>
           )}
+          <SiteFieldContract field={field} change={patch=>update(index,patch)} />
         </div>
       ))}
       <Btn

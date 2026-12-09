@@ -27,8 +27,10 @@ module.exports = async function query(ctx, input) {
       await openPage(search.href);
     }
     const result = await page.waitFor('#breadcrumbs',{text:q,timeout_ms:13000});
-    const echo = result.text.trim().replace(/\.$/,'').toLowerCase();
+    const echo = result.text.trim().replace(/\s+/g,' ').replace(/\.$/,'').toLowerCase();
     if (!echo.endsWith(' for '+q.toLowerCase())) return fail('TERM_MISMATCH',result.text);
+    const totals=await page.read('#breadcrumbs .total-results');
+    if(totals.length===1&&totals[0].text.trim()==='0')return {status:'empty',diagnostics:{query:q,query_echo:result.text,result_url:await page.url()}};
     await page.waitFor('#search-results-list a[href*="/series/"]',{timeout_ms:9500});
     return {status:'ready',diagnostics:{query:q,query_echo:result.text,result_url:await page.url()}};
   } catch (error) {

@@ -42,16 +42,27 @@ pub(super) fn query_constraints(page: &Value, query: &Value) -> Result<Value> {
             offer["id"] == query["capability_id"] && offer["validation"] == "platform_collection"
         })
     {
-        for (field, value) in plan_parameters(page, query)?
-            .as_object()
-            .into_iter()
-            .flatten()
-        {
-            if values
-                .get(field)
-                .is_some_and(|condition| condition != value)
-            {
-                return Err(Error::invalid(field));
+        let native_inputs = plan_parameters(page, query)?;
+        for (field, value) in native_inputs.as_object().into_iter().flatten() {
+            if let Some(condition) = values.get(field).filter(|condition| *condition != value) {
+                let definition = page["fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|f| f["key"] == *field);
+                if definition.is_none_or(|f| {
+                    f["contract"].is_null()
+                        || oas_domain::site_fields::known_conflict(
+                            f,
+                            condition,
+                            value,
+                            &native_inputs,
+                        )
+                }) {
+                    return Err(Error::invalid(field));
+                }
+                // Keep the semantic target. Native input is recorded separately
+                // and cannot replace the original result condition.
             }
             values.entry(field.clone()).or_insert_with(|| value.clone());
         }
@@ -295,6 +306,8 @@ impl Run<'_> {
             .cloned()
             .filter_map(|mut page| {
                 page["reference_date"] = json!(day);
+                page["request_date"] =
+                    json!(oas_domain::site_fields::request_date(&self.query_context));
                 page["target_constraints"] = target["constraints"].clone();
                 if day.is_some()
                     && let Some(offers) = page["capabilities"]
@@ -342,7 +355,7 @@ impl Run<'_> {
                 };
             }
             let input = loop {
-                let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"],"capabilities":p["capabilities"],"reference_date":day,"target_constraints":target["constraints"],"allow_learning":p["allow_learning"]})).collect::<Vec<_>>();
+                let descriptors=pages[start..end].iter().map(|p|json!({"id":p["id"],"name":p["name"],"url":p["url"],"fields":p["fields"],"country":p["country"],"capabilities":p["capabilities"],"reference_date":day,"request_date":p["request_date"],"target_constraints":target["constraints"],"allow_learning":p["allow_learning"]})).collect::<Vec<_>>();
                 let input = json!({"query":question,"target":target,"pages":descriptors,"reference_date":day,"allow_learning":pages[start..end].iter().any(|p|p["allow_learning"]==true)});
                 if self
                     .request_fits(self.model_endpoint()?, "site_plan", &input)

@@ -3,6 +3,7 @@
 use crate::{Error, Result};
 use serde_json::{Value, json};
 
+mod diagnostics;
 pub mod page_call;
 mod site;
 #[cfg(test)]
@@ -193,6 +194,7 @@ pub fn decode_with_input(
     };
     if !validator.is_valid(&value) {
         let mut error = format_error("arguments_schema_mismatch");
+        error.details["issues"] = diagnostics::issues(&validator, &value);
         if let Some(page) = bound_page {
             error.details["_rejected_result"] =
                 page_call::candidates(page, &definition["parameters"], &value["result"]);

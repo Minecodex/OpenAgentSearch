@@ -34,14 +34,19 @@ fn focus_collections(view: &mut Value) {
 }
 
 pub fn is_parameter_control(control: &Value) -> bool {
-    matches!(
+    let choice = matches!(control["role"].as_str(), Some("combobox" | "listbox"))
+        || control["popup"] == "listbox";
+    (matches!(
         control["tag"].as_str(),
         Some("input" | "select" | "textarea")
-    ) && control["disabled"] != true
+    ) || matches!(control["role"].as_str(), Some("combobox" | "listbox"))
+        || control["popup"] == "listbox")
+        && control["disabled"] != true
         && !matches!(
             control["type"].as_str(),
-            Some("password" | "file" | "hidden" | "submit" | "button" | "reset" | "image")
+            Some("password" | "file" | "hidden" | "submit" | "reset" | "image")
         )
+        && (control["type"] != "button" || choice)
 }
 
 /// This only projects model material. The executor retains and verifies the

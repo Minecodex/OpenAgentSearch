@@ -15,6 +15,9 @@ async function parents(name){const raw=await docker('exec',name,'sh','-c','cat /
 
 test('one real Firefox multiplexes six proxy-bound slots and cancels openings without leaking contexts',{timeout:150000},async t=>{
  configureResourceGroup();await mkdir('artifacts/browser-refactor',{recursive:true});const site=await fixture();
+ const transfers=[],commands=[];
+ site.on('request',(request,response)=>{const row={url:request.url,egress:request.headers['x-oas-fixture-egress'],received_at:Date.now()};transfers.push(row);response.once('finish',()=>{row.finished_at=Date.now();row.bytes_written=response.socket?.bytesWritten;});response.once('close',()=>{row.closed_at=Date.now();row.complete=response.writableFinished;});});
+ t.after(()=>writeFile('artifacts/browser-refactor/shared-network.json',JSON.stringify({transfers,commands,requests:site.requests},null,2)));
  t.after(()=>{site.closeAllConnections();return new Promise(yes=>site.close(yes));});
  const outlets=await proxies();t.after(()=>outlets.close());
  const isolated=await isolationFixture(outlets);t.after(()=>isolated.close());
@@ -26,7 +29,7 @@ test('one real Firefox multiplexes six proxy-bound slots and cancels openings wi
  const ready=async()=>(await fetch(base+'/health/ready',{signal:AbortSignal.timeout(2000)})).json();
  for(let i=0;i<120;i++){try{if((await ready()).status==='ready')break;}catch{}if(i===119)assert.fail('shared worker not ready');await delay(150);}
  const job=()=>({job_id:randomUUID(),request_id:randomUUID(),owner:'shared-e2e',pod_uid:name,deadline_ms:30000});
- async function command(job,action,extra={}){const r=await fetch(base+'/internal/jobs',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({...job,deadline_ms:action==='open'?120000:30000,action,...extra}),signal:AbortSignal.timeout(35000)});return {status:r.status,value:await r.json()};}
+ async function command(job,action,extra={}){const started=Date.now();const r=await fetch(base+'/internal/jobs',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({...job,deadline_ms:action==='open'?120000:30000,action,...extra}),signal:AbortSignal.timeout(35000)});const value=await r.json();commands.push({job_id:job.job_id,action,url:extra.url,started_at:started,elapsed_ms:Date.now()-started,status:r.status,...(!r.ok?{error:value}:{})});return {status:r.status,value};}
  const proxy=scheme=>({id:scheme,version:1,scheme,host:'host.docker.internal',port:scheme==='socks5'?18781:18782,auth_mode:'password',secret:{username:'sample',password:'sample-password'}});
  const jobs=Array.from({length:6},job);
  await Promise.all(jobs.map(async(j,i)=>assert.equal((await command(j,'open',{proxy:proxy(i%2?'https':'socks5')})).value.opened,true)));

@@ -14,17 +14,16 @@ module.exports = async function query(ctx, input) {
   try {
     const entry = await openPage("https://kyfw.12306.cn/otn/leftTicket/init");
     if (/access denied|403 forbidden|request rejected|地区暂不可用/i.test(entry.title+' '+entry.text.slice(0,350))) return fail('ACCESS_DENIED',entry.title+' '+entry.text.slice(0,220));
-    async function pickStation(field,name) {
-      await page.fill(field,name);
-      await page.waitFor({css:'#panel_cities [id^=citem_]',text:name},{timeout_ms:4500});
-      const candidates = await page.read('#panel_cities [id^=citem_]');
-      const exact = candidates.filter(c=>c.text.split('\n')[0].trim()===name);
-      if(exact.length!==1) throw Error('没有唯一的精确车站候选 '+name);
-      await page.click(exact[0].selector);
+    async function pickStation(key,field,name) {
+      const selected=await page.searchOption(key,name,{input:field,candidates:'#panel_cities [id^=citem_]',timeout_ms:4500});
+      if(selected.status==='selected')await page.click(selected.candidate.selector);
+      return selected;
     }
-    const from = input.from_station.trim(), to = input.to_station.trim(), date = input.train_date;
-    await pickStation('#fromStationText',from);
-    await pickStation('#toStationText',to);
+    const origin=await pickStation('from_station','#fromStationText',input.from_station.trim());
+    if(origin.status!=='selected')return {status:origin.status==='ambiguous'?'ambiguous':'unsupported',diagnostics:{resolution:origin}};
+    const destination=await pickStation('to_station','#toStationText',input.to_station.trim());
+    if(destination.status!=='selected')return {status:destination.status==='ambiguous'?'ambiguous':'unsupported',diagnostics:{resolution:destination}};
+    const from=origin.candidate.text.split('\n')[0].trim(),to=destination.candidate.text.split('\n')[0].trim(),date=input.train_date;
     await page.fill('#train_date',date);
     await page.press('#train_date','Tab');
     const fields = await page.inspect('#train_date');
@@ -34,6 +33,7 @@ module.exports = async function query(ctx, input) {
     const summary = await page.waitFor('#sear-result',{text:'共计',timeout_ms:16000});
     if(!summary.text.includes(from+' --> '+to) || !summary.text.includes(Number(month)+'月'+Number(day)+'日'))
       return fail('ROUTE_DATE_MISMATCH',summary.text);
+    if(/共计\s*0\s*趟/.test(summary.text))return {status:'empty',diagnostics:{from_station:from,to_station:to,train_date:date,query_echo:summary.text}};
     await page.waitFor('#queryLeftTable > tr[id^=ticket_]',{timeout_ms:10000});
     // The site's initial result also includes other stations in both cities.
     // Apply its real station filters before declaring this exact query ready.

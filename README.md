@@ -8,11 +8,23 @@
 ![React](https://img.shields.io/badge/React-19-149eca)
 ![Helm](https://img.shields.io/badge/Kubernetes-Helm-326ce5)
 
-**为 AI 应用和 Agent 提供网页检索、正文提取与带引用的回答。**
+**为 AI 应用和 Agent 提供网页检索、站点交互查询、正文提取与带引用的回答。**
 
-[控制台](#atlas-控制台) · [业务 API](#业务-api) · [搜索缓存](#搜索缓存) · [快速部署](#快速部署) · [本地开发与测试](#本地开发与测试) · [文档](docs/README.md)
+[控制台](#atlas-控制台) · [站点查询](#站点查询与网页登录) · [业务 API](#业务-api) · [搜索缓存](#搜索缓存) · [浏览器与代理](#浏览器与代理) · [快速部署](#快速部署) · [文档](docs/README.md)
 
 </div>
+
+## 主要功能
+
+| 能力 | 用途 |
+| --- | --- |
+| 网页搜索与正文提取 | 从内置浏览器或外部服务检索网页，返回列表、Markdown、纯文本和有引用的综合回答 |
+| 站点定向查询 | 根据问题、地区和日期选择已启用网页，填写本站参数、选择真实候选，核验查询结果后回答 |
+| 可扩展网页脚本 | 下载站点开发 Skill，由 Coding AI 编写独立 JavaScript；参数契约、正式验收和启用门禁由平台统一管理 |
+| 多服务与项目隔离 | 项目独立 Key、搜索池、正文池、生成模型、语言路由、并发与限时配置，支持同级轮询和池间降级 |
+| 浏览器与出口管理 | 共享检索 Firefox 容器标签页与独立交互执行器，支持 SOCKS5、HTTPS 代理池及出口健康检测 |
+| 搜索缓存 | 按项目复用搜索快照和网页正文，支持材料复核、后台补搜、按需补正文和库存管理 |
+| 请求观测与材料回放 | 查看路由、逐站计划、参数、模型调用和执行耗时，通过引用回看网页原貌、Markdown 与文本 |
 
 ## Atlas 控制台
 
@@ -22,19 +34,43 @@ Atlas 将搜索服务的日常操作集中在一个工作台，支持中文、�
 
 ### 项目与接入点
 
-每个项目有独立的业务 Key。为项目选择搜索池、正文池和生成模型，再按语言设置首选搜索池。同一个服务商的搜索和正文能力可以分别绑定。项目页还提供可复制的 API 调用示例。
+每个项目有独立的业务 Key。为项目选择搜索池、正文池和生成模型，再按语言设置首选搜索池。同一个服务商的搜索和正文能力可以分别绑定。还可调整查询改写、原问是否参与搜索、来源数量、总超时、缓存及浏览器代理池。项目页提供可复制的 API 调用示例。
+
+综合总结可选择网页正文或搜索列表作为材料。选择搜索列表时，直接依据标题、简介及引擎回答总结，省去普通候选网页的正文读取；定向站点查询仍使用已核验的网页结果。普通正文模式可单独允许在提取失败时使用简介，并明确记录实际材料来源。
 
 ![项目卡片展示各项目的搜索池、正文池和模型配置](docs/images/项目.png)
 
-接入点页管理服务地址、凭据、并发和速率限制。可使用内置 Firefox，或接入 Tavily、AnySearch、DeepSeek、SearXNG 和 Crawl4AI 等服务。综合总结使用项目配置的 OpenAI 兼容模型。Firefox 提供稳定的搜索和正文接入点，增加就绪副本即可扩容。
+接入点页管理服务地址、凭据、并发和速率限制。可使用内置 Firefox，或接入 Tavily、AnySearch、DeepSeek、SearXNG 和 Crawl4AI 等服务。综合总结使用项目配置的 OpenAI 兼容模型。Firefox 提供稳定的搜索和正文接入点，增加对应角色的就绪副本即可扩容。
 
 ![接入点列表展示服务商、能力类型、限额和可用状态](docs/images/接入点.png)
 
 ### 站点查询与网页登录
 
-在“站点分类”和“网站账号”的“公共资源 / 项目专属”Tab 中维护归属；公共管理使用独立 Agent 模型，项目查询合并公共及本项目的全部匹配分类。维护各网页自己的国家和查询字段，通过“网页分析”审阅后归类；从网页行登录、试查。“网站账号”维护加密凭据，Firefox 独立 profile 保存站点状态。列表与综合按问题和国家规划适用网页，整体查询继续使用检索调试。[Plan 3 说明](docs/plan3/README.md)
+在“站点分类”和“网站账号”的“公共资源 / 项目专属”Tab 中维护归属。公共资源管理使用独立 Agent 模型，业务查询使用调用项目的生成模型，并合并公共及本项目的匹配分类。网页分析观察真实页面，提取国家、查询字段和选项，管理员审阅后归类；需要登录的网页先绑定账号并完成人工登录。凭据加密保存，Firefox 独立 profile 保留站点状态。[站点接入说明](docs/plan3/README.md)
 
-网页分析确认参数后即可新增，列表按状态提供单文件 skill.md 下载、上传或更换 JS 和真实试用。外部 Coding AI 按 MD 编写、实测并修复参数化 JavaScript，当前版本正式试用成功后才能开启。平台校验输入输出契约、来源及执行边界，业务结果由作者验收。部署初始化自带 9 个公共网页及其字段、样例和脚本；管理员可修改或删除，重启不会恢复已删除资源。[查询节点与内置目录](docs/plan3/07-query-nodes.md)
+![站点分类按国家、查询字段、账号与验收状态管理网页入口](docs/images/站点分类.png)
+
+接入一个新网页的流程：
+
+1. **分析并审阅参数**：为字段说明含义、必填要求、原生选项、日期或数值范围，以及省市等依赖关系。完整静态选项保留实际值与显示名称；动态联想和热门候选保持开放，不把样例当成全部可选范围。
+2. **编写本站脚本**：下载单文件 `skill.md`，由外部 Coding AI 使用受限浏览器 SDK 编写、实测并修复参数化 JavaScript，然后上传。网站选择器与交互顺序保存在脚本中，新增同类网站沿用统一平台接口。
+3. **执行正式验收**：运行自然语言用例，覆盖不同实际输入、改写问法、不支持范围及字段所需的边界场景，再在新任务中复测首个成功用例。AI 规划参数，脚本执行查询，平台取材并核验地点、日期及用户要求，最后生成有来源的回答。
+4. **开启并维护**：当前字段、脚本、能力范围和验收计划全部通过后才可手动开启；修改后重新验收。执行故障、歧义、不支持、明确零结果与需要人工验证分别记录。登录、验证码和明确访问拒绝需要人工处理。
+
+例如，“今天天气怎么样”配合 `region: "中国 广东 广州"`，会按天气分类、国家和各网页能力选择适用站点，再从真实候选确定广州。站点查询接管后直接使用核验结果，不额外执行普通搜索引擎查询；没有匹配分类或适用入口时才进入普通搜索。已选站点的执行失败会如实报告，不伪装成“不适用”或零结果。[参数契约与启用证据](docs/plan3/08-parameter-contracts.md)
+
+初始化内置 9 个公共网页，附带字段、脚本、能力说明与验收用例。管理员可修改或删除，重启不会恢复已删除资源。内置目录同样需要当前版本的正式验收与管理员开启，不保证外部网站永不改版或触发人工验证。
+
+| 内置网页 | 声明的查询范围 |
+| --- | --- |
+| 中国天气网、中央气象台、美国国家气象局 NWS | 城市天气和页面实际提供的预报，时间范围与指标按各站能力核验 |
+| 中国铁路 12306 | 精确车站、单日车次与当前可见的时刻、席别和余票 |
+| 中国南方航空 | 国内单程航班、机场、起降时间及可见票价；不下单，不推断未绑定的舱位价格 |
+| 东方财富 | A 股行情；遇到登录或人机验证时需人工处理 |
+| 巨潮资讯、SEC EDGAR | 关键词公告或申报文件检索，按脚本声明区分全文关键词与精确主体筛选 |
+| FRED | 经济数据系列关键词列表检索，不将系列列表当成具体历史观测值 |
+
+[脚本职责、SDK 与内置目录](docs/plan3/07-query-nodes.md) · [分类、地区与多网页路由](docs/plan3/02-query-routing.md)
 
 ### 请求记录与追踪
 
@@ -42,7 +78,7 @@ Atlas 将搜索服务的日常操作集中在一个工作台，支持中文、�
 
 ![请求记录中的筛选条件、耗时与执行状态](docs/images/请求记录.png)
 
-综合总结的详情保留原问题、改写词、候选网页、评分、分段摘要与最终引用。可以从答案中的引用回看对应网页的归档材料，也可以导出本次请求的 Markdown 报告。请求历史默认保留 7 天，可在管理台调整。
+综合总结的详情保留原问题、改写词、候选网页、评分、分段摘要与最终引用。站点查询还展示地区解析、匹配分类、逐页适用性、实际参数、脚本状态、取材范围和条件核验。可以从答案中的引用回看对应网页的归档材料，也可以导出本次请求的 Markdown 报告。请求历史默认保留 7 天，可在管理台调整；脚本运行健康和历史访问权限分开管理，账号撤权或资源不可见时限制历史材料读取。
 
 ![综合总结追踪展示请求上下文、阶段耗时与执行材料](docs/images/追踪.png)
 
@@ -52,9 +88,9 @@ Atlas 将搜索服务的日常操作集中在一个工作台，支持中文、�
 
 | 接口 | 必填输入 | 返回内容 |
 | --- | --- | --- |
-| `POST /v1/search/list` | `query` | 按排名返回标题、简介和 URL。内置引擎有卡片或带来源的 AI 回答时一并返回 |
+| `POST /v1/search/list` | `query` | 按排名返回标题、简介和 URL。支持站点定向查询；普通内置引擎有卡片或带来源的 AI 回答时一并返回 |
 | `POST /v1/search/content` | `url` | 同一网页的 Markdown、纯文本、字符数和截断信息 |
-| `POST /v1/search/summary` | `query` | 带引用的回答、选用的来源、评分和分段摘要。可传入地区和当前时间以解释相对地点与日期 |
+| `POST /v1/search/summary` | `query` | 带引用的回答、选用的来源、评分和分段摘要。支持站点定向查询及项目配置的总结材料模式 |
 
 例如，设置 `OAS_PROJECT_KEY` 后，以下命令通过本地转发的服务检索三个网页。
 
@@ -65,7 +101,22 @@ curl -sS http://localhost:8080/v1/search/list \
   -d '{"query":"雨量计如何测量降水？","language":"zh","count":3}'
 ```
 
-`language` 指定搜索路由及总结语言，`Accept-Language` 选择错误和警告的语言。参数范围、响应示例和错误码见[业务 API 指南](docs/plan1/02-business-api.md)和[业务 OpenAPI](docs/plan1/contracts/business.openapi.yaml)。
+列表与综合接口都可传入 `region` 地址字符串和 RFC3339 `current_time`，解释“这里”“今天”等相对地点与日期；用户在问题中明确指定的目标优先。省略时间时按服务时区处理，Helm 默认 `Asia/Shanghai`。`language` 指定搜索路由及总结语言，`Accept-Language` 选择错误和警告的语言。参数范围、响应示例和错误码见[业务 API 指南](docs/plan1/02-business-api.md)和[业务 OpenAPI](docs/plan1/contracts/business.openapi.yaml)。
+
+## 浏览器与代理
+
+默认部署两类执行器：
+
+| 角色 | 默认容量 | 使用方式 |
+| --- | --- | --- |
+| 共享检索 | 1 个 Pod、6 个槽位 | 一个 Firefox 配合多个独立容器标签页，承接普通搜索和正文读取，隔离 Cookie 与站点存储 |
+| 交互查询 | 1 个 Pod、1 个槽位 | 独立 Firefox/profile，承接站点脚本、账号登录及需要系统输入的交互；同实例串行执行 |
+
+全局 `browser.maxConcurrency` 默认为 6，两个角色共同遵守该上限；单个请求可能产生多个网页任务，槽位数不等于业务请求的保证并发数。增加共享槽位或交互副本前，需要按实际网页和延迟目标验证容量。
+
+默认两类浏览器合计预留 3 核 CPU、1792Mi 内存；共享检索内存上限 2Gi，交互查询上限 1536Mi，API、数据库和可选缓存另计。CPU request 是调度预留，未设置 CPU 硬上限时可使用节点空余资源。[容量与资源配置](docs/plan1/12-oasctl-and-helm.md#服务时区与浏览器容量)
+
+在“VPN 代理”维护 SOCKS5、HTTPS 代理和有权重的代理池，项目可绑定代理池，也可自动选择可用代理或 Pod 网络。共享槽位绑定已分配出口并持续复用，出口不可用或配置变化时按调度规则重建绑定；容器标签页不提供独立 VPN 网络命名空间。交互账号保留各自站点状态，实际 Pod、槽位和出口可在调用记录中核对。[浏览器与代理池](docs/plan1/07-browser-proxies.md)
 
 ## 搜索缓存
 
@@ -98,7 +149,7 @@ curl -sS http://localhost:8080/v1/search/list \
 
 ```sh
 ./oasctl --version
-./oasctl install --namespace search --release oas --chart ./openagentsearch-0.0.1-beta.tgz \
+./oasctl install --namespace search --release oas --chart ./openagentsearch-0.0.2-beta.tgz \
   --admin-username operator --admin-password-file ./initial-password.txt
 ./oasctl status --namespace search --release oas
 ./oasctl doctor --namespace search --release oas
@@ -109,7 +160,7 @@ Linux 和 macOS 提供 AMD64、ARM64 的 `.tar.gz`，Windows 提供 AMD64 的 `.
 
 ### 使用域名或调整配置
 
-将站点配置保存为 `site-values.yaml`，安装时添加 `--values site-values.yaml`。下例使用已有的 Ingress Controller 和 TLS Secret 对外提供 HTTPS，并将 Firefox 扩展到两个副本。
+将站点配置保存为 `site-values.yaml`，安装时添加 `--values site-values.yaml`。下例使用已有的 Ingress Controller 和 TLS Secret 对外提供 HTTPS，并将共享检索扩展到两个副本，保留一个交互查询副本。
 
 ```yaml
 publicOrigin: https://search.example.com
@@ -119,8 +170,13 @@ ingress:
   host: search.example.com
   tlsSecretName: search-tls
 browser:
-  replicas: 2
-  slots: 6
+  shared:
+    replicas: 2
+    slots: 6
+  interactive:
+    replicas: 1
+    slots: 1
+  maxConcurrency: 12
 ```
 
 可分别设置 `searxng.enabled` 和 `crawl4ai.enabled` 启用配套搜索或正文服务。通过 `oasctl upgrade` 应用变更，使用与安装时相同的命名空间和 release 名称，并传入目标 Chart 和 values。私有仓库可覆盖 `images.api`、`images.web`、`images.browser` 的仓库与标签。[完整配置](deploy/helm/openagentsearch/values.yaml) · [安装、升级与诊断](docs/plan1/12-oasctl-and-helm.md)
@@ -191,6 +247,7 @@ Docker 端到端套件启动独立的 PostgreSQL、API、Web 和 Firefox，使�
 | 主题 | 入口 |
 | --- | --- |
 | 服务边界与部署拓扑 | [系统架构](docs/plan1/01-system.md) · [文档索引](docs/README.md) |
+| 站点分析、参数与脚本接入 | [站点接入](docs/plan3/README.md) · [参数契约与验收](docs/plan3/08-parameter-contracts.md) · [查询脚本](docs/plan3/07-query-nodes.md) |
 | 检索、评分和引用 | [搜索与内容流水线](docs/plan1/03-search-pipeline.md) |
 | 搜索缓存与后台任务 | [缓存主流程](docs/plan2/README.md) · [运行配置](docs/plan2/05-runtime.md) · [缓存管理](docs/plan2/03-cache-console.md) |
 | 服务商、路由和浏览器 | [路由与接入点](docs/plan1/04-routing-and-providers.md) · [浏览器与代理池](docs/plan1/07-browser-proxies.md) |

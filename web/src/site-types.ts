@@ -1,5 +1,5 @@
 import type { components } from "./generated/management";
-export type SiteField = Required<components["schemas"]["SiteField"]>;
+export type SiteField = Omit<Required<components["schemas"]["SiteField"]>,"contract"> & Pick<components["schemas"]["SiteField"],"contract">;
 export type SiteScope = "public" | "project";
 type Ownership = { project_id: string | null; scope: SiteScope };
 export type SiteCategory = Omit<components["schemas"]["SiteCategory"], "project_id" | "scope"> & Ownership;

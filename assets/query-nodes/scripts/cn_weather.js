@@ -6,34 +6,39 @@ module.exports = async function query(ctx, input) {
     const entry=await page.inspect(),city=input.city.trim();
     if (/access denied|403 forbidden|request rejected|地区暂不可用/i.test(entry.title+' '+entry.text.slice(0,350))) return fail('ACCESS_DENIED',entry.title+' '+entry.text.slice(0,220));
     let crumbs=await page.waitFor('.crumbs',{timeout_ms:8000});
-    const currentCity=()=>crumbs.text.split('>').map(s=>s.trim()).includes(city);
     const lookup='city_picker';let selectedUrl=entry.url;
     {
-      const candidate={css:'a[href*="/weather1d/"][href*="#search"]',text:city,exact:true};
-      await page.wait(1200);
+      const candidate='a[href$=".shtml#search"]';
       await page.click('#txtZip');
-      try{await page.waitFor(candidate,{timeout_ms:5000});}
-      catch(error){
+      try { await page.waitFor(candidate,{timeout_ms:5000}); }
+      catch(error) {
         if(!/(?:SITE_NODE_)?WAIT_CONDITION/.test(error.message))throw error;
-        await page.press('#txtZip','Tab');await page.wait(400);await page.click('#txtZip');
-        await page.waitFor(candidate,{timeout_ms:5000});
+        await page.press('#txtZip','Tab');
+        await page.wait(400);
+        await page.click('#txtZip');
+        try { await page.waitFor(candidate,{timeout_ms:5000}); }
+        catch(retryError) {
+          if(!/(?:SITE_NODE_)?WAIT_CONDITION/.test(retryError.message))throw retryError;
+          await page.goto(entry.url);
+          await page.waitFor('.crumbs',{timeout_ms:8000});
+          await page.click('#txtZip');
+          await page.waitFor(candidate,{timeout_ms:5000});
+        }
       }
-      const links=(await page.inspect(candidate)).controls.filter(c=>c.tag==='a'&&c.label===city&&/\/weather1d\/\d+\.shtml#search/.test(c.href||''));
-      if(links.length!==1)return fail('CITY_NOT_IN_PICKER','未找到唯一当日预报城市链接。');
-      selectedUrl=links[0].href;await page.submit(links[0].selector);
-      crumbs=await page.waitFor('.crumbs',{text:city,timeout_ms:11500});
+      const selected=await page.resolveOption('city',candidate);
+      if(selected.status!=='selected')return {status:selected.status==='ambiguous'?'ambiguous':'unsupported',diagnostics:{city,resolution:selected}};
+      if(!selected.candidate.links?.some(link=>{try{const url=new URL(link.href);return url.hostname==='www.weather.com.cn'&&/^\/weather1d\/[^/]+\.shtml$/.test(url.pathname);}catch{return false;}}))return {status:'unsupported',diagnostics:{city,reason:'Selected candidate is not an observed day-forecast link.'}};
+      const nativeCity=selected.candidate.text.trim();
+      await page.submit(selected.candidate.selector);
+      selectedUrl=await page.url();
+      crumbs=await page.waitFor('.crumbs',{text:nativeCity,timeout_ms:11500});
     }
-    const day=Number(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',day:'numeric'}).format(new Date()));
+    const reference=ctx.reference_date;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(reference||''))return fail('REFERENCE_DATE_REQUIRED','缺少本次请求的参考日期。');
+    const day=Number(reference.split('-')[2]);
     await page.waitFor({css:'#today li',text:day+'日'},{timeout_ms:9000});
     await page.waitFor('#today li',{text:'°C',timeout_ms:6000});
-    if(!currentCity())return fail('QUERY_NOT_READY','目标城市与当天预报未就绪。');
-    let observedTime='';
-    for(let attempt=0;attempt<12;attempt++){
-      observedTime=(await page.inspect()).text.match(/(\d{1,2}:\d{2})\s*实况/)?.[1]||'';
-      if(observedTime)break;
-      await page.wait(500);
-    }
-    if(!observedTime)return fail('OBSERVATION_NOT_READY','预报已出现，但本次实况及其观测时刻尚未就绪。',{city});
+    const observedTime=await page.waitUntil(async()=>(await page.inspect()).text.match(/(\d{1,2}:\d{2})\s*实况/)?.[1],{timeout_ms:8000,interval_ms:400});
     return {status:'ready',diagnostics:{city,query_echo:crumbs.text,observation_time:observedTime,lookup_mode:lookup,selected_url:selectedUrl,result_url:await page.url()}};
   } catch (error) {
     return fail('QUERY_FAILED',String(error.message).slice(0,1000));

@@ -1,6 +1,7 @@
 import {test,before,after} from 'node:test';
 import {assert,check} from './proof.mjs';
 import {setup,close,admin,endpoint,project,business,recorded,editable,upstream,sleep} from './context.mjs';
+import {acceptanceScope,acceptanceCases,acceptance} from './site-node-support.mjs';
 
 before(setup);
 after(close);
@@ -42,12 +43,12 @@ test('list understanding can exceed five seconds and a node timeout within the s
   },'POST',201);
   const source=String.raw`module.exports=async function query(ctx,input){const p=ctx.page;await p.wait(600);await p.fill('input[name=city]',input.city);await p.fill('input[name=date]',input.date);await p.submit('button[name=forecast-submit]');await p.waitFor('#results',{text:'12 degrees',timeout_ms:10000});return {status:'ready'};};`;
   const query='Beijing weather on 2026-11-29';
-  const saved=await admin(root+'pages/'+page.id+'/node',{source,description:'Weather by city and date',requested_outputs:['Forecast value'],samples:[{city:'Beijing',date:'2026-11-29'},{city:'Tokyo',date:'2026-11-30'}],sample_queries:[query,'Tokyo weather on 2026-11-30'],expected_version:page.version},'PUT');
+  const saved=await admin(root+'pages/'+page.id+'/node',{source,description:'Weather by city and date',requested_outputs:['Forecast value'],samples:[{city:'Beijing',date:'2026-11-29'},{city:'Tokyo',date:'2026-11-30'}],sample_queries:[query,'Tokyo weather on 2026-11-30'],scope:acceptanceScope,acceptance_cases:acceptanceCases(page.fields),expected_version:page.version},'PUT');
   const started=await admin(root+'pages/'+page.id+'/node-test',{query,expected_version:saved.version},'POST',202);
   let trial;const until=Date.now()+125000;
   while(Date.now()<until){trial=await admin(root+'tasks/'+started.id);if(['complete','error','cancelled','expired'].includes(trial.state))break;await sleep(120);}
   assert.equal(trial?.state,'complete',JSON.stringify(trial?.error));
-  const ready=await admin(root+'pages/'+page.id);assert.equal(ready.node.can_enable,true);
+  const ready=await acceptance(made.project.id,page);assert.equal(ready.node.can_enable,true);
   const body=Object.fromEntries(['name','url','country','fields','category_id','account_id','protected','allowed_origins','login_origins'].map(key=>[key,ready[key]]));
   await admin(root+'pages/'+page.id,{...body,enabled:true,expected_version:ready.version},'PUT');
   const result=await business(made,'list',{query:'Beijing weather project-timeout-understand'});
